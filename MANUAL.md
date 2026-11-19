@@ -246,7 +246,7 @@ Example setups provided below should be adjusted to ones requirements.
 
 #### Optional packages
 
-A table-of-content (TOC) side panel showing the structure of the source buffer
+A table-of-content (TOC) side panel, showing the structure of the source buffer,
 can be enabled by loading the optional package `f90-ts-toc`
 (see [TOC buffer](#toc-buffer)):
 
@@ -625,7 +625,7 @@ Entries are grouped by `module`, `submodule`, `subroutine`, `function`, `module 
 
 ### TOC buffer
 
-The optional package `f90-ts-toc` provides a TOC buffer: a persistent side panel showing the
+The optional package `f90-ts-toc` provides a TOC buffer. It is a persistent side panel showing the
 structure of the current Fortran source buffer as a table of content tree. The tree is based on a
 sparse version of the tree-sitter tree, restricted to relevant nodes, and reflects the nesting of
 program units. The panel is used to get an overview, to jump to entries, and to mark, comment or
@@ -633,9 +633,8 @@ narrow to whole structures.
 
 The package must be loaded explicitly, see [Optional packages](#optional-packages).
 It can be opened with `f90-ts-toc-buffer-open` (`B` in the transient popup, also in the fortran
-menu) and focused with `f90-ts-toc-buffer-focus` (`F` in the transient popup). Opening the panel
-never changes the source buffer. Pressing `q` (or `C-g`) in the panel closes it, kills the TOC
-buffer and stops all background activity.
+menu) and focused with `f90-ts-toc-buffer-focus` (`F` in the transient popup). Pressing `q`
+(or `C-g`) in the panel closes it, kills the TOC buffer and stops all background activity.
 
 #### Entries
 
@@ -645,7 +644,7 @@ name of the entity:
 | Entry                                              | Label (short) | Face                        |
 |----------------------------------------------------|---------------|-----------------------------|
 | `program`, `module`, `submodule`                   | `prog` `mod` `smod` | `f90-ts-toc-module-face`    |
-| `subroutine`, `function`, `module procedure`      | `sub` `fun` `proc`  | `f90-ts-toc-procedure-face` |
+| `subroutine`, `function`, `module procedure`       | `sub` `fun` `proc`  | `f90-ts-toc-procedure-face` |
 | `interface` blocks (also without a generic name)   | `ifc`         | `f90-ts-toc-procedure-face` |
 | procedure statements inside interface blocks       | `proc`        | `f90-ts-toc-procedure-face` |
 | derived type definitions                           | `type`        | `f90-ts-toc-type-face`      |
@@ -686,6 +685,10 @@ without opening the menu first.
 | `RET`            | Jump to entry in source buffer                                            |
 | `SPC`            | Preview entry: show it in the source window and flash its line, stay in panel |
 | `n` / `p`        | Next / previous line                                                      |
+| `/`              | Apply a filter (plain string or regexp)                                   |
+| `r`              | Toggle filter between plain string and regexp                             |
+| `f`              | Toggle between dimming filtered out items and removing those items        |
+| `x`              | Delete filter                                                             |
 | `m`              | Mark / unmark the node of the entry in the source buffer                  |
 | `M`              | Mark / unmark the node including preceding doc comments                   |
 | `c`              | Comment / uncomment the node with the default prefix                      |
@@ -702,7 +705,8 @@ without opening the menu first.
 | `q` / `C-g`      | Quit the panel                                                            |
 
 Mouse: a click previews the entry, a double click or middle click jumps to it, and a right click
-opens a context menu with the same commands.
+opens a context menu with the same commands. The mouse also works on the filter line in the header,
+to enter a new filter or toggle regexp selection.
 
 #### Node operations
 
