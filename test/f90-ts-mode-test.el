@@ -305,6 +305,13 @@ so that selection of indentation rules is tested properly."
 Bound by `f90-ts-mode-test--collection-load', most recent definition first.")
 
 
+(defvar f90-ts-mode-test-quiet-messages t
+  "If non-nil, messages are dropped while a resource file is loaded and run.
+The result of a test is its failure or success, messages from the commands
+under test are not relevant in general.  Set this to nil to see if required
+during debugging.")
+
+
 (defmacro f90-ts-mode-test-defsub (name args &rest body)
   "Define case function NAME with ARGS and BODY, like `defun'.
 ARGS must be empty.  If the definition is evaluated while a resource file is
@@ -330,14 +337,19 @@ unique across all resource files, as it is a plain function."
 (defun f90-ts-mode-test--collection-run (file)
   "Load resource FILE and run all its cases.
 Each case runs inside an `ert-info' naming it, so a failure shows which
-case it belongs to.  The first failing case ends the test."
-  (let ((names (f90-ts-mode-test--collection-load file)))
-    (ert-info ((file-name-nondirectory file) :prefix "Resource file: ")
-      (should names)
-      (cl-loop
-       for name in names
-       do (ert-info ((symbol-name name) :prefix "Test case: ")
-            (funcall name))))))
+case it belongs to.  The first failing case ends the test.  Unless
+`f90-ts-mode-test-quiet-messages' is nil, `message' does nothing meanwhile."
+  (cl-letf (((symbol-function 'message)
+             (if f90-ts-mode-test-quiet-messages
+                 #'ignore
+               (symbol-function 'message))))
+    (let ((names (f90-ts-mode-test--collection-load file)))
+      (ert-info ((file-name-nondirectory file) :prefix "Resource file: ")
+        (should names)
+        (cl-loop
+         for name in names
+         do (ert-info ((symbol-name name) :prefix "Test case: ")
+              (funcall name)))))))
 
 
 (defun f90-ts-mode-test--collection-register (prefix files)
@@ -346,7 +358,8 @@ Each element of FILES is a file name relative to the resource directory,
 or a cons (FILE . SETTINGS), where SETTINGS is an alist of (VAR . VALUE) to
 override test settings, see `f90-ts-mode-test-with-custom-testing'.
 The file is loaded when the test runs, and all cases defined in it are
-run.  PREFIX is the test name prefix (like \"f90-ts-mode-test\")."
+run, see `f90-ts-mode-test--collection-run'.  PREFIX is the test name
+prefix (like \"f90-ts-mode-test\")."
   (cl-loop
    for entry in files
    for (file . settings) = (if (consp entry) entry (list entry))
