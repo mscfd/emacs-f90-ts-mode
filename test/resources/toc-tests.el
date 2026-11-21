@@ -2302,11 +2302,10 @@ See `f90-ts-mode-test--toc-text-tree'.")
 (defun f90-ts-mode-test--toc-confined-lines ()
   "Return the lines of the toc buffer point is confined to, or nil."
   (with-current-buffer f90-ts--toc-buffer-name
-    (and f90-ts--toc-buffer-confine
-         (split-string
-          (buffer-substring-no-properties (car f90-ts--toc-buffer-confine)
-                                          (cdr f90-ts--toc-buffer-confine))
-          "\n" t))))
+    (when-let* ((confine (f90-ts--toc-buffer-confine)))
+      (split-string
+       (buffer-substring-no-properties (car confine) (cdr confine))
+       "\n" t))))
 
 
 (defun f90-ts-mode-test--toc-line-number (text)
@@ -2372,7 +2371,7 @@ Lines are counted below the header, as for `f90-ts-mode-test--toc-goto-line'."
                  :test #'equal))
     ;; point stays on a confined line, not in the header
     (with-current-buffer f90-ts--toc-buffer-name
-      (should (>= (point) (car f90-ts--toc-buffer-confine))))))
+      (should (>= (point) (car (f90-ts--toc-buffer-confine)))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--narrow-variable-parent ()
@@ -2392,6 +2391,137 @@ Lines are counted below the header, as for `f90-ts-mode-test--toc-goto-line'."
     (f90-ts-mode-test--toc-select-entry "var: mv")
     (f90-ts-toc-buffer-narrow-node)
     (should (string-prefix-p "module m" (f90-ts-mode-test--toc-narrowed-text src)))))
+
+
+(defun f90-ts-mode-test--toc-insert-line-below (line text)
+  "Insert the line TEXT without entry marker below the toc line LINE.
+LINE is the trimmed text of a line below the header.  The new line is indented
+one level deeper than LINE and has the properties `f90-ts-toc-ref' and
+`f90-ts-toc-depth', like a line of a reference list would, but no
+`f90-ts-toc-marker'.  Afterwards `f90-ts--toc-buffer-apply-confine' is called
+like after other changes of the toc buffer."
+  (with-current-buffer f90-ts--toc-buffer-name
+    (let ((inhibit-read-only t))
+      (save-excursion
+        (goto-char (f90-ts--toc-buffer-body-start))
+        (cl-loop
+         until (equal (string-trim
+                       (buffer-substring-no-properties
+                        (line-beginning-position)
+                        (line-end-position)))
+                      line)
+         do (should (zerop (forward-line 1))))
+        (let ((depth (1+ (get-text-property (line-beginning-position)
+                                            'f90-ts-toc-depth))))
+          (forward-line 1)
+          (insert (propertize (concat (make-string (* 2 depth) ?\s)
+                                      text "\n")
+                              'f90-ts-toc-ref t
+                              'f90-ts-toc-depth depth)))))
+    (f90-ts--toc-buffer-apply-confine)))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--confine-is-cached ()
+  "The confined range is only computed again if the buffer changed."
+  (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-nested-text
+    (with-current-buffer f90-ts--toc-buffer-name
+      (should-not (f90-ts--toc-buffer-confine)))
+    (f90-ts-mode-test--toc-select-entry "subr: s")
+    (f90-ts-toc-buffer-narrow-node)
+    (with-current-buffer f90-ts--toc-buffer-name
+      (let ((bounds (f90-ts--toc-buffer-confine)))
+        (should bounds)
+        ;; same text: the cached value
+        (should (eq bounds (f90-ts--toc-buffer-confine)))
+        ;; if cache is nil, automatically recompute
+        (setq f90-ts--toc-buffer-confine-cache nil)
+        (should (equal bounds (f90-ts--toc-buffer-confine)))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--confine-follows-buffer-changes ()
+  "Changes of the toc buffer text do not leave the confined range stale."
+  (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-nested-text
+    (f90-ts-mode-test--toc-select-entry "subr: s")
+    (f90-ts-toc-buffer-narrow-node)
+    (let ((expected (f90-ts-mode-test--toc-confined-lines)))
+      (should (equal expected '("  subr: s" "    var: a" "    var: b"
+                                "    ---contains---" "    subr: inner")))
+      ;; a line above the confined lines moves their positions
+      (with-current-buffer f90-ts--toc-buffer-name
+        (let ((inhibit-read-only t))
+          (save-excursion
+            (goto-char (f90-ts--toc-buffer-body-start))
+            (insert "inserted above\n"))))
+      ;; the inserted line has no entry above it, so it is not confined
+      (should (equal (f90-ts-mode-test--toc-confined-lines) expected)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--confine-lines-without-entry ()
+  "A line without entry marker is confined like the entry line above it."
+  (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-nested-text
+    (f90-ts-mode-test--toc-select-entry "subr: s")
+    (f90-ts-toc-buffer-narrow-node)
+    ;; below the last confined entry: part of the confined lines
+    (f90-ts-mode-test--toc-insert-line-below "subr: inner" "owned by inner")
+    (should (equal (f90-ts-mode-test--toc-confined-lines)
+                   '("  subr: s" "    var: a" "    var: b"
+                     "    ---contains---" "    subr: inner"
+                     "      owned by inner")))
+    (should-not (member "owned by inner"
+                        (f90-ts-mode-test--toc-confine-dimmed-lines)))
+    ;; in the middle of the confined lines
+    (f90-ts-mode-test--toc-insert-line-below "var: a" "owned by a")
+    (should (equal (f90-ts-mode-test--toc-confined-lines)
+                   '("  subr: s" "    var: a" "      owned by a" "    var: b"
+                     "    ---contains---" "    subr: inner"
+                     "      owned by inner")))
+    ;; below an entry outside: not confined, dimmed
+    (f90-ts-mode-test--toc-insert-line-below "subr: t" "owned by t")
+    (should (equal (length (f90-ts-mode-test--toc-confined-lines)) 7))
+    (should (equal (f90-ts-mode-test--toc-confine-dimmed-lines)
+                   '("mod: m" "var: mv" "---contains---" "subr: t"
+                     "owned by t")))
+    ;; and above the first confined line: an entry outside owns it
+    (f90-ts-mode-test--toc-insert-line-below "---contains---" "owned by contains")
+    (should (member "owned by contains"
+                    (f90-ts-mode-test--toc-confine-dimmed-lines)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--confine-clamp-lines-without-entry ()
+  "Point is clamped to the last line below the last confined entry."
+  (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-nested-text
+    (f90-ts-mode-test--toc-select-entry "subr: s")
+    (f90-ts-toc-buffer-narrow-node)
+    (f90-ts-mode-test--toc-insert-line-below "subr: inner" "owned by inner")
+    (with-current-buffer f90-ts--toc-buffer-name
+      (cl-flet ((line-at (pos)
+                  (save-excursion
+                    (goto-char (f90-ts--toc-buffer-clamp pos))
+                    (string-trim (buffer-substring-no-properties
+                                  (line-beginning-position)
+                                  (line-end-position))))))
+        (should (equal (line-at (point-max)) "owned by inner"))
+        (should (equal (line-at (point-min)) "subr: s"))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--walk-lines-without-entry ()
+  "Walking on a line without entry acts on the entry above it."
+  (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-nested-text
+    (f90-ts-mode-test--toc-select-entry "subr: s")
+    (f90-ts-toc-buffer-narrow-node)
+    (f90-ts-mode-test--toc-insert-line-below "subr: inner" "owned by inner")
+    (f90-ts-mode-test--toc-insert-line-below "subr: t" "owned by t")
+    ;; owned by a confined entry: nothing happens
+    (f90-ts-mode-test--toc-select-entry "owned by inner")
+    (f90-ts-mode-test--toc-walk)
+    (should (string-prefix-p "subroutine s" (f90-ts-mode-test--toc-narrowed-text src)))
+    ;; owned by a dimmed structure: narrow to it
+    (f90-ts-mode-test--toc-select-entry "owned by t")
+    (f90-ts-mode-test--toc-walk)
+    (should (string-prefix-p "subroutine t" (f90-ts-mode-test--toc-narrowed-text src)))
+    ;; the lines of that structure are confined now
+    (should (equal (f90-ts-mode-test--toc-confined-lines)
+                   '("  subr: t" "    owned by t")))))
 
 
 (defun f90-ts-mode-test--toc-narrowed-text (src)

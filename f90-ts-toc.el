@@ -769,11 +769,12 @@ This is used to notice that the source buffer was renamed.")
 Nil if the source buffer was not narrowed.")
 
 
-(defvar-local f90-ts--toc-buffer-confine nil
-  "Positions (BEG . END) of the toc buffer lines inside the narrowed region.
-These are the lines of the entries inside the narrowed region of the source
-buffer, the other lines are dimmed.  Nil if the source buffer is not narrowed.
-See `f90-ts--toc-buffer-apply-confine' and `f90-ts--toc-buffer-walk'.")
+(defvar-local f90-ts--toc-buffer-confine-cache nil
+  "Cache for `f90-ts--toc-buffer-confine', a list (TICK RESTRICTION BEG . END).
+TICK is `buffer-chars-modified-tick' of the toc buffer and RESTRICTION the one
+of `f90-ts--toc-buffer-restriction' when the bounds were computed (END and BEG
+are nil if no line is confined).  The cache is only used if both are
+unchanged, so it cannot become stale.")
 
 
 (defvar-local f90-ts--toc-buffer-last-sync-pos nil
@@ -1558,8 +1559,10 @@ afterwards, so that re-rendering the same source does not scroll the panel."
 (defun f90-ts--toc-buffer-confine-bounds (restriction)
   "Return (BEG . END) of the toc buffer lines with entries inside RESTRICTION.
 RESTRICTION is a pair of positions in the source buffer.  BEG is the start of
-the first such line, END the end of the last one.
-If there are no such lines, return nil."
+the first such line, END the end of the last one.  A line without an entry
+marker, which is not part of the header, belongs to the entry line above it, so
+it is confined if that entry is.  If there are no confined lines, return nil.
+This scans the buffer, see `f90-ts--toc-buffer-confine' for the cached value."
   (let ((lo (car restriction))
         (hi (cdr restriction)))
     (save-excursion
@@ -1570,8 +1573,14 @@ If there are no such lines, return nil."
        for marker = (get-text-property pos 'f90-ts-toc-marker)
        for mpos = (and marker
                        (marker-position marker))
-       when (and mpos
-                 (<= lo mpos hi))
+       for inside = (and mpos
+                         (<= lo mpos hi))
+       ;; a line without marker keeps the state of the entry line above it,
+       ;; the header has no entry above, so it is never confined
+       for confined = inside then (if marker
+                                      inside
+                                    confined)
+       when confined
        minimize pos into beg
        and maximize (line-end-position) into end
        do (forward-line 1)
@@ -1579,11 +1588,32 @@ If there are no such lines, return nil."
                            (cons beg end))))))
 
 
+(defun f90-ts--toc-buffer-confine ()
+  "Return (BEG . END) of the toc buffer lines inside the narrowed source region.
+These are the lines of the entries inside the narrowed region of the source
+buffer, the other lines are dimmed.  Return nil if the source buffer is not
+narrowed, see `f90-ts--toc-buffer-restriction', or if the narrowed region
+contains no entry.  Must be called with the toc buffer as current buffer.
+Also see `f90-ts--toc-buffer-confine-bounds',`f90-ts--toc-buffer-apply-confine'
+and `f90-ts--toc-buffer-walk'."
+  (when-let* ((restriction f90-ts--toc-buffer-restriction))
+    (let ((tick  (buffer-chars-modified-tick))
+          (cache f90-ts--toc-buffer-confine-cache))
+      (if (and cache
+               (eql (nth 0 cache) tick)
+               (equal (nth 1 cache) restriction))
+          (nthcdr 2 cache)
+        (let ((bounds (f90-ts--toc-buffer-confine-bounds restriction)))
+          (setq f90-ts--toc-buffer-confine-cache
+                (cons tick (cons restriction bounds)))
+          bounds)))))
+
+
 (defun f90-ts--toc-buffer-clamp (pos)
   "Return POS moved into `f90-ts--toc-buffer-confine', if there is one."
-  (if f90-ts--toc-buffer-confine
-      (max (car f90-ts--toc-buffer-confine)
-           (min pos (cdr f90-ts--toc-buffer-confine)))
+  (if-let* ((confine (f90-ts--toc-buffer-confine)))
+      (max (car confine)
+           (min pos (cdr confine)))
     pos))
 
 
@@ -1591,11 +1621,11 @@ If there are no such lines, return nil."
   "Dim the lines of the current toc buffer outside `f90-ts--toc-buffer-confine'.
 The header is not dimmed.  Remove all dimming if there is no confinement."
   (remove-overlays (point-min) (point-max) 'f90-ts-toc-dim t)
-  (when f90-ts--toc-buffer-confine
+  (when-let* ((confine (f90-ts--toc-buffer-confine)))
     (cl-loop
      for (beg . end) in (list (cons (f90-ts--toc-buffer-body-start)
-                                    (car f90-ts--toc-buffer-confine))
-                              (cons (cdr f90-ts--toc-buffer-confine)
+                                    (car confine))
+                              (cons (cdr confine)
                                     (point-max)))
      when (< beg end)
      do (let ((ov (make-overlay beg end)))
@@ -1616,11 +1646,8 @@ narrowed, or if the narrowed region contains no entry."
   (let* ((restriction (f90-ts--toc-source-restriction f90-ts--toc-buffer-source))
          (win (get-buffer-window (current-buffer) 'visible)))
     (setq f90-ts--toc-buffer-restriction restriction)
-    (setq f90-ts--toc-buffer-confine
-          (and restriction
-               (f90-ts--toc-buffer-confine-bounds restriction)))
     (f90-ts--toc-buffer-update-dimming)
-    (when f90-ts--toc-buffer-confine
+    (when (f90-ts--toc-buffer-confine)
       (goto-char (f90-ts--toc-buffer-clamp (point)))
       (when win
         (set-window-point win (f90-ts--toc-buffer-clamp (window-point win)))))))
@@ -1640,7 +1667,7 @@ narrowed, or if the narrowed region contains no entry."
         f90-ts--toc-buffer-nodes          nil
         f90-ts--toc-buffer-rendered-name  nil
         f90-ts--toc-buffer-restriction    nil
-        f90-ts--toc-buffer-confine        nil
+        f90-ts--toc-buffer-confine-cache  nil
         f90-ts--toc-buffer-last-sync-pos  nil)
   (f90-ts--toc-buffer-update-dimming))
 
@@ -1851,10 +1878,10 @@ widened and narrowed to the structure of the line, see
 `f90-ts--toc-buffer-structure-line', and the dimming follows.  Point stays on
 its line.  This is a `post-command-hook' function of the toc buffer, so errors
 are reported as messages."
-  (when (and f90-ts--toc-buffer-confine
-             (not (<= (car f90-ts--toc-buffer-confine)
-                      (point)
-                      (cdr f90-ts--toc-buffer-confine))))
+  (when-let* ((confine (f90-ts--toc-buffer-confine))
+              ((not (<= (car confine)
+                        (point)
+                        (cdr confine)))))
     (condition-case err
         (when-let* ((line (f90-ts--toc-buffer-structure-line))
                     (extent (save-excursion
