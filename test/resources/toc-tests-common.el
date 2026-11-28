@@ -11,9 +11,13 @@
 
 ;;; Commentary:
 
+;; The Fortran grammar is assumed to be available: the toc tests only run if the
+;; parsers are, which is checked separately.
+;;
 ;; Library for the resource files `toc-tests-display.el', `toc-tests-navigation.el',
 ;; `toc-tests-nodes.el' and `toc-tests-refs.el'.  It holds the mock tree, the
-;; macro `f90-ts-mode-test--toc-with-sources' and the helpers for reading the toc
+;; macros `f90-ts-mode-test--toc-with-options', `-with-sources', `-with-text'
+;; and `-with-real' and the helpers for reading the toc
 ;; buffer.  It defines no subtests and is not registered itself.
 
 ;;; Code:
@@ -137,13 +141,12 @@ For tests which change the source text before the tree is built."
   (f90-ts-toc--stop))
 
 
-(defmacro f90-ts-mode-test--toc-with-sources (bindings &rest body)
-  "Run BODY with BINDINGS ((VAR NAME) ...) bound to fresh source buffers.
-The first source is shown in the selected window.  Use the mock tree and
-default display options, and clean up afterwards."
+(defmacro f90-ts-mode-test--toc-with-options (bindings &rest body)
+  "Run BODY with all toc display options bound to fixed values.
+BINDINGS is a list ((VAR NAME) ...).  Each VAR is bound to a fresh source
+buffer NAME, which is cleaned up afterwards.  The tests do not depend on the
+user's customization."
   (declare (indent 1))
-  ;; Bind all display options to fixed values, so the tests do not depend
-  ;; on the user's customization, then create the source buffers.
   `(let* ((f90-ts-toc-show-variables               t)
           (f90-ts-toc-show-interface-blocks        t)
           (f90-ts-toc-include-doc-comments         nil)
@@ -164,18 +167,71 @@ default display options, and clean up afterwards."
           (f90-ts-toc-project-description-function #'f90-ts-toc--project-description)
           (f90-ts-toc--project-generations         (make-hash-table :test #'equal))
           (f90-ts-toc--project-buffers             (make-hash-table :test #'equal))
+          (f90-ts-toc--filter                      "")
+          (f90-ts-toc--filter-is-regexp            nil)
+          (f90-ts-toc--filter-valid-pattern        nil)
+          (f90-ts-toc--filter-history              nil)
+          (f90-ts-toc--filter-toc-buffer           nil)
+          (f90-ts-toc--filter-typing               nil)
           (f90-ts-mode-test--toc-build-count       0)
-          ,@(mapcar (lambda (b) `(,(car b) (f90-ts-mode-test--toc-source ,(cadr b))))
+          ,@(mapcar (lambda (b)
+                      `(,(car b) (f90-ts-mode-test--toc-source ,(cadr b))))
                     bindings))
+     (unwind-protect
+         (progn ,@body)
+       (f90-ts-mode-test--toc-cleanup (list ,@(mapcar #'car bindings))))))
+
+
+(defmacro f90-ts-mode-test--toc-with-sources (bindings &rest body)
+  "Run BODY with BINDINGS ((VAR NAME) ...) bound to fresh source buffers.
+The first source is shown in the selected window.  Use the mock tree and the
+fixed display options of `f90-ts-mode-test--toc-with-options', and clean up
+afterwards."
+  (declare (indent 1))
+  `(f90-ts-mode-test--toc-with-options ,bindings
      ;; replace the tree builder by the function of the current test
      (cl-letf (((symbol-function 'f90-ts-toc--tree-build)
                 (lambda () (funcall f90-ts-mode-test--toc-tree-function))))
-       (unwind-protect
-           (progn
-             (delete-other-windows)
-             (switch-to-buffer ,(car (car bindings)))
-             ,@body)
-         (f90-ts-mode-test--toc-cleanup (list ,@(mapcar #'car bindings)))))))
+       (delete-other-windows)
+       (switch-to-buffer ,(car (car bindings)))
+       ,@body)))
+
+
+(defmacro f90-ts-mode-test--toc-with-text (var text &rest body)
+  "Run BODY with VAR bound to a source buffer holding TEXT.
+The toc is built from the real parse tree, not from the mock tree of
+`f90-ts-mode-test--toc-with-sources'.  The fixed display options and the
+cleanup are those of `f90-ts-mode-test--toc-with-options'.  The toc buffer is
+not opened, tests update it by `f90-ts-toc--buffer-update'.  See
+`f90-ts-mode-test--toc-with-real' for a variant with the panel open."
+  (declare (indent 2))
+  `(let ((f90-ts-mode-test--toc-text ,text))
+     (f90-ts-mode-test--toc-with-options ((,var "real.f90"))
+       ,@body)))
+
+
+(defmacro f90-ts-mode-test--toc-with-real (var text &rest body)
+  "Run BODY with VAR a real f90-ts-mode buffer holding TEXT and the panel open.
+The source is shown in the selected window and point is at its start, see
+`f90-ts-mode-test--toc-with-text'."
+  (declare (indent 2))
+  `(f90-ts-mode-test--toc-with-text ,var ,text
+     (let ((transient-mark-mode t))
+       (delete-other-windows)
+       (switch-to-buffer ,var)
+       (with-current-buffer ,var (f90-ts-toc-buffer-open))
+       ,@body)))
+
+
+(defmacro f90-ts-mode-test--toc-with-other-buffer (var &rest body)
+  "Run BODY with VAR bound to a new buffer called \"other\", kill it afterwards.
+The buffer is for tests which switch away from the source buffer."
+  (declare (indent 1))
+  `(let ((,var (generate-new-buffer "other")))
+     (unwind-protect
+         (progn ,@body)
+       (when (buffer-live-p ,var)
+         (kill-buffer ,var)))))
 
 
 (defun f90-ts-mode-test--toc-lines ()
@@ -326,10 +382,13 @@ EVENT is the event which started COMMAND, default is a key press."
   "Return the sparse toc tree which the real grammar builds for TEXT.
 TEXT is parsed in a temporary `f90-ts-mode' buffer, the tree is the one of
 `f90-ts-toc--tree-build'."
-  (with-temp-buffer
-    (insert text)
-    (f90-ts-mode)
-    (f90-ts-toc--tree-build)))
+  ;; the tree cache would keep the tree of the temporary buffer
+  (let ((f90-ts-toc--tree-cache      nil)
+        (f90-ts-toc--tree-cache-root nil))
+    (with-temp-buffer
+      (insert text)
+      (f90-ts-mode)
+      (f90-ts-toc--tree-build))))
 
 
 (provide 'toc-tests-common)

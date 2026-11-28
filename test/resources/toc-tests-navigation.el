@@ -25,6 +25,7 @@
 
 (require 'cl-lib)
 (require 'ert)
+(require 'ert-x)
 (require 'f90-ts-mode)
 (require 'f90-ts-mode-test)
 (require 'f90-ts-toc)
@@ -650,20 +651,21 @@ Point in the panel is not moved either, it belongs to the user then."
   "If no window shows a f90-ts buffer, the selected panel is left as it is."
   (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
     (with-current-buffer src (f90-ts-toc-buffer-open))
-    (let ((other (generate-new-buffer "other"))
-          (panel (get-buffer-window f90-ts-toc--buffer-name 'visible)))
-      (unwind-protect
-          (progn
-            (set-window-buffer (get-buffer-window src) other)
-            (select-window panel)
-            (should-not (f90-ts-toc--followed-window
-                         (get-buffer f90-ts-toc--buffer-name)))
-            (f90-ts-toc--tick)
-            (should (eq (buffer-local-value 'f90-ts-toc--buffer-source
-                                            (get-buffer f90-ts-toc--buffer-name))
-                        src)))
-        (set-window-buffer (get-buffer-window other) src)
-        (kill-buffer other)))))
+    (f90-ts-mode-test--toc-with-other-buffer other
+      (let ((panel (get-buffer-window f90-ts-toc--buffer-name 'visible)))
+        (unwind-protect
+            (progn
+              (set-window-buffer (get-buffer-window src) other)
+              (select-window panel)
+              (should-not (f90-ts-toc--followed-window
+                           (get-buffer f90-ts-toc--buffer-name)))
+              (f90-ts-toc--tick)
+              (should (eq (buffer-local-value 'f90-ts-toc--buffer-source
+                                              (get-buffer f90-ts-toc--buffer-name))
+                          src)))
+          ;; show the source again, if the window still shows the other buffer
+          (when-let* ((win (get-buffer-window other)))
+            (set-window-buffer win src)))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--followed-window ()
@@ -693,17 +695,14 @@ Point in the panel is not moved either, it belongs to the user then."
   (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
     (with-current-buffer src (f90-ts-toc-buffer-open))
     (f90-ts-toc--tick)
-    (let ((n f90-ts-mode-test--toc-build-count)
-          (other (generate-new-buffer "other")))
-      (unwind-protect
-          (progn
-            (switch-to-buffer other)
-            (f90-ts-toc--tick)
-            (should (= n f90-ts-mode-test--toc-build-count))
-            (should (eq (buffer-local-value 'f90-ts-toc--buffer-source
-                                            (get-buffer f90-ts-toc--buffer-name))
-                        src)))
-        (kill-buffer other)))))
+    (let ((n f90-ts-mode-test--toc-build-count))
+      (f90-ts-mode-test--toc-with-other-buffer other
+        (switch-to-buffer other)
+        (f90-ts-toc--tick)
+        (should (= n f90-ts-mode-test--toc-build-count))
+        (should (eq (buffer-local-value 'f90-ts-toc--buffer-source
+                                        (get-buffer f90-ts-toc--buffer-name))
+                    src))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--source-killed-clears-panel ()
@@ -714,17 +713,14 @@ Point in the panel is not moved either, it belongs to the user then."
     (f90-ts-toc--tick)                  ; panel now shows src2
     (switch-to-buffer src)
     (f90-ts-toc--tick)                  ; and src again
-    (let ((other (generate-new-buffer "other")))
-      (unwind-protect
-          (progn
-            (switch-to-buffer other)
-            (kill-buffer src)
-            (f90-ts-toc--tick)
-            (should (null (f90-ts-mode-test--toc-lines)))
-            ;; no header for a buffer which is gone either
-            (should (null (f90-ts-mode-test--toc-header-lines)))
-            (should (zerop (buffer-size (get-buffer f90-ts-toc--buffer-name)))))
-        (kill-buffer other)))))
+    (f90-ts-mode-test--toc-with-other-buffer other
+      (switch-to-buffer other)
+      (kill-buffer src)
+      (f90-ts-toc--tick)
+      (should (null (f90-ts-mode-test--toc-lines)))
+      ;; no header for a buffer which is gone either
+      (should (null (f90-ts-mode-test--toc-header-lines)))
+      (should (zerop (buffer-size (get-buffer f90-ts-toc--buffer-name)))))))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -765,15 +761,12 @@ The timer must not move point in the selected panel."
   "Jump and preview work if the source buffer has no window."
   (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
     (with-current-buffer src (f90-ts-toc-buffer-open))
-    (let ((other (generate-new-buffer "other")))
-      (unwind-protect
-          (progn
-            (set-window-buffer (get-buffer-window src) other)
-            (select-window (get-buffer-window f90-ts-toc--buffer-name))
-            (f90-ts-mode-test--toc-goto-line 5)
-            (f90-ts-toc-buffer-preview)
-            (should (get-buffer-window src 'visible)))
-        (kill-buffer other)))))
+    (f90-ts-mode-test--toc-with-other-buffer other
+      (set-window-buffer (get-buffer-window src) other)
+      (select-window (get-buffer-window f90-ts-toc--buffer-name))
+      (f90-ts-mode-test--toc-goto-line 5)
+      (f90-ts-toc-buffer-preview)
+      (should (get-buffer-window src 'visible)))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--dead-source-is-user-error ()
@@ -934,6 +927,170 @@ Uses a fake click event on the toc window."
       (select-window panel)
       (should (eq (f90-ts-toc--buffer-source-window src)
                   left)))))
+
+
+;;;-----------------------------------------------------------------------------
+;; filter commands
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--filter-regexp-error ()
+  "Only a regexp filter can be invalid, a substring and the empty string never."
+  (let ((f90-ts-toc--filter-is-regexp nil))
+    (should-not (f90-ts-toc--regexp-error "x\\("))
+    (should-not (f90-ts-toc--regexp-error "")))
+  (let ((f90-ts-toc--filter-is-regexp t))
+    (should-not (f90-ts-toc--regexp-error ""))
+    (should-not (f90-ts-toc--regexp-error "^[af]$"))
+    (should (stringp (f90-ts-toc--regexp-error "x\\(")))
+    (should (stringp (f90-ts-toc--regexp-error "[a")))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--filter-toggle-regexp-command ()
+  "The command flips the regexp flag, which changes what the filter matches."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (let ((inhibit-message t))
+      (f90-ts-toc--set-filter "^[af]$")
+      ;; no entry contains this string
+      (should-not f90-ts-toc--filter-is-regexp)
+      (should (null (f90-ts-mode-test--toc-lines)))
+      (should (string-suffix-p "[ ] rx"
+                               (nth 1 (f90-ts-mode-test--toc-header-lines))))
+      (f90-ts-toc-buffer-toggle-regexp)
+      (should f90-ts-toc--filter-is-regexp)
+      (should (equal (f90-ts-mode-test--toc-lines)
+                     '("mod: m" "  var: a" "  ---contains---" "  fun: f")))
+      (should (string-suffix-p "[x] rx"
+                               (nth 1 (f90-ts-mode-test--toc-header-lines))))
+      ;; the flag is stored with the filter in the source buffer
+      (should (equal (buffer-local-value 'f90-ts-toc--source-filter src)
+                     '("^[af]$" . t)))
+      (f90-ts-toc-buffer-toggle-regexp)
+      (should-not f90-ts-toc--filter-is-regexp)
+      (should (null (f90-ts-mode-test--toc-lines))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--filter-toggle-dim-command ()
+  "The command switches between removing and dimming the other entries."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (let ((inhibit-message t))
+      (should-not f90-ts-toc-filter-dim)
+      (f90-ts-toc--set-filter "x")
+      (should (equal (f90-ts-mode-test--toc-lines)
+                     '("mod: m" "  ---contains---" "  subr: s" "    var: x")))
+      (should-not (f90-ts-mode-test--toc-filter-dimmed-lines))
+      (f90-ts-toc-buffer-toggle-filter-dim)
+      (should f90-ts-toc-filter-dim)
+      (should (equal (f90-ts-mode-test--toc-lines)
+                     f90-ts-mode-test--toc-all-lines))
+      (should (equal (f90-ts-mode-test--toc-filter-dimmed-lines)
+                     '("mod: m" "var: a" "var: b" "---contains---"
+                       "subr: s" "fun: f")))
+      (f90-ts-toc-buffer-toggle-filter-dim)
+      (should-not f90-ts-toc-filter-dim)
+      (should (equal (f90-ts-mode-test--toc-lines)
+                     '("mod: m" "  ---contains---" "  subr: s" "    var: x")))
+      (should-not (f90-ts-mode-test--toc-filter-dimmed-lines)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--filter-command-accept ()
+  "Typing a filter in the minibuffer and RET apply and store it."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (ert-simulate-keys (vconcat "x" (kbd "RET"))
+        (f90-ts-toc-buffer-filter)))
+    (should (equal f90-ts-toc--filter "x"))
+    (should-not f90-ts-toc--filter-is-regexp)
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m" "  ---contains---" "  subr: s" "    var: x")))
+    (should (equal (buffer-local-value 'f90-ts-toc--source-filter src)
+                   '("x" . nil)))
+    (should (equal (car f90-ts-toc--filter-history) "x"))
+    ;; the filter is not being typed any more
+    (should-not f90-ts-toc--filter-typing)))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--filter-command-starts-with-old ()
+  "The minibuffer starts with the current filter, an empty result clears it."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (f90-ts-toc--set-filter "x")
+    ;; append to the old filter: "x" and "s" never occur in one name
+    (with-current-buffer f90-ts-toc--buffer-name
+      (ert-simulate-keys (vconcat "s" (kbd "RET"))
+        (f90-ts-toc-buffer-filter)))
+    (should (equal f90-ts-toc--filter "xs"))
+    (should (null (f90-ts-mode-test--toc-lines)))
+    ;; delete everything: all entries are shown again
+    (with-current-buffer f90-ts-toc--buffer-name
+      (ert-simulate-keys (vconcat (kbd "DEL DEL RET"))
+        (f90-ts-toc-buffer-filter)))
+    (should (equal f90-ts-toc--filter ""))
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   f90-ts-mode-test--toc-all-lines))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--filter-command-quit ()
+  "C-g restores the old filter and its regexp flag, which M-r may have changed."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (f90-ts-toc--set-filter "x")
+    (let ((lines (f90-ts-mode-test--toc-lines)))
+      (with-current-buffer f90-ts-toc--buffer-name
+        (condition-case nil
+            (ert-simulate-keys (vconcat "y" (kbd "M-r") (kbd "C-g"))
+              (f90-ts-toc-buffer-filter))
+          (quit nil)))
+      (should (equal f90-ts-toc--filter "x"))
+      (should-not f90-ts-toc--filter-is-regexp)
+      (should (equal (f90-ts-mode-test--toc-lines) lines))
+      (should (equal (buffer-local-value 'f90-ts-toc--source-filter src)
+                     '("x" . nil)))
+      (should-not f90-ts-toc--filter-typing))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--filter-command-toggle-regexp-key ()
+  "M-r in the minibuffer toggles regexp matching, which stays after RET."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (ert-simulate-keys (vconcat "^[af]$" (kbd "M-r") (kbd "RET"))
+        (f90-ts-toc-buffer-filter)))
+    (should (equal f90-ts-toc--filter "^[af]$"))
+    (should f90-ts-toc--filter-is-regexp)
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m" "  var: a" "  ---contains---" "  fun: f")))
+    (should (equal (buffer-local-value 'f90-ts-toc--source-filter src)
+                   '("^[af]$" . t)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--filter-minibuffer-exit-invalid ()
+  "RET on an invalid regexp is refused with the message of the regexp error."
+  (let ((f90-ts-toc--filter-is-regexp t))
+    (with-temp-buffer
+      (insert "x\\(")
+      (let ((err (should-error (f90-ts-toc--filter-minibuffer-exit)
+                               :type 'user-error)))
+        (should (string-prefix-p "Invalid regexp: " (cadr err)))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--filter-minibuffer-toggle-regexp ()
+  "The minibuffer command flips the flag and renders the panel again."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (f90-ts-toc--set-filter "^[af]$")
+    (should (null (f90-ts-mode-test--toc-lines)))
+    ;; outside of a minibuffer: no prompt, the input is the whole buffer
+    (with-temp-buffer
+      (f90-ts-toc--filter-minibuffer-toggle-regexp))
+    (should f90-ts-toc--filter-is-regexp)
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m" "  var: a" "  ---contains---" "  fun: f")))
+    (with-temp-buffer
+      (f90-ts-toc--filter-minibuffer-toggle-regexp))
+    (should-not f90-ts-toc--filter-is-regexp)
+    (should (null (f90-ts-mode-test--toc-lines)))))
 
 
 (provide 'toc-tests-navigation)

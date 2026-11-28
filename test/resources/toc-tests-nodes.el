@@ -169,44 +169,6 @@ See `f90-ts-mode-test--toc-text-tree'.  The entries of structures have the
 start of their doc comments in DOC-BEG.")
 
 
-(defmacro f90-ts-mode-test--toc-with-real (var text &rest body)
-  "Run BODY with VAR a real f90-ts-mode buffer holding TEXT and the panel open.
-Skip the test if the Fortran grammar is not available."
-  (declare (indent 2))
-  `(progn
-     (let* ((f90-ts-toc-show-variables               t)
-            (f90-ts-toc-show-interface-blocks        t)
-            (f90-ts-toc-include-doc-comments         nil)
-            (f90-ts-toc-filter-dim                   nil)
-            (f90-ts-toc-contains-label               "---contains---")
-            (f90-ts-toc-buffer-side                  'left)
-            (f90-ts-toc-buffer-width                 40)
-            (f90-ts-toc-name-shortening              'truncate)
-            (f90-ts-toc-short-labels                 f90-ts-mode-test--toc-short-labels)
-            (f90-ts-toc-ellipsis                     "…")
-            (f90-ts-toc-abbreviate-labels            t)
-            (f90-ts-toc-buffer-auto-sync             t)
-            (f90-ts-toc-buffer-idle-delay            0.5)
-            (f90-ts-toc-show-refs                    nil)
-            (f90-ts-toc-refs-function                #'f90-ts-toc--refs-fetch)
-            (f90-ts-toc-refs-refresh-delay           0.3)
-            (f90-ts-toc-project-function             nil)
-            (f90-ts-toc-project-description-function #'f90-ts-toc--project-description)
-            (transient-mark-mode                     t)
-            (,var (generate-new-buffer "real.f90")))
-       (with-current-buffer ,var
-         (insert ,text)
-         (f90-ts-mode)
-         (goto-char (point-min)))
-       (unwind-protect
-           (progn
-             (delete-other-windows)
-             (switch-to-buffer ,var)
-             (with-current-buffer ,var (f90-ts-toc-buffer-open))
-             ,@body)
-         (f90-ts-mode-test--toc-cleanup (list ,var))))))
-
-
 (defun f90-ts-mode-test--toc-line-of (pos)
   "Return the line number of POS in the current buffer, or nil."
   (and pos (line-number-at-pos pos)))
@@ -522,6 +484,86 @@ The panel keeps listing the whole buffer."
       (should-error (f90-ts-toc-buffer-comment-node) :type 'buffer-read-only)
       (should (equal text
                      (with-current-buffer src (buffer-string)))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--comment-node-custom ()
+  "Comment the node with the given prefix, focus and source point stay."
+  (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-doc-text
+    (let ((point-before (with-current-buffer src (point)))
+          (prefix "!X "))
+      (f90-ts-mode-test--toc-select-entry "fun: f")
+      (f90-ts-toc-buffer-comment-node-custom prefix)
+      (should (eq (window-buffer (selected-window))
+                  (get-buffer f90-ts-toc--buffer-name)))
+      (with-current-buffer src
+        (should (= (point) point-before))
+        (save-excursion
+          (goto-char (point-min))
+          ;; the two lines of the function, nothing else
+          (should (= 2
+                     (cl-loop
+                      while (re-search-forward (regexp-quote prefix) nil t)
+                      count (point))))
+          (goto-char (point-min))
+          (should-not (re-search-forward "^[ \t]*function f()" nil t))
+          ;; the default prefix is not used, the doc comments are untouched
+          (goto-char (point-min))
+          (should-not (re-search-forward
+                       (regexp-quote f90-ts-comment-region-prefix) nil t))
+          (goto-char (point-min))
+          (should (re-search-forward "^  ! adjacent a$" nil t)))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--comment-node-custom-prompt ()
+  "Interactively the prefix is read from the extra and the default prefixes."
+  (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-doc-text
+    (let ((f90-ts-extra-comment-prefixes '("!X " "!Y "))
+          (candidates nil))
+      (f90-ts-mode-test--toc-select-entry "fun: f")
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_prompt collection &rest _)
+                   (setq candidates collection)
+                   "!Y ")))
+        (call-interactively #'f90-ts-toc-buffer-comment-node-custom))
+      (should (equal candidates
+                     (append f90-ts-extra-comment-prefixes
+                             (list f90-ts-comment-region-prefix))))
+      (with-current-buffer src
+        (save-excursion
+          (goto-char (point-min))
+          (should (= 2
+                     (cl-loop
+                      while (re-search-forward (regexp-quote "!Y ") nil t)
+                      count (point)))))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--comment-node-custom-refused ()
+  "Nothing is commented, and nothing asked, for a node which is not accessible."
+  (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-doc-text
+    (f90-ts-mode-test--toc-select-entry "subr: s")
+    (f90-ts-toc-buffer-narrow-node)
+    (let ((text (with-current-buffer src
+                  (save-restriction (widen) (buffer-string))))
+          (asked nil))
+      (f90-ts-mode-test--toc-select-entry "fun: f")
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (&rest _) (setq asked t) "!X ")))
+        ;; outside of the restriction: refused before the user is asked
+        (should-error (call-interactively #'f90-ts-toc-buffer-comment-node-custom)
+                      :type 'user-error)
+        (should-not asked)
+        (should-error (f90-ts-toc-buffer-comment-node-custom "!X ")
+                      :type 'user-error))
+      (should (equal text (with-current-buffer src
+                            (save-restriction (widen) (buffer-string)))))
+      ;; read-only source: the error of the buffer
+      (with-current-buffer src (setq buffer-read-only t))
+      (f90-ts-mode-test--toc-select-entry "subr: s")
+      (should-error (f90-ts-toc-buffer-comment-node-custom "!X ")
+                    :type 'buffer-read-only)
+      (should (equal text (with-current-buffer src
+                            (save-restriction (widen) (buffer-string))))))))
+
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--node-ops-outside-restriction ()
@@ -1090,17 +1132,14 @@ like after other changes of the toc buffer."
   (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-nested-text
     (f90-ts-mode-test--toc-select-entry "subr: s")
     (f90-ts-toc-buffer-narrow-node)
-    (let ((other (generate-new-buffer "other")))
-      (unwind-protect
-          (progn
-            (select-window (get-buffer-window src))
-            (switch-to-buffer other)
-            (kill-buffer src)
-            (f90-ts-toc--tick)
-            (should-not (f90-ts-mode-test--toc-confined-lines))
-            (with-current-buffer f90-ts-toc--buffer-name
-              (should-not f90-ts-toc--buffer-restriction)))
-        (kill-buffer other)))))
+    (f90-ts-mode-test--toc-with-other-buffer other
+      (select-window (get-buffer-window src))
+      (switch-to-buffer other)
+      (kill-buffer src)
+      (f90-ts-toc--tick)
+      (should-not (f90-ts-mode-test--toc-confined-lines))
+      (with-current-buffer f90-ts-toc--buffer-name
+        (should-not f90-ts-toc--buffer-restriction)))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--confine-operations-on-confined-lines ()

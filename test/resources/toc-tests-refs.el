@@ -139,13 +139,12 @@ The module m and the function f have none."
 BINDINGS is as for `f90-ts-mode-test--toc-with-sources', each source visits a
 file of its name in a temporary directory, which also holds other.f90.  The
 reference indicators are on, and the table of the backend is empty, see
-`f90-ts-mode-test--toc-xref-fill'.  The project generations are bound too."
+`f90-ts-mode-test--toc-xref-fill'."
   (declare (indent 1))
   `(let ((f90-ts-mode-test--toc-xref-dir
           (make-temp-file "f90-ts-toc-xref-" t))
          (f90-ts-mode-test--toc-xref-items nil)
          (f90-ts-mode-test--toc-xref-queries nil)
-         (f90-ts-toc--project-generations (make-hash-table :test #'equal))
          (create-lockfiles nil))
      (unwind-protect
          (f90-ts-mode-test--toc-with-sources ,bindings
@@ -488,8 +487,7 @@ again is harmless."
   "The project is resolved once per buffer, resolver and default directory.
 A resolver without project gives the buffer itself as key."
   (f90-ts-mode-test--toc-with-sources ((a "a.f90") (b "b.f90"))
-    (let ((f90-ts-toc--project-generations (make-hash-table :test #'equal))
-          (f90-ts-mode-test--toc-project-calls 0)
+    (let ((f90-ts-mode-test--toc-project-calls 0)
           (f90-ts-mode-test--toc-project-alist
            (list (cons a "proj")))
           (f90-ts-toc-project-function
@@ -520,8 +518,7 @@ Buffers of one project share the counter, other projects keep theirs.
 Without a project function each buffer has its own counter, which is removed
 when the buffer is killed."
   (f90-ts-mode-test--toc-with-sources ((a "a.f90") (b "b.f90") (c "c.f90"))
-    (let ((f90-ts-toc--project-generations (make-hash-table :test #'equal))
-          (f90-ts-mode-test--toc-project-alist
+    (let ((f90-ts-mode-test--toc-project-alist
            (list (cons a "proj") (cons b "proj") (cons c "other")))
           (f90-ts-toc-project-function
            #'f90-ts-mode-test--toc-project-resolver))
@@ -557,25 +554,24 @@ when the buffer is killed."
 The line shows the description of the project and the generation, which the
 panel updates after an edit in another buffer of the project."
   (f90-ts-mode-test--toc-with-sources ((a "a.f90") (b "b.f90") (c "c.f90"))
-    (let ((f90-ts-toc--project-generations (make-hash-table :test #'equal)))
-      ;; no project function: name, filter, rule
-      (with-current-buffer a (f90-ts-toc-buffer-open))
-      (should (= (length (f90-ts-mode-test--toc-header-lines)) 3))
-      (let ((f90-ts-mode-test--toc-project-alist
-             (list (cons a "proj") (cons b "proj") (cons c "other")))
-            (f90-ts-toc-project-function
-             #'f90-ts-mode-test--toc-project-resolver)
-            (f90-ts-toc-project-description-function
-             (lambda (project) (format "<%s>" project))))
-        (f90-ts-toc--tick)
-        (should (equal (f90-ts-mode-test--toc-header-lines-project)
-                       "Project: <proj>"))
-        ;; no project found: the buffer is alone
-        (setq f90-ts-mode-test--toc-project-alist nil)
-        (with-current-buffer a (setq f90-ts-toc--project-cache nil))
-        (f90-ts-toc--tick)
-        (should (equal (f90-ts-mode-test--toc-header-lines-project)
-                       "Project: (no project)"))))))
+    ;; no project function: name, filter, rule
+    (with-current-buffer a (f90-ts-toc-buffer-open))
+    (should (= (length (f90-ts-mode-test--toc-header-lines)) 3))
+    (let ((f90-ts-mode-test--toc-project-alist
+           (list (cons a "proj") (cons b "proj") (cons c "other")))
+          (f90-ts-toc-project-function
+           #'f90-ts-mode-test--toc-project-resolver)
+          (f90-ts-toc-project-description-function
+           (lambda (project) (format "<%s>" project))))
+      (f90-ts-toc--tick)
+      (should (equal (f90-ts-mode-test--toc-header-lines-project)
+                     "Project: <proj>"))
+      ;; no project found: the buffer is alone
+      (setq f90-ts-mode-test--toc-project-alist nil)
+      (with-current-buffer a (setq f90-ts-toc--project-cache nil))
+      (f90-ts-toc--tick)
+      (should (equal (f90-ts-mode-test--toc-header-lines-project)
+                     "Project: (no project)")))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-stale-by-other-buffer ()

@@ -401,15 +401,18 @@ to exercise the reference display without an LSP server."
 
 (defcustom f90-ts-toc-project-function nil
   "How to identify the project of a Fortran source buffer.
-Nil means that all source files are considered part of the same project.
-The value `project' uses the built-in `project.el' API, `projectile' uses
-function `projectile-project-root' when available.  Function is called with the
-source buffer as its sole argument and should return a project identifier.
+Identifying projects is necessary to handle and update references in other
+files of the same project.
+Nil means that no projects are recognised and files do not interact with
+each other.  The value `project' uses the built-in `project.el' API,
+`projectile' uses function `projectile-project-root' when available.
+Function is called with the source buffer as its sole argument and should
+return a project identifier.
 Project identifiers are compared with `equal'.  A function may return any
 stable object; use `f90-ts-toc-project-description-function' to control how
 that object is displayed in the TOC header."
-  :type '(choice (const :tag "All files belong to one project" nil)
-                 (const :tag "project.el" project)
+  :type '(choice (const :tag "off" nil)
+                 (const :tag "project" project)
                  (const :tag "Projectile" projectile)
                  (function :tag "Custom project resolver"))
   :group 'f90-ts-toc)
@@ -475,16 +478,74 @@ occurs for type-bound procedures, which are not listed.")
 This applies to interface blocks without a generic name.")
 
 
+(cl-defstruct f90-ts-toc-queries-cache
+  "Data derived from the toc query specifications, see `f90-ts-toc--queries'.
+NAV and EXTRA are the values of `f90-ts--nav-queries' and
+`f90-ts-toc--extra-queries' which the data was derived from.  The cache is
+stale as soon as one of them is no longer `eq' to the current value, for
+example after the constant was redefined by evaluating it again.
+ALL is the list of all specifications, PLISTS a hash table mapping a key to its
+plist (the first specification of a key wins), and CAPTURE-KEYS an alist
+mapping capture symbols to keys.  COMPILED is the compiled tree query, built on
+first use by `f90-ts-toc--tree-query'."
+  nav extra all plists capture-keys compiled)
+
+
+(defvar f90-ts-toc--queries-cache nil
+  "The current `f90-ts-toc-queries-cache', or nil if none was built yet.
+Use `f90-ts-toc--queries-cache-get', which rebuilds a stale cache.")
+
+
+(defun f90-ts-toc--queries-cache-build ()
+  "Build a `f90-ts-toc-queries-cache' from the current query specifications."
+  (let* ((nav   f90-ts--nav-queries)
+         (extra f90-ts-toc--extra-queries)
+         (all   (append nav extra))
+         (plists (make-hash-table :test 'equal)))
+    ;; the first specification of a key wins, as with `alist-get'
+    (cl-loop
+     for (key . plist) in all
+     unless (gethash key plists)
+     do (puthash key plist plists))
+    (make-f90-ts-toc-queries-cache
+     :nav          nav
+     :extra        extra
+     :all          all
+     :plists       plists
+     :capture-keys (cl-loop
+                    for (key . plist) in all
+                    collect (cons (plist-get plist :capture) key)))))
+
+
+(defun f90-ts-toc--queries-cache-get ()
+  "Return the current `f90-ts-toc-queries-cache', rebuild it if it is stale."
+  (let ((cache f90-ts-toc--queries-cache))
+    (if (and cache
+             (eq (f90-ts-toc-queries-cache-nav cache) f90-ts--nav-queries)
+             (eq (f90-ts-toc-queries-cache-extra cache)
+                 f90-ts-toc--extra-queries))
+        cache
+      (setq f90-ts-toc--queries-cache (f90-ts-toc--queries-cache-build)))))
+
+
 (defun f90-ts-toc--queries ()
-  "Return `f90-ts--nav-queries' followed by `f90-ts-toc--extra-queries'."
-  (append f90-ts--nav-queries f90-ts-toc--extra-queries))
+  "Return `f90-ts--nav-queries' followed by `f90-ts-toc--extra-queries'.
+The list is computed once and shared, so it must not be modified."
+  (f90-ts-toc-queries-cache-all (f90-ts-toc--queries-cache-get)))
+
+
+(defun f90-ts-toc--query-plist (key)
+  "Return the plist of the query specification for KEY, or nil.
+KEY is a string from `f90-ts-toc--queries'.  If several specifications have the
+same key, the first one is used."
+  (gethash key
+           (f90-ts-toc-queries-cache-plists (f90-ts-toc--queries-cache-get))))
 
 
 (defun f90-ts-toc--capture-keys ()
-  "Return an alist mapping capture symbols to keys for all toc queries."
-  (cl-loop
-   for (key . plist) in (f90-ts-toc--queries)
-   collect (cons (plist-get plist :capture) key)))
+  "Return an alist mapping capture symbols to keys for all toc queries.
+The alist is computed once and shared, so it must not be modified."
+  (f90-ts-toc-queries-cache-capture-keys (f90-ts-toc--queries-cache-get)))
 
 
 (defun f90-ts-toc--entry-label (key name)
@@ -493,8 +554,7 @@ KEY is a string from `f90-ts-toc--queries'.  NAME is the identifier or name
 of the entry.
 The base label is looked up via :label in the query plist.  If NAME is
 non-nil and non-empty it is appended as \"LABEL: NAME\"."
-  (let* ((plist (alist-get key (f90-ts-toc--queries) nil nil #'string=))
-         (label-base (plist-get plist :label)))
+  (let ((label-base (plist-get (f90-ts-toc--query-plist key) :label)))
     (if (and name (not (string-empty-p name)))
         (format "%s: %s" label-base name)
       label-base)))
@@ -604,31 +664,30 @@ The buffer is registered with this key in `f90-ts-toc--project-buffers'.")
 
 
 (defun f90-ts-toc--project-key (buffer)
-  "Return the generation key for BUFFER and register BUFFER under it.
+  "Return the generation key for BUFFER.
 Resolve the project only once per buffer and per resolver and default
-directory pair, so project discovery does not run on every keystroke.
-If no project can be identified, use BUFFER itself as the key."
-  (let ((key
-         (if (null f90-ts-toc-project-function)
-             (cons :buffer buffer)
-           (with-current-buffer buffer
-             (let ((resolver f90-ts-toc-project-function)
-                   (cache    f90-ts-toc--project-cache))
-               (if (and cache
-                        (eq (f90-ts-toc-project-cache-resolver cache) resolver)
-                        (equal (f90-ts-toc-project-cache-directory cache)
-                               default-directory))
-                   (f90-ts-toc-project-cache-project cache)
-                 (let ((resolved (or (f90-ts-toc--project buffer)
-                                     (cons :buffer buffer))))
-                   (setq f90-ts-toc--project-cache
-                         (make-f90-ts-toc-project-cache
-                          :resolver  resolver
-                          :directory default-directory
-                          :project   resolved))
-                   resolved)))))))
-    (f90-ts-toc--register-project-buffer buffer key)
-    key))
+directory pair, so project discovery does not run on every keystroke.  The
+result is cached in `f90-ts-toc--project-cache'.  If no project can be
+identified, use BUFFER itself as the key.  This does not register BUFFER, see
+`f90-ts-toc--register-project-buffer'."
+  (if (null f90-ts-toc-project-function)
+      (cons :buffer buffer)
+    (with-current-buffer buffer
+      (let ((resolver f90-ts-toc-project-function)
+            (cache    f90-ts-toc--project-cache))
+        (if (and cache
+                 (eq (f90-ts-toc-project-cache-resolver cache) resolver)
+                 (equal (f90-ts-toc-project-cache-directory cache)
+                        default-directory))
+            (f90-ts-toc-project-cache-project cache)
+          (let ((resolved (or (f90-ts-toc--project buffer)
+                              (cons :buffer buffer))))
+            (setq f90-ts-toc--project-cache
+                  (make-f90-ts-toc-project-cache
+                   :resolver  resolver
+                   :directory default-directory
+                   :project   resolved))
+            resolved))))))
 
 
 (defun f90-ts-toc--project-description (project)
@@ -654,9 +713,12 @@ which includes the fallback keys of buffers without a project."
 
 
 (defun f90-ts-toc--after-change (&rest _)
-  "Increment the project generation after a Fortran source edit."
-  (f90-ts-toc--project-changed
-   (f90-ts-toc--project-key (current-buffer))))
+  "Increment the project generation after a Fortran source edit.
+The buffer is registered under its project key, see
+`f90-ts-toc--register-project-buffer'."
+  (let ((key (f90-ts-toc--project-key (current-buffer))))
+    (f90-ts-toc--register-project-buffer (current-buffer) key)
+    (f90-ts-toc--project-changed key)))
 
 
 (defun f90-ts-toc--project-setup ()
@@ -678,26 +740,27 @@ The project is resolved lazily, on the first edit or render."
   (setq f90-ts-toc--project-cache nil))
 
 
+(defun f90-ts-toc--call-in-f90-ts-buffers (fn)
+  "Call FN without arguments in every f90-ts buffer, with it as current buffer."
+  (cl-loop
+   for buf in (buffer-list)
+   do (with-current-buffer buf
+        (when (derived-mode-p 'f90-ts-mode)
+          (funcall fn)))))
+
+
 (defun f90-ts-toc--tracking-enable ()
   "Track edits in all f90-ts buffers, existing and future ones.
 This is internal and driven by the panel, see `f90-ts-toc--start'.
 It is undone by `f90-ts-toc--tracking-disable'."
   (add-hook 'f90-ts-mode-hook #'f90-ts-toc--project-setup)
-  (cl-loop
-   for buf in (buffer-list)
-   do (with-current-buffer buf
-        (when (derived-mode-p 'f90-ts-mode)
-          (f90-ts-toc--project-setup)))))
+  (f90-ts-toc--call-in-f90-ts-buffers #'f90-ts-toc--project-setup))
 
 
 (defun f90-ts-toc--tracking-disable ()
   "Stop tracking edits in all f90-ts buffers, see `f90-ts-toc--stop'."
   (remove-hook 'f90-ts-mode-hook #'f90-ts-toc--project-setup)
-  (cl-loop
-   for buf in (buffer-list)
-   do (with-current-buffer buf
-        (when (derived-mode-p 'f90-ts-mode)
-          (f90-ts-toc--project-dispose)))))
+  (f90-ts-toc--call-in-f90-ts-buffers #'f90-ts-toc--project-dispose))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -713,28 +776,26 @@ Used to verify via `treesit-node-eq' whether the cache is still valid.")
   "The last generated sparse toc tree.")
 
 
-(defvar f90-ts-toc--tree-query-compiled nil
-  "Pre-compiled tree-sitter query for menu generation with struct captures.
-Compiled on first use by `f90-ts-toc--tree-query'.")
-
-
 (defun f90-ts-toc--tree-query ()
-  "Return the compiled query for menu generation, compile it if necessary."
-  (or f90-ts-toc--tree-query-compiled
-      (setq f90-ts-toc--tree-query-compiled
-            (treesit-query-compile
-             'fortran
-             (mapconcat
-              (lambda (entry)
-                (let ((query (plist-get (cdr entry) :query)))
-                  ;; wrap each original query with @struct on the outer form
-                  ;; Example:
-                  ;;   (subroutine (...) @name_subroutine)
-                  ;; becomes:
-                  ;;   ((subroutine (...) @name_subroutine) @struct)
-                  (concat "(" query " @struct)")))
-              (f90-ts-toc--queries)
-              "\n")))))
+  "Return the compiled query for menu generation, compile it if necessary.
+The compiled query is kept in the `f90-ts-toc-queries-cache', so it is
+compiled again when the query specifications were redefined."
+  (let ((cache (f90-ts-toc--queries-cache-get)))
+    (or (f90-ts-toc-queries-cache-compiled cache)
+        (setf (f90-ts-toc-queries-cache-compiled cache)
+              (treesit-query-compile
+               'fortran
+               (mapconcat
+                (lambda (entry)
+                  (let ((query (plist-get (cdr entry) :query)))
+                    ;; wrap each original query with @struct on the outer form
+                    ;; Example:
+                    ;;   (subroutine (...) @name_subroutine)
+                    ;; becomes:
+                    ;;   ((subroutine (...) @name_subroutine) @struct)
+                    (concat "(" query " @struct)")))
+                (f90-ts-toc-queries-cache-all cache)
+                "\n"))))))
 
 
 (defun f90-ts-toc--tree-combine-captures (captures)
@@ -771,27 +832,27 @@ nodes after struct.  For a struct without name, return the triple
   #'f90-ts-toc--tree-node-hash-fn)
 
 
-(defun f90-ts-toc--contains-pos (struct-node node-table)
+(defun f90-ts-toc--contains-pos (struct-node groups)
   "Return the position of the keyword separating procedures in STRUCT-NODE.
 This is the start of the \"contains\" statement of STRUCT-NODE, or nil.
 The statement is either a child of STRUCT-NODE or a child of a wrapper node
 which is a child of STRUCT-NODE (like the list of internal procedures).
-Children which are entries in NODE-TABLE themselves are not searched, so that a
-nested procedure or type does not contribute its own `contains'."
+Children which are struct nodes in GROUPS themselves, see
+`f90-ts-toc--tree-entity-groups', are not searched, so that a nested procedure
+or type does not contribute its own `contains'."
   (cl-flet ((contains-p (n)
               (f90-ts--node-type-p n "contains_statement")))
     (cl-loop
      for child in (treesit-node-children struct-node)
-     thereis (cond
-              ((contains-p child)
-               (treesit-node-start child))
-              ((gethash child node-table)
-               nil)
-              (t
-               (cl-loop
-                for grandchild in (treesit-node-children child)
-                when (contains-p grandchild)
-                return (treesit-node-start grandchild)))))))
+     for found = (cond
+                  ((contains-p child)
+                   child)
+                  ((gethash child groups)
+                   nil)
+                  (t
+                   (cl-find-if #'contains-p (treesit-node-children child))))
+     when found
+     return (treesit-node-start found))))
 
 
 (defun f90-ts-toc--anonymous-name (struct-node)
@@ -812,19 +873,22 @@ CAP-SYM is the capture symbol of the name, or nil if the struct has no name.
 STRUCT-NODE is the struct node.  CAPTURE-KEYS maps capture symbols to keys.
 A struct without name is only listed for a type in
 `f90-ts-toc--anonymous-kinds'.  The :parent property of the query is taken
-into account."
-  (let ((key (if cap-sym
-                 (alist-get cap-sym capture-keys)
-               (car (member (treesit-node-type struct-node)
-                            f90-ts-toc--anonymous-kinds)))))
-    (when cap-sym
-      (cl-assert key nil "key is nil for capture-symbol = %s, struct = %s"
-                 cap-sym struct-node))
+into account: if present, the parent of STRUCT-NODE must be of one of these
+types.  A capture symbol without key is an error, as the queries and
+CAPTURE-KEYS are built from the same specifications."
+  (let* ((type   (treesit-node-type struct-node))
+         (key    (if cap-sym
+                     (or (alist-get cap-sym capture-keys)
+                         (error "No toc key for capture symbol %s, struct %s"
+                                cap-sym struct-node))
+                   (and (member type f90-ts-toc--anonymous-kinds)
+                        type)))
+         (parent (plist-get (and key
+                                 (f90-ts-toc--query-plist key))
+                            :parent)))
     (and key
-         (f90-ts--node-type-p
-          (treesit-node-parent struct-node)
-          (plist-get (alist-get key (f90-ts-toc--queries) nil nil #'string=)
-                     :parent))
+         (or (null parent)
+             (f90-ts--node-type-p (treesit-node-parent struct-node) parent))
          key)))
 
 
@@ -905,59 +969,100 @@ DOC-BEG is the start of the doc comments before the struct, see
   key name pos contains span doc-beg)
 
 
-(defun f90-ts-toc--tree-node-table (root)
-  "Capture all menu nodes under ROOT in two passes using name-struct pairing.
-Return a hash table mapping each struct node to a list of `f90-ts-toc-entry'
-structs."
-  (let* ((captures (treesit-query-capture root (f90-ts-toc--tree-query)))
-         (entities (f90-ts-toc--tree-combine-captures captures))
-         (capture-keys (f90-ts-toc--capture-keys))
-         (table (make-hash-table :test 'f90-ts-toc--tree-node-hash-test)))
-    ;; pass 1: collect entries per struct node (in reverse order)
+(defun f90-ts-toc--tree-entity-groups (root)
+  "Group the toc entities under ROOT per struct node.
+Return a hash table mapping each struct node to its specs, a list
+of (KEY NAME POS) without duplicates, in reverse capture order.  The grouping
+is done first, as `f90-ts-toc--contains-pos' needs to know all struct nodes.
+ROOT must be the root node of the widened buffer, see
+`f90-ts-toc--tree-node-table'."
+  (let ((capture-keys (f90-ts-toc--capture-keys))
+        (groups (make-hash-table :test 'f90-ts-toc--tree-node-hash-test)))
     (cl-loop
-     for (cap-sym struct-node name-node) in entities
+     for (cap-sym struct-node name-node)
+     in (f90-ts-toc--tree-combine-captures
+         (treesit-query-capture root (f90-ts-toc--tree-query)))
      for key = (f90-ts-toc--entity-key cap-sym struct-node capture-keys)
      when key
-     do (cl-pushnew
-         (make-f90-ts-toc-entry
-          :key key
-          :name (if name-node
-                    (treesit-node-text name-node t)
-                  (f90-ts-toc--anonymous-name struct-node))
-          :pos (treesit-node-start (or name-node struct-node))
-          ;; :contains is filled in pass 2
-          :span (save-restriction
-                  (widen)
-                  (f90-ts--node-span-trimmed struct-node))
-          :doc-beg (unless (f90-ts-toc--line-kind-p key)
-                     (f90-ts-toc--doc-start struct-node)))
-         (gethash struct-node table)
-         :test #'equal))
-    ;; pass 2: restore order and fill :contains where the struct has one,
-    ;; replacing the value of the current key during `maphash' is allowed
-    (maphash
-     (lambda (struct-node entries)
-       (let ((ordered (nreverse entries))
-             (contains (f90-ts-toc--contains-pos struct-node table)))
-         (dolist (entry ordered)
-           (setf (f90-ts-toc-entry-contains entry) contains))
-         (puthash struct-node ordered table)))
-     table)
+     do (cl-pushnew (list key
+                          (if name-node
+                              (treesit-node-text name-node t)
+                            (f90-ts-toc--anonymous-name struct-node))
+                          (treesit-node-start (or name-node struct-node)))
+                    (gethash struct-node groups)
+                    :test #'equal)
+     finally return groups)))
+
+
+(defun f90-ts-toc--tree-make-entries (struct-node specs groups)
+  "Return the list of `f90-ts-toc-entry' structs for STRUCT-NODE.
+SPECS is the list of specs of STRUCT-NODE in GROUPS, in reverse order, see
+`f90-ts-toc--tree-entity-groups'.  Span, `contains' position and start of doc
+comment only depend on STRUCT-NODE, so they are computed once and not per
+entry.  Only structures, not the kinds in `f90-ts-toc--line-kinds', can have
+a `contains' or doc comments, so those are skipped for line kinds.
+The buffer must be widened, see `f90-ts-toc--tree-node-table'."
+  (let* ((structure-p (cl-notevery
+                       (lambda (spec) (f90-ts-toc--line-kind-p (car spec)))
+                       specs))
+         (contains (and structure-p
+                        (f90-ts-toc--contains-pos struct-node groups)))
+         (doc-beg  (and structure-p
+                        (f90-ts-toc--doc-start struct-node)))
+         (span     (f90-ts--node-span-trimmed struct-node)))
+    (cl-loop
+     for (key name pos) in (reverse specs)
+     collect (make-f90-ts-toc-entry
+              :key key
+              :name name
+              :pos pos
+              :contains contains
+              :span span
+              :doc-beg (and (not (f90-ts-toc--line-kind-p key))
+                            doc-beg)))))
+
+
+(defun f90-ts-toc--tree-node-table (root)
+  "Capture all toc nodes under ROOT using name-struct pairing.
+Return a hash table mapping each struct node to a list of `f90-ts-toc-entry'
+structs in capture order.  Each entry is constructed once, with its `contains'
+position already set, see `f90-ts-toc--tree-make-entries'.
+
+The buffer must be widened and ROOT must be its root node, as returned by
+`treesit-buffer-root-node' while widened.  The parser follows the restriction,
+so with a narrowed buffer the spans and positions would be computed against a
+different tree than the one the nodes belong to.  `f90-ts-toc--tree-build' takes
+care of this.  Nothing here widens, apart from `f90-ts-toc--doc-start'."
+  (let ((groups (f90-ts-toc--tree-entity-groups root))
+        (table  (make-hash-table :test 'f90-ts-toc--tree-node-hash-test)))
+    (cl-loop
+     for struct-node being the hash-keys of groups using (hash-values specs)
+     do (puthash struct-node
+                 (f90-ts-toc--tree-make-entries struct-node specs groups)
+                 table))
     table))
 
 
-(defun f90-ts-toc--tree-predicate (node-table)
-  "Return a predicate that accepts nodes present in NODE-TABLE."
-  (lambda (node)
-    (gethash node node-table)))
+(defun f90-ts-toc--tree-cache-valid-p (root)
+  "Return non-nil if the cached toc tree was built for ROOT and is current.
+ROOT is the root node of the widened buffer.  The cache is in
+`f90-ts-toc--tree-cache' and `f90-ts-toc--tree-cache-root'."
+  (and f90-ts-toc--tree-cache-root
+       f90-ts-toc--tree-cache
+       (treesit-node-eq root f90-ts-toc--tree-cache-root)
+       (not (treesit-node-check f90-ts-toc--tree-cache-root 'outdated))))
 
 
-(defun f90-ts-toc--tree-process-fn (node-table)
-  "Return a PROCESS-FN for `treesit-induce-sparse-node' for the toc tree.
-The returned process function replaces a raw node with its entry list
-from NODE-TABLE."
-  (lambda (node)
-    (gethash node node-table)))
+(defun f90-ts-toc--tree-sparse (root)
+  "Return the sparse toc tree under ROOT, see `f90-ts-toc--tree-build'.
+ROOT must be the root node of the widened buffer, see
+`f90-ts-toc--tree-node-table'."
+  (let* ((node-table (f90-ts-toc--tree-node-table root))
+         ;; accepts the nodes of NODE-TABLE and replaces a raw node by its
+         ;; entry list, thus it is predicate and process function
+         (entries    (lambda (node)
+                       (gethash node node-table))))
+    (treesit-induce-sparse-tree root entries entries)))
 
 
 (defun f90-ts-toc--tree-build ()
@@ -970,7 +1075,9 @@ A sparse node in the tree is a pair (ENTRIES . CHILDREN),
 where ENTRIES is a list of `f90-ts-toc-entry' structs as produced by
 `f90-ts-toc--tree-node-table'.  CHILDREN is a list of sparse nodes which are
 children of the sparse node.
-If a sparse node has children, then ENTRIES should contain at most one entry.
+A sparse node with children normally has exactly one entry.  Should it have
+more, only the first entry gets the children and the others are shown as
+siblings without children, see `f90-ts-toc--buffer-from-sparse-tree'.
 For example, the root node usually is not interesting itself but has a list of
 children, so ENTRIES=nil but CHILDREN is non-empty."
   ;; always build the tree for the whole buffer, also if it is narrowed.  The
@@ -979,32 +1086,27 @@ children, so ENTRIES=nil but CHILDREN is non-empty."
   (save-restriction
     (widen)
     (let ((root (treesit-buffer-root-node)))
-      (if (and f90-ts-toc--tree-cache-root
-               f90-ts-toc--tree-cache
-               (treesit-node-eq root f90-ts-toc--tree-cache-root)
-               (not (treesit-node-check f90-ts-toc--tree-cache-root 'outdated)))
-          f90-ts-toc--tree-cache
-        (let* ((node-table  (f90-ts-toc--tree-node-table root))
-               (sparse-tree (treesit-induce-sparse-tree
-                             root
-                             (f90-ts-toc--tree-predicate node-table)
-                             (f90-ts-toc--tree-process-fn node-table))))
+      (unless (f90-ts-toc--tree-cache-valid-p root)
+        ;; compute first: if this fails, root and tree of the cache stay paired
+        (let ((tree (f90-ts-toc--tree-sparse root)))
           (setq f90-ts-toc--tree-cache-root root)
-          (setq f90-ts-toc--tree-cache      sparse-tree)
-          sparse-tree)))))
+          (setq f90-ts-toc--tree-cache      tree)))
+      f90-ts-toc--tree-cache)))
 
 
 ;;;-----------------------------------------------------------------------------
 ;;; toc buffer: based on toc tree
 
-;; There is exactly one toc buffer and one global idle timer.
-;; The timer follows the selected window: whenever Emacs is idle and the
+;; There is exactly one toc buffer, with two global timers.
+;; The idle timer follows the selected window: whenever Emacs is idle and the
 ;; selected window shows an f90-ts buffer, the toc buffer is switched to that
 ;; buffer, refreshed if the buffer was modified and synced to point.
 ;; If the toc buffer itself is selected, the f90-ts window selected last is
 ;; followed instead, see `f90-ts-toc--followed-window'.
 ;; Polling is used to discover changes or point movement in the source buffer.
 ;; The timer is cancelled when the toc buffer is killed.
+;; A second refresh timer is used to lazily update stale references when those
+;; are enabled.
 
 (defvar f90-ts-toc--buffer-name "*F90-TS TOC*"
   "Buffer name for the f90-ts toc buffer.")
@@ -1224,8 +1326,7 @@ CHILDREN is a (possibly empty) list of child nodes."
        (or (and (not f90-ts-toc-show-variables)
                 (string= kind "variable_declaration"))
            (and (not f90-ts-toc-show-interface-blocks)
-                (cl-member kind '("interface" "procedure_statement")
-                       :test #'string=)))))
+                (member kind '("interface" "procedure_statement"))))))
 
 
 (defconst f90-ts-toc--line-kinds '("variable_declaration" "procedure_statement")
@@ -1445,21 +1546,19 @@ buffer."
               (owner  (f90-ts-toc--associated-entry
                        (mapcar
                         (lambda (node)
-                          (list node
-                                (marker-position
-                                 (f90-ts-toc-buffer-node-marker node))
-                                (f90-ts-toc-buffer-node-doc-beg node)
-                                (f90-ts-toc-buffer-node-kind node)))
+                          (f90-ts-toc--association-item
+                           node
+                           (f90-ts-toc-buffer-node-marker node)
+                           (f90-ts-toc-buffer-node-doc-beg node)
+                           (f90-ts-toc-buffer-node-kind node)))
                         nodes)
                        pos)))
     ;; the copies of the filter share the markers of the original nodes
-    (cl-loop
-     with shown = (make-hash-table :test #'eq)
-     for node in (f90-ts-toc--flatten-nodes
-                  (f90-ts-toc--filter-nodes f90-ts-toc--buffer-nodes regexp))
-     do (puthash (f90-ts-toc-buffer-node-marker node) t shown)
-     finally return (not (gethash (f90-ts-toc-buffer-node-marker owner)
-                                  shown)))))
+    (not (cl-find (f90-ts-toc-buffer-node-marker owner)
+                  (f90-ts-toc--flatten-nodes
+                   (f90-ts-toc--filter-nodes f90-ts-toc--buffer-nodes regexp))
+                  :key #'f90-ts-toc-buffer-node-marker
+                  :test #'eq))))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -1488,11 +1587,6 @@ It is the same as the filter, but only while the filter is typed.")
   "Width available for lines at the last render of the toc buffer.")
 
 
-(defvar f90-ts-toc--render-reserve 0
-  "Columns reserved at the end of an entry line for the reference indicator.
-Bound per node while rendering, see `f90-ts-toc--buffer-render-nodes'.")
-
-
 (defvar f90-ts-toc--render-refs-available nil
   "Non-nil while rendering if reference expansion is available for the source.
 Bound once per render by `f90-ts-toc--buffer-render' and read by
@@ -1507,18 +1601,20 @@ Bound once per render by `f90-ts-toc--buffer-render' and read by
    return (substring string start)))
 
 
-(defun f90-ts-toc--shorten-name (name width)
+(defun f90-ts-toc--shorten-name (name width &optional mode)
   "Return NAME shortened to display width WIDTH.
-Shorten from the side given by `f90-ts-toc-name-shortening' and mark the cut
-with `f90-ts-toc-ellipsis'.  Return NAME unchanged if it fits, if shortening
-is `truncate', or if WIDTH is too small to show anything besides the marker."
-  (let* ((ellipsis (or f90-ts-toc-ellipsis ""))
+Shorten from the side given by MODE, one of `truncate', `left' and `right',
+default `f90-ts-toc-name-shortening', and mark the cut with
+`f90-ts-toc-ellipsis'.  Return NAME unchanged if it fits, if MODE is
+`truncate', or if WIDTH is too small to show anything besides the marker."
+  (let* ((mode     (or mode f90-ts-toc-name-shortening))
+         (ellipsis (or f90-ts-toc-ellipsis ""))
          (avail    (- width (string-width ellipsis))))
     (cond
-     ((eq f90-ts-toc-name-shortening 'truncate) name)
-     ((<= (string-width name) width)            name)
-     ((< avail 1)                               name)
-     ((eq f90-ts-toc-name-shortening 'left)
+     ((eq mode 'truncate)            name)
+     ((<= (string-width name) width) name)
+     ((< avail 1)                    name)
+     ((eq mode 'left)
       (concat ellipsis (f90-ts-toc--tail-to-width name avail)))
      (t
       (concat (truncate-string-to-width name avail) ellipsis)))))
@@ -1602,11 +1698,11 @@ KEYMAP is the keymap for clicks on it.  The other text properties are PROPS."
   "Return TEXT shortened to WIDTH columns for the filter line.
 This is `f90-ts-toc--shorten-name', but also for `truncate', where it is
 shortened from the right: the checkbox behind the text must stay visible."
-  (let ((f90-ts-toc-name-shortening
-         (if (eq f90-ts-toc-name-shortening 'truncate)
-             'right
-           f90-ts-toc-name-shortening)))
-    (f90-ts-toc--shorten-name text width)))
+  (f90-ts-toc--shorten-name
+   text width
+   (if (eq f90-ts-toc-name-shortening 'truncate)
+       'right
+     f90-ts-toc-name-shortening)))
 
 
 (defun f90-ts-toc--buffer-filter-line (width)
@@ -1650,66 +1746,70 @@ edit the filter, clicks on the checkbox toggle regexp matching."
                                 'help-echo  "mouse-1: toggle regexp matching"))))
 
 
-(defun f90-ts-toc--buffer-render-header ()
-  "Insert the header for `f90-ts-toc--buffer-source' into the TOC buffer.
-The header has the source-buffer name and filter lines, optionally a project
-line if `f90-ts-toc-project-function' is configured, and a separator line.
-The project line shows its identifier.  The tooltip of
-the source name is the file name of the source buffer, if it visits a file.
-The lines are not entries, so they have no marker.  Do nothing if there is no
-live source buffer.  See `f90-ts-toc--buffer-body-start' and
-`f90-ts-toc--buffer-keep-off-header'."
-  (when (buffer-live-p f90-ts-toc--buffer-source)
-    (let* ((src         f90-ts-toc--buffer-source)
-           (name        (buffer-name src))
-           (shown       (if f90-ts-toc--render-width
-                            (f90-ts-toc--shorten-name
-                             name f90-ts-toc--render-width)
-                          name))
-           (filter      (f90-ts-toc--buffer-filter-line
-                         f90-ts-toc--render-width))
-           (project-key (f90-ts-toc--project-key src))
-           (project (and f90-ts-toc-project-function
-                         (not (and (consp project-key)
-                                   (eq (car project-key) :buffer)))
-                         project-key))
-           (description
-            (if project
-                (funcall f90-ts-toc-project-description-function project)
-              "(no project)"))
-           (project-text
-            (and f90-ts-toc-project-function
-                 (format "Project: %s" description)))
-           (project-shown
-            (and project-text
-                 (if f90-ts-toc--render-width
-                     (f90-ts-toc--shorten-name
-                      project-text f90-ts-toc--render-width)
-                   project-text)))
-           (rule (apply #'max
-                        (mapcar #'string-width
-                                (delq nil (list shown filter project-shown))))))
-      (setq f90-ts-toc--buffer-rendered-name name
-            f90-ts-toc--buffer-project-key project-key
-            f90-ts-toc--buffer-project-function f90-ts-toc-project-function)
-      (insert
-       (f90-ts-toc--header-string (concat shown "\n") f90-ts-toc--header-map
-                                  'face      'f90-ts-toc-header-face
-                                  'help-echo (or (buffer-file-name src) name)))
-      (when project-text
-        (insert
-         (f90-ts-toc--header-string
-          (concat project-shown "\n") f90-ts-toc--header-map
-          'face 'f90-ts-toc-separator-face
-          'help-echo description)))
-      (insert
-       filter
-       (f90-ts-toc--header-string "\n" f90-ts-toc--header-map))
-      (insert
-       (f90-ts-toc--header-string (concat (make-string rule ?=) "\n")
-                                  f90-ts-toc--header-map
-                                  'face      'f90-ts-toc-separator-face
-                                  'help-echo (or (buffer-file-name src) name))))))
+(defun f90-ts-toc--shorten-to-render-width (text)
+  "Return TEXT shortened to `f90-ts-toc--render-width', if there is one."
+  (if f90-ts-toc--render-width
+      (f90-ts-toc--shorten-name text f90-ts-toc--render-width)
+    text))
+
+
+(defun f90-ts-toc--buffer-project-line (project-key)
+  "Return (SHOWN . DESCRIPTION) for the project line of the header, or nil.
+There is no project line unless `f90-ts-toc-project-function' is configured.
+PROJECT-KEY is the key of the source buffer, see `f90-ts-toc--project-key'.
+DESCRIPTION is obtained from `f90-ts-toc-project-description-function', or
+\"<no project>\".  SHOWN is the final text for the line, shortened to the
+render width if necessary."
+  (when f90-ts-toc-project-function
+    (let ((description
+           (if (and (consp project-key)
+                    (eq (car project-key) :buffer))
+               "(no project)"
+             (funcall f90-ts-toc-project-description-function project-key))))
+      (cons (f90-ts-toc--shorten-to-render-width
+             (format "Project: %s" description))
+            description))))
+
+
+(defun f90-ts-toc--header-rule-width (&rest lines)
+  "Return the width of the widest of LINES, which may contain nil entries.
+The separator line of the header is as wide as its widest line."
+  (apply #'max (mapcar #'string-width
+                       (delq nil (copy-sequence lines)))))
+
+
+(defun f90-ts-toc--buffer-header-strings (src project-key)
+  "Return the list of the propertized header strings for the source buffer SRC.
+PROJECT-KEY is the key of SRC, see `f90-ts-toc--project-key'.  Inserting the
+strings in order gives the header: the source-buffer name and filter lines,
+optionally a project line if `f90-ts-toc-project-function' is configured, see
+`f90-ts-toc--buffer-project-line', and a separator line.  The tooltip of the
+source name is the file name of SRC, if it visits a file.  The lines are not
+entries, so they have no marker.  This neither inserts anything nor records the
+rendered state, see `f90-ts-toc--buffer-render'.  See also
+`f90-ts-toc--buffer-body-start' and `f90-ts-toc--buffer-keep-off-header'."
+  (let* ((name    (buffer-name src))
+         (tooltip (or (buffer-file-name src) name))
+         (shown   (f90-ts-toc--shorten-to-render-width name))
+         (filter  (f90-ts-toc--buffer-filter-line f90-ts-toc--render-width))
+         (project (f90-ts-toc--buffer-project-line project-key))
+         (rule    (f90-ts-toc--header-rule-width shown filter (car project))))
+    (delq nil
+          (list
+           (f90-ts-toc--header-string (concat shown "\n") f90-ts-toc--header-map
+                                      'face      'f90-ts-toc-header-face
+                                      'help-echo tooltip)
+           (and project
+                (f90-ts-toc--header-string
+                 (concat (car project) "\n") f90-ts-toc--header-map
+                 'face      'f90-ts-toc-separator-face
+                 'help-echo (cdr project)))
+           filter
+           (f90-ts-toc--header-string "\n" f90-ts-toc--header-map)
+           (f90-ts-toc--header-string (concat (make-string rule ?=) "\n")
+                                      f90-ts-toc--header-map
+                                      'face      'f90-ts-toc-separator-face
+                                      'help-echo tooltip)))))
 
 
 (defun f90-ts-toc--buffer-keep-off-header ()
@@ -1800,11 +1900,12 @@ to START.  TEXT is changed."
     text))
 
 
-(defun f90-ts-toc--buffer-node-text (node depth)
+(defun f90-ts-toc--buffer-node-text (node depth reserve)
   "Return the label of toc buffer NODE at DEPTH as shown in the toc buffer.
-The name is shortened to fit, see `f90-ts-toc--fit-label'.  The face is the one
-of NODE, and the matches of `f90-ts-toc--render-highlight' in the name are
-highlighted."
+RESERVE is the number of columns reserved at the end of the line for the
+reference indicator.  The name is shortened to fit, see `f90-ts-toc--fit-label'.
+The face is the one of NODE, and the matches of `f90-ts-toc--render-highlight'
+in the name are highlighted."
   (let* ((name  (f90-ts-toc-buffer-node-name node))
          (label (f90-ts-toc-buffer-node-label node))
          (text  (f90-ts-toc--add-face
@@ -1814,7 +1915,7 @@ highlighted."
                    (and f90-ts-toc--render-width
                         (- f90-ts-toc--render-width
                            (* depth 2)
-                           (or f90-ts-toc--render-reserve 0)))))
+                           reserve))))
                  (f90-ts-toc-buffer-node-face node))))
     (when (and f90-ts-toc--render-highlight
                name
@@ -1827,25 +1928,25 @@ highlighted."
     text))
 
 
-(defun f90-ts-toc--buffer-render-node (node depth path)
-  "Insert NODE at DEPTH into the toc buffer.
-PATH is the list of (KIND . NAME) pairs from the root to NODE."
+(defun f90-ts-toc--node-line (node depth node-path dimmed)
+  "Return the line of toc buffer NODE at DEPTH, without newline.
+NODE-PATH is the list of (KIND . NAME) pairs from the root to NODE, DIMMED
+non-nil if the filter dims the entry.  The line carries the properties of an
+entry, among them the marker, so it is one, and the reference indicator if
+reference expansion is available for NODE.  This only builds the string, see
+`f90-ts-toc--buffer-render-node' for inserting it."
   (let* ((kind (f90-ts-toc-buffer-node-kind node))
          (name (f90-ts-toc-buffer-node-name node))
-         (node-path (append path (list (cons kind name))))
          (indicator (and f90-ts-toc--render-refs-available
                          (f90-ts-toc--referenceable-p kind name)
                          (f90-ts-toc--refs-indicator node-path)))
-         (f90-ts-toc--render-reserve
-          (if indicator
-              (1+ (string-width indicator))
-            0))
-         (dimmed (and f90-ts-toc--render-dim
-                      (not (f90-ts-toc--filter-match-p
-                            node f90-ts-toc--render-regexp))))
+         ;; the label has to leave room for the indicator
+         (reserve (if indicator
+                      (1+ (string-width indicator))
+                    0))
          (line (propertize
                 (concat (make-string (* depth 2) ?\s)
-                        (f90-ts-toc--buffer-node-text node depth))
+                        (f90-ts-toc--buffer-node-text node depth reserve))
                 'f90-ts-toc-marker  (f90-ts-toc-buffer-node-marker node)
                 'f90-ts-toc-kind    kind
                 'f90-ts-toc-depth   depth
@@ -1857,11 +1958,23 @@ PATH is the list of (KIND . NAME) pairs from the root to NODE."
                 'help-echo          (f90-ts-toc-buffer-node-help node)))
          (line (if dimmed
                    (f90-ts-toc--add-face line 'f90-ts-toc-filter-dimmed-face)
-                 line))
-         (line (if indicator
-                   (f90-ts-toc--refs-add-indicator line indicator node-path)
                  line)))
-    (insert line "\n")
+    (if indicator
+        (f90-ts-toc--refs-add-indicator line indicator node-path)
+      line)))
+
+
+(defun f90-ts-toc--buffer-render-node (node depth path)
+  "Insert NODE at DEPTH into the toc buffer.
+PATH is the list of (KIND . NAME) pairs from the root to NODE.  Its references
+follow if they are expanded, and then its children."
+  (let* ((node-path (append path
+                            (list (cons (f90-ts-toc-buffer-node-kind node)
+                                        (f90-ts-toc-buffer-node-name node)))))
+         (dimmed (and f90-ts-toc--render-dim
+                      (not (f90-ts-toc--filter-match-p
+                            node f90-ts-toc--render-regexp)))))
+    (insert (f90-ts-toc--node-line node depth node-path dimmed) "\n")
     (when (and f90-ts-toc--render-refs-available
                (f90-ts-toc--refs-expanded-p node-path))
       (f90-ts-toc--buffer-render-refs node-path (1+ depth) dimmed))
@@ -1888,6 +2001,64 @@ face `f90-ts-toc-filter-dimmed-face'."
    do (f90-ts-toc--buffer-render-node node depth path)))
 
 
+(defun f90-ts-toc--buffer-reset-position-marks ()
+  "Remove the position overlays of the current toc buffer and forget them.
+The line at which the in between mark hid the highlight is forgotten too, see
+`f90-ts-toc--buffer-hl-range'."
+  (remove-overlays (point-min) (point-max) 'f90-ts-toc-position t)
+  (setq f90-ts-toc--buffer-position-overlay nil
+        f90-ts-toc--buffer-between-overlay  nil
+        f90-ts-toc--buffer-hl-hidden-line   nil))
+
+
+(defun f90-ts-toc--buffer-view-state (win)
+  "Return (POINT-LINE . START-LINE) of the current toc buffer.
+WIN is the window showing it, or nil.  Point is taken from WIN if there is one.
+START-LINE, the first visible line, is nil without WIN.  See
+`f90-ts-toc--buffer-restore-view'."
+  (cons (line-number-at-pos (if win
+                                (window-point win)
+                              (point)))
+        (and win
+             (line-number-at-pos (window-start win)))))
+
+
+(defun f90-ts-toc--buffer-restore-view (view win)
+  "Put point and the window start of WIN back to VIEW after a render.
+VIEW is the value of `f90-ts-toc--buffer-view-state', or nil to go to the top.
+Point is never left in the header."
+  (goto-char (point-min))
+  (when-let* ((line (car view)))
+    (forward-line (1- line)))
+  (goto-char (max (point) (f90-ts-toc--buffer-body-start)))
+  (when win
+    (set-window-point win (point))
+    ;; the filter may have made the buffer shorter than the old view
+    (when-let* ((start-line (cdr view))
+                ((<= start-line (count-lines (point-min) (point-max)))))
+      (save-excursion
+        (goto-char (point-min))
+        (forward-line (1- start-line))
+        (set-window-start win (point))))))
+
+
+(defun f90-ts-toc--buffer-render-header ()
+  "Insert the header of the current toc buffer and remember what it show(s).
+The header shows the source buffer and its project.  The name, project key and
+project function are stored, so that a change of any of them is detected, see
+`f90-ts-toc--source-stale-p' and `f90-ts-toc--project-stale-p'.  The source
+buffer is registered under its project key.  Do nothing if the source buffer
+is not live."
+  (when (buffer-live-p f90-ts-toc--buffer-source)
+    (let* ((src         f90-ts-toc--buffer-source)
+           (project-key (f90-ts-toc--project-key src)))
+      (f90-ts-toc--register-project-buffer src project-key)
+      (setq f90-ts-toc--buffer-rendered-name     (buffer-name src)
+            f90-ts-toc--buffer-project-key       project-key
+            f90-ts-toc--buffer-project-function  f90-ts-toc-project-function)
+      (apply #'insert (f90-ts-toc--buffer-header-strings src project-key)))))
+
+
 (defun f90-ts-toc--buffer-render (tree-nodes &optional keep-view)
   "Render TREE-NODES into the current toc buffer.
 The entries are restricted by the filter, see `f90-ts-toc--filter-nodes', or,
@@ -1896,11 +2067,8 @@ the filter are dimmed.
 If KEEP-VIEW is non-nil, restore the line of point and the first visible line
 afterwards, so that re-rendering the same source does not scroll the panel."
   (let* ((inhibit-read-only t)
-         (win        (get-buffer-window (current-buffer) 'visible))
-         (point-line (and keep-view
-                          (line-number-at-pos (if win (window-point win) (point)))))
-         (start-line (and keep-view win
-                          (line-number-at-pos (window-start win))))
+         (win  (get-buffer-window (current-buffer) 'visible))
+         (view (and keep-view (f90-ts-toc--buffer-view-state win)))
          (f90-ts-toc--render-width  (f90-ts-toc--buffer-text-width win))
          (f90-ts-toc--render-regexp (f90-ts-toc--filter-pattern))
          (f90-ts-toc--render-dim    (and f90-ts-toc-filter-dim
@@ -1914,25 +2082,11 @@ afterwards, so that re-rendering the same source does not scroll the panel."
                                               f90-ts-toc--render-regexp)
                   tree-nodes)))
     (setq f90-ts-toc--buffer-rendered-width f90-ts-toc--render-width)
-    (remove-overlays (point-min) (point-max) 'f90-ts-toc-position t)
-    (setq f90-ts-toc--buffer-hl-hidden-line nil)
+    (f90-ts-toc--buffer-reset-position-marks)
     (erase-buffer)
     (f90-ts-toc--buffer-render-header)
     (f90-ts-toc--buffer-render-nodes nodes 0)
-    (goto-char (point-min))
-    (when point-line
-      (forward-line (1- point-line)))
-    ;; point is never in the header
-    (goto-char (max (point) (f90-ts-toc--buffer-body-start)))
-    (when win
-      (set-window-point win (point))
-      ;; the filter may have made the buffer shorter than the old view
-      (when (and start-line
-                 (<= start-line (count-lines (point-min) (point-max))))
-        (save-excursion
-          (goto-char (point-min))
-          (forward-line (1- start-line))
-          (set-window-start win (point)))))))
+    (f90-ts-toc--buffer-restore-view view win)))
 
 
 (defun f90-ts-toc--source-restriction (src)
@@ -2048,7 +2202,7 @@ called with the toc buffer as current buffer."
     (let ((valid (f90-ts-toc--refs-collect-paths nodes)))
       (cl-loop
        for key in (hash-table-keys table)
-       unless (gethash key valid)
+       unless (member key valid)
        do (remhash key table)))))
 
 
@@ -2058,9 +2212,8 @@ called with the toc buffer as current buffer."
                  (get-buffer f90-ts-toc--buffer-name))
              t "current buffer must be the f90-ts toc buffer")
   (let ((inhibit-read-only t))
-    (remove-overlays (point-min) (point-max) 'f90-ts-toc-position t)
+    (f90-ts-toc--buffer-reset-position-marks)
     (erase-buffer))
-  (setq f90-ts-toc--buffer-hl-hidden-line     nil)
   (setq f90-ts-toc--buffer-source             nil
         f90-ts-toc--buffer-source-tick        nil
         f90-ts-toc--buffer-project-key        nil
@@ -2131,11 +2284,11 @@ TICK if they were never fetched."
 (defvar-local f90-ts-toc--refs nil
   "Hash table stored in the source buffer providing references.
 It maps PATH to a `f90-ts-toc-refs-state' to help fetching refs only
-when necessary.  PATH is the list of (KIND \. NAME) from the root to the entry.
+when necessary.  PATH is the list of (KIND NAME) from the root to the entry.
 It is created lazily by `f90-ts-toc--refs-set'.")
 
 (defvar f90-ts-toc--refs-refresh-timer nil
-  "Idle timer lazily refreshing stale expanded reference lists.
+  "Idle timer for lazily refreshing stale expanded reference lists.
 Nil when no refresh cycle is running.  Started by
 `f90-ts-toc--refs-schedule-refresh-if-stale'; self-cancels once every
 displayed expanded entry whose references are stale has been refetched,
@@ -2143,9 +2296,9 @@ see `f90-ts-toc--refs-refresh-step'.")
 
 
 (defvar-local f90-ts-toc--refs-refresh-seen nil
-  "Hash table of keys refreshed in the current lazy refresh cycle.
-Prevents a key from being refetched more than once per cycle.  Created
-by `f90-ts-toc--refs-seen' and reset when the cycle finishes, so a later
+  "List of keys refreshed in the current lazy refresh cycle.
+Prevents a key from being refetched more than once per cycle.  Extended by
+`f90-ts-toc--refs-refresh-step' and reset when the cycle finishes, so a later
 staleness starts a fresh cycle.")
 
 
@@ -2192,23 +2345,20 @@ referenceable, since their marker does not sit on an identifier."
 
 
 (defun f90-ts-toc--refs-collect-paths (nodes &optional path)
-  "Return a hash table of all valid entry paths in NODES.
+  "Return the list of all valid entry paths in NODES.
 PATH is the list of (KIND . NAME) pairs from the root to NODES, nil at
 the top level.  All entries are collected, including those hidden by the
-display options, since refs may be cached for any of them."
-  (let ((paths (make-hash-table :test 'equal)))
-    (cl-labels
-        ((walk (nodes path)
-           (cl-loop for node in nodes
-                    for node-path =
-                    (append path
-                            (list (cons (f90-ts-toc-buffer-node-kind node)
-                                        (f90-ts-toc-buffer-node-name node))))
-                    do (puthash node-path t paths)
-                    do (walk (f90-ts-toc-buffer-node-children node)
-                             node-path))))
-      (walk nodes path))
-    paths))
+display options, since refs may be cached for any of them.  A parent precedes
+its descendants."
+  (cl-mapcan
+   (lambda (node)
+     (let ((node-path (append path
+                              (list (cons (f90-ts-toc-buffer-node-kind node)
+                                          (f90-ts-toc-buffer-node-name node))))))
+       (cons node-path
+             (f90-ts-toc--refs-collect-paths
+              (f90-ts-toc-buffer-node-children node) node-path))))
+   nodes))
 
 
 (defun f90-ts-toc--refs-state (key)
@@ -2248,13 +2398,6 @@ toc buffer as current buffer."
   (and key
        (let ((state (f90-ts-toc--refs-state key)))
          (and state (f90-ts-toc-refs-state-expanded state)))))
-
-
-(defun f90-ts-toc--refs-items (key)
-  "Return the cached reference items for KEY, or nil."
-  (and key
-       (let ((state (f90-ts-toc--refs-state key)))
-         (and state (f90-ts-toc-refs-state-items state)))))
 
 
 (defun f90-ts-toc--refs-stale-p (key)
@@ -2435,6 +2578,26 @@ summary line).  The text is truncated to the available width."
      limit)))
 
 
+(defun f90-ts-toc--ref-line (owner-path depth text face dimmed help
+                                        &optional item)
+  "Return a reference line of the entry OWNER-PATH at DEPTH, without newline.
+TEXT is shown indented by DEPTH, in FACE, with the tooltip HELP.  DIMMED is
+non-nil if the filter dims the owner entry.  If the xref-item ITEM is given, the
+line shows that reference, is highlighted by the mouse and carries ITEM as
+`f90-ts-toc-ref'; without ITEM it is a placeholder.  The line has no marker, see
+`f90-ts-toc--buffer-render-refs'.  This only builds the string."
+  (apply #'propertize
+         (concat (make-string (* depth 2) ?\s) text)
+         'f90-ts-toc-key     owner-path
+         'f90-ts-toc-depth   depth
+         'f90-ts-toc-nomatch dimmed
+         'face               face
+         'help-echo          help
+         (and item
+              (list 'f90-ts-toc-ref item
+                    'mouse-face     'highlight))))
+
+
 (defun f90-ts-toc--buffer-render-refs (owner-path depth owner-dimmed)
   "Insert the reference lines of the entry with path OWNER-PATH below its line.
 OWNER-PATH is the path key of the entry, DEPTH the indentation depth (one more
@@ -2445,43 +2608,34 @@ do not carry `f90-ts-toc-marker', so they are not entries: they are not
 associated with a source position, they are not confined on their own (they
 inherit the confinement of the entry above), and the entry commands signal
 \"No node on this line\" on them.  If the entry was expanded but has no
-references, a placeholder line is shown."
+references, a placeholder line is shown, which is dimmed like the references."
   (when-let* ((state (f90-ts-toc--refs-state owner-path))
               ((f90-ts-toc-refs-state-expanded state))
               (src   f90-ts-toc--buffer-source)
               ((buffer-live-p src)))
     (let* ((items (f90-ts-toc-refs-state-items state))
            (stale (f90-ts-toc--refs-stale-p owner-path))
-           (nodes f90-ts-toc--buffer-nodes))
-      (if items
-          (cl-loop
-           for item in items
-           do (let* ((text (f90-ts-toc--refs-render-text item nodes src depth))
-                     (face (cond (stale         'f90-ts-toc-dimmed-face)
-                                 (owner-dimmed  'f90-ts-toc-filter-dimmed-face)
-                                 (t             'f90-ts-toc-ref-face)))
-                     (line (f90-ts-toc--add-face
-                            (propertize
-                             (concat (make-string (* depth 2) ?\s) text)
-                             'f90-ts-toc-ref     item
-                             'f90-ts-toc-key     owner-path
-                             'f90-ts-toc-depth   depth
-                             'f90-ts-toc-nomatch owner-dimmed
-                             'mouse-face         'highlight
-                             'help-echo          (or (xref-item-summary item) ""))
-                            face)))
-                (insert line "\n")))
-        ;; expanded but no references: a placeholder so the expansion is visible
-        (let ((line (propertize
-                     (concat (make-string (* depth 2) ?\s) "no references")
-                     'f90-ts-toc-key     owner-path
-                     'f90-ts-toc-depth   depth
-                     'f90-ts-toc-nomatch owner-dimmed
-                     'face               (if stale
-                                             'f90-ts-toc-dimmed-face
-                                           'f90-ts-toc-ref-face)
-                     'help-echo          "No references found")))
-          (insert line "\n"))))))
+           (nodes f90-ts-toc--buffer-nodes)
+           (face  (cond (stale        'f90-ts-toc-dimmed-face)
+                        (owner-dimmed 'f90-ts-toc-filter-dimmed-face)
+                        (t            'f90-ts-toc-ref-face)))
+           (lines
+            (if items
+                (mapcar
+                 (lambda (item)
+                   (f90-ts-toc--ref-line
+                    owner-path depth
+                    (f90-ts-toc--refs-render-text item nodes src depth)
+                    face owner-dimmed
+                    (or (xref-item-summary item) "")
+                    item))
+                 items)
+              ;; expanded but no references: a placeholder so the expansion is
+              ;; visible
+              (list (f90-ts-toc--ref-line
+                     owner-path depth "no references"
+                     face owner-dimmed "No references found")))))
+      (insert (mapconcat (lambda (line) (concat line "\n")) lines)))))
 
 
 (defvar f90-ts-toc--scratch-cache nil
@@ -2503,6 +2657,22 @@ If a cache is already bound, just call FN."
                  f90-ts-toc--scratch-cache)))))
 
 
+(defun f90-ts-toc--scratch-buffer (file)
+  "Return a hidden buffer with a Fortran parser holding the contents of FILE.
+Return nil if FILE cannot be read or parsed; no buffer is left behind then.
+The buffer runs no mode hooks.  The caller has to kill it."
+  (when (and (treesit-language-available-p 'fortran)
+             (file-readable-p file))
+    (let ((buf (generate-new-buffer " *f90-ts-toc-scratch*" t)))
+      (condition-case nil
+          (with-current-buffer buf
+            (insert-file-contents file)
+            (treesit-parser-create 'fortran)
+            buf)
+        (error (kill-buffer buf)
+               nil)))))
+
+
 (defun f90-ts-toc--parsed-buffer (file)
   "Return a buffer with a Fortran parser holding the contents of FILE, or nil.
 Prefer a buffer that already visits FILE.  Otherwise read FILE into a hidden
@@ -2519,16 +2689,7 @@ and killed by `f90-ts-toc--call-with-scratch-cache'."
          ((eq cached :none) nil)
          (cached cached)
          (t
-          (let ((buf (and (treesit-language-available-p 'fortran)
-                          (file-readable-p file)
-                          (generate-new-buffer " *f90-ts-toc-scratch*" t))))
-            (when buf
-              (condition-case nil
-                  (with-current-buffer buf
-                    (insert-file-contents file)
-                    (treesit-parser-create 'fortran))
-                (error (kill-buffer buf)
-                       (setq buf nil))))
+          (let ((buf (f90-ts-toc--scratch-buffer file)))
             (when f90-ts-toc--scratch-cache
               (puthash file (or buf :none) f90-ts-toc--scratch-cache))
             buf)))))))
@@ -2662,37 +2823,57 @@ if KEY is nil or not found."
     (recenter)))
 
 
+(defun f90-ts-toc--peek-window-p (window)
+  "Return non-nil if WINDOW is a peek window.
+That is a window marked with the window parameter `f90-ts-toc-peek', see
+`f90-ts-toc--make-peek-window'."
+  (window-parameter window 'f90-ts-toc-peek))
+
+
+(defun f90-ts-toc--peek-windows ()
+  "Return the list of all peek windows, which is usually one or none."
+  (cl-remove-if-not #'f90-ts-toc--peek-window-p
+                    (window-list nil 'no-minibuf)))
+
+
+(defun f90-ts-toc--find-peek-window ()
+  "Return the peek window, or nil if there is none."
+  (car (f90-ts-toc--peek-windows)))
+
+
+(defun f90-ts-toc--make-peek-window (buf)
+  "Create a peek window for BUF, mark it and return it, or nil on failure.
+The window is made by splitting the source window of the toc buffer to the
+right.  If that fails (for example, because the window is too small), fall back
+to `display-buffer', which picks another window or pops one up.  The window is
+marked with the window parameter `f90-ts-toc-peek'.  It does not show BUF yet if
+it was made by splitting."
+  (let* ((src-win (f90-ts-toc--buffer-source-window
+                   f90-ts-toc--buffer-source))
+         (win (or (condition-case nil
+                      (split-window src-win nil 'right)
+                    (error nil))
+                  (display-buffer
+                   buf '((display-buffer-use-some-window
+                          display-buffer-pop-up-window)
+                         (inhibit-same-window . t))))))
+    (when win
+      (set-window-parameter win 'f90-ts-toc-peek t))
+    win))
+
+
 (defun f90-ts-toc--refs-peek-window (buf)
   "Return a peek window displaying BUF, creating one if necessary.
 The peek window is marked with the window parameter `f90-ts-toc-peek' and is
 excluded from `f90-ts-toc--followed-window', so previewing references in
 another file does not make the panel switch to that file's tree.  A single
-peek window is reused for all other-file references.
-If splitting the source window fails (for example, because it is too
-small), fall back to `display-buffer', which picks another window or
-pops one up."
-  (let ((peek (or (cl-find-if (lambda (w)
-                                (window-parameter w 'f90-ts-toc-peek))
-                              (window-list nil 'no-minibuf))
-                  (let* ((src-win (f90-ts-toc--buffer-source-window
-                                   f90-ts-toc--buffer-source))
-                         (new     (condition-case nil
-                                      (split-window src-win nil 'right)
-                                    (error nil))))
-                    (if new
-                        (progn
-                          (set-window-parameter new 'f90-ts-toc-peek t)
-                          new)
-                      (let ((w (display-buffer
-                                buf '((display-buffer-use-some-window
-                                        display-buffer-pop-up-window)
-                                       (inhibit-same-window . t)))))
-                        (when w
-                          (set-window-parameter w 'f90-ts-toc-peek t))
-                        w))))))
-    (when (and peek (window-live-p peek))
-      (unless (eq (window-buffer peek) buf)
-        (set-window-buffer peek buf)))
+peek window is reused for all other-file references, see
+`f90-ts-toc--find-peek-window' and `f90-ts-toc--make-peek-window'."
+  (let ((peek (or (f90-ts-toc--find-peek-window)
+                  (f90-ts-toc--make-peek-window buf))))
+    (when (and (window-live-p peek)
+               (not (eq (window-buffer peek) buf)))
+      (set-window-buffer peek buf))
     peek))
 
 
@@ -2700,11 +2881,8 @@ pops one up."
   "Delete the peek window of the toc buffer, if any.
 Called when the toc buffer is killed, so the peek window does not
 outlive the panel."
-  (when-let* ((peek (cl-find-if (lambda (w)
-                                  (window-parameter w 'f90-ts-toc-peek))
-                                (window-list nil 'no-minibuf))))
-    (when (window-live-p peek)
-      (delete-window peek))))
+  (when-let* ((peek (f90-ts-toc--find-peek-window)))
+    (delete-window peek)))
 
 
 (defun f90-ts-toc--refs-preview-item (item)
@@ -2720,11 +2898,55 @@ current source buffer."
       (with-selected-window (if same-src
                                 (f90-ts-toc--buffer-source-window (marker-buffer m))
                               (f90-ts-toc--refs-peek-window (marker-buffer m)))
-        (unless (<= (point-min) (marker-position m) (point-max))
+        (unless (<= (point-min)
+                    (marker-position m)
+                    (point-max))
           (widen))
         (goto-char m)
         (recenter)
-        (pulse-momentary-highlight-one-line (point))))))
+        (pulse-momentary-highlight-one-line (point)))
+      (when same-src
+        ;; point in the source buffer moved to MARKER, so the panel's
+        ;; associated mark must follow it
+        (let ((pos (marker-position m)))
+          (f90-ts-toc--buffer-update-position-mark pos)
+          (setq f90-ts-toc--buffer-last-sync-pos  pos
+                f90-ts-toc--buffer-hl-hidden-line nil)
+          (hl-line-highlight))))))
+
+
+(defun f90-ts-toc--refs-collapse (key)
+  "Collapse the references of the entry KEY.
+Keep the cached items together with their tick and generation, so expanding
+again later still shows them as stale until they are reloaded.  Do nothing if
+KEY has no state.  This only changes the stored state and does not render, see
+`f90-ts-toc--refs-expanded-p' to find out if there is anything to collapse."
+  (when-let* ((state (f90-ts-toc--refs-state key)))
+    (setf (f90-ts-toc-refs-state-expanded state) nil)))
+
+
+(defun f90-ts-toc--refs-reload (key marker)
+  "Fetch the references of the entry KEY at MARKER again and expand it.
+The cache is ignored.  Must be called with the toc buffer as current buffer."
+  (f90-ts-toc--refs-set key t (funcall f90-ts-toc-refs-function marker)))
+
+
+(defun f90-ts-toc--refs-expand (key marker)
+  "Expand the references of the entry KEY at MARKER.
+Reuse the cached items, and their tick and generation unchanged, unless they
+are stale or were never fetched.  A state with a tick counts as fetched, also
+if the result was empty, so such an entry is not fetched again on every
+expand.  Xref locations are line-based and may have shifted, so stale items
+are fetched again, see `f90-ts-toc--refs-reload'.
+Must be called with the toc buffer as current buffer."
+  (let ((state (f90-ts-toc--refs-state key)))
+    (if (and state
+             (f90-ts-toc-refs-state-tick state)
+             (not (f90-ts-toc--refs-stale-p key)))
+        (f90-ts-toc--refs-set key t (f90-ts-toc-refs-state-items state)
+                              (f90-ts-toc-refs-state-tick state)
+                              (f90-ts-toc-refs-state-generation state))
+      (f90-ts-toc--refs-reload key marker))))
 
 
 (defun f90-ts-toc-buffer-toggle-refs (&optional reload)
@@ -2750,52 +2972,16 @@ referenceable entry."
           (user-error "No node on this line"))
         (unless (f90-ts-toc--referenceable-p kind name)
           (user-error "This entry has no references"))
-        (let* ((state             (f90-ts-toc--refs-state key))
-               (expanded          (and state
-                                       (f90-ts-toc-refs-state-expanded state)))
-               (cached-items      (and state
-                                       (f90-ts-toc-refs-state-items state)))
-               (cached-tick       (and state
-                                       (f90-ts-toc-refs-state-tick state)))
-               (cached-generation (and state
-                                       (f90-ts-toc-refs-state-generation state)))
-               (stale             (f90-ts-toc--refs-stale-p key)))
-          (cond
-           (reload
-            (let ((items (funcall f90-ts-toc-refs-function marker)))
-              (f90-ts-toc--refs-set key t items)))
-           (expanded
-            ;; collapse: carry the cached items, their tick and their
-            ;; generation unchanged, so re-expanding later still shows them
-            ;; as stale until reloaded
-            (f90-ts-toc--refs-set key nil cached-items
-                                  cached-tick cached-generation))
-           (t
-            ;; expand: re-fetch if the cache is stale, since xref locations
-            ;; are line-based and may have shifted; otherwise reuse the cache
-            ;; and its generation unchanged
-            (let* ((reuse (and cached-items (not stale)))
-                   (items (if reuse
-                              cached-items
-                            (funcall f90-ts-toc-refs-function marker))))
-              (f90-ts-toc--refs-set key t items
-                                    (and reuse cached-tick)
-                                    (and reuse cached-generation))))))
+        (cond
+         (reload                              (f90-ts-toc--refs-reload key marker))
+         ((f90-ts-toc--refs-expanded-p key)   (f90-ts-toc--refs-collapse key))
+         (t                                   (f90-ts-toc--refs-expand key marker)))
         (f90-ts-toc--buffer-rerender t)
         (f90-ts-toc--refs-goto-key key)))
      ((get-text-property bol 'f90-ts-toc-key)
       ;; reference or placeholder line: collapse the owner, move to it
       (let ((owner-key (get-text-property bol 'f90-ts-toc-key)))
-        (when (f90-ts-toc--refs-expanded-p owner-key)
-          (let* ((owner-state      (f90-ts-toc--refs-state owner-key))
-                 (owner-tick       (and owner-state
-                                        (f90-ts-toc-refs-state-tick owner-state)))
-                 (owner-generation (and owner-state
-                                        (f90-ts-toc-refs-state-generation
-                                         owner-state))))
-            (f90-ts-toc--refs-set owner-key nil
-                                  (f90-ts-toc--refs-items owner-key)
-                                  owner-tick owner-generation)))
+        (f90-ts-toc--refs-collapse owner-key)
         (f90-ts-toc--buffer-rerender t)
         (f90-ts-toc--refs-goto-key owner-key)))
      (t
@@ -2805,14 +2991,10 @@ referenceable entry."
 (defun f90-ts-toc-buffer-collapse-all-refs ()
   "Collapse all expanded reference lists in the toc buffer."
   (interactive)
-  (when-let* ((table (f90-ts-toc--refs-table))
-              (changed
-               (< 0
-                  (cl-loop
-                   for state being the hash-values of table
-                   when (f90-ts-toc-refs-state-expanded state)
-                   do (setf (f90-ts-toc-refs-state-expanded state) nil)
-                   and count t))))
+  (when-let* ((table    (f90-ts-toc--refs-table))
+              (expanded (seq-filter #'f90-ts-toc--refs-expanded-p
+                                    (hash-table-keys table))))
+    (mapc #'f90-ts-toc--refs-collapse expanded)
     (f90-ts-toc--buffer-rerender t)))
 
 
@@ -2832,70 +3014,78 @@ referenceable entry."
            (if f90-ts-toc-show-refs "shown" "hidden")))
 
 
-(defun f90-ts-toc--refs-seen ()
-  "Return the table of keys refreshed in the current lazy refresh cycle.
-Create it if there is none yet, see `f90-ts-toc--refs-refresh-seen'."
-  (or f90-ts-toc--refs-refresh-seen
-      (setq f90-ts-toc--refs-refresh-seen (make-hash-table :test 'equal))))
-
-
-(defun f90-ts-toc--refs-search-find-stale ()
+(defun f90-ts-toc--refs-search-find-stale (seen)
   "Find the first TOC entry with expanded, stale references.
-Entries already refreshed in the current cycle are skipped.
+Entries whose key is in the list SEEN, the ones already refreshed in the
+current cycle, are skipped, see `f90-ts-toc--refs-refresh-seen'.
 Return (KEY . MARKER), or nil if no such entry exists."
-  (let ((seen (f90-ts-toc--refs-seen)))
-    (when-let* ((line (cl-find-if
-                       (lambda (line)
-                         (let ((key (f90-ts-toc--line-get line 'f90-ts-toc-key)))
-                           (and key
-                                (f90-ts-toc--line-get line 'f90-ts-toc-marker)
-                                (f90-ts-toc--refs-expanded-p key)
-                                (f90-ts-toc--refs-stale-p key)
-                                (not (gethash key seen)))))
-                       (f90-ts-toc--lines (f90-ts-toc--buffer-body-start)))))
-      (cons (f90-ts-toc--line-get line 'f90-ts-toc-key)
-            (f90-ts-toc--line-get line 'f90-ts-toc-marker)))))
+  (when-let* ((line (cl-find-if
+                     (lambda (line)
+                       (let ((key (f90-ts-toc--line-get line 'f90-ts-toc-key)))
+                         (and key
+                              (f90-ts-toc--line-get line 'f90-ts-toc-marker)
+                              (f90-ts-toc--refs-expanded-p key)
+                              (f90-ts-toc--refs-stale-p key)
+                              (not (member key seen)))))
+                     (f90-ts-toc--lines (f90-ts-toc--buffer-body-start)))))
+    (cons (f90-ts-toc--line-get line 'f90-ts-toc-key)
+          (f90-ts-toc--line-get line 'f90-ts-toc-marker))))
+
+
+(defun f90-ts-toc--refs-refresh-finish ()
+  "End the lazy ref refresh cycle.
+Clear the timer and the list of the keys refreshed in this cycle, so the panel
+does not poll the backend while idle and a later staleness starts a fresh cycle,
+see `f90-ts-toc--refs-schedule-refresh-if-stale'.  This does not cancel a
+pending timer.  Must be called with the toc buffer as current buffer, since the
+list is buffer-local."
+  (setq f90-ts-toc--refs-refresh-timer nil
+        f90-ts-toc--refs-refresh-seen  nil))
 
 
 (defun f90-ts-toc--refs-refresh-step ()
   "Refetch one displayed stale expanded reference list, then reschedule.
-Runs in the toc buffer.  Finds the first entry line whose references are
-expanded and stale and that has not been refreshed in the current cycle,
-refetches it via `f90-ts-toc-refs-function', stores the fresh items with
-a fresh project generation, re-renders the panel keeping the view, and
-reschedules itself for the next stale entry.  When no such entry remains
-the cycle ends and the timer is cleared, so the panel does not poll the
-backend while idle.  Errors during a single refetch are reported as
-messages and do not stop the cycle.  Entries not currently displayed (the
-panel shows another source) are skipped without being marked, so they are
-refreshed when their panel is shown again."
+It runs in the toc buffer and finds the first entry line whose references are
+expanded and stale and that has not been refreshed in the current cycle.
+When no such entry remains the cycle ends and the timer is cleared, so the
+panel does not poll the backend while idle.
+An error during a single refetch is reported as a message and does not stop
+the cycle.  Any other error in the step (finding the stale entry, re-rendering)
+is reported as a message and ends the cycle via
+`f90-ts-toc--refs-refresh-finish'."
   (let ((toc-buf (get-buffer f90-ts-toc--buffer-name)))
     (when (buffer-live-p toc-buf)
       (with-current-buffer toc-buf
-        (let ((src f90-ts-toc--buffer-source))
-          (if (not (and (buffer-live-p src)
-                        (f90-ts-toc--refs-available-p src)
-                        (f90-ts-toc--refs-table)))
-              (setq f90-ts-toc--refs-refresh-timer nil
-                    f90-ts-toc--refs-refresh-seen  nil)
-            (pcase-let ((`(,key . ,marker)
-                         (f90-ts-toc--refs-search-find-stale)))
-              (cond
-               ((and key marker)
-                (puthash key t f90-ts-toc--refs-refresh-seen)
-                (condition-case err
-                    (let ((items (funcall f90-ts-toc-refs-function marker)))
-                      (f90-ts-toc--refs-set key t items))
-                  (error
-                   (message "f90-ts-toc: ref refresh failed for %S: %s"
-                            key (error-message-string err))))
-                (f90-ts-toc--buffer-rerender t)
-                (setq f90-ts-toc--refs-refresh-timer
-                      (run-with-idle-timer f90-ts-toc-refs-refresh-delay nil
-                                           #'f90-ts-toc--refs-refresh-step)))
-               (t
-                (setq f90-ts-toc--refs-refresh-timer nil
-                      f90-ts-toc--refs-refresh-seen  nil))))))))))
+        (condition-case err
+            (let ((src f90-ts-toc--buffer-source))
+              (if (not (and (buffer-live-p src)
+                            (f90-ts-toc--refs-available-p src)
+                            (f90-ts-toc--refs-table)))
+                  (f90-ts-toc--refs-refresh-finish)
+                (pcase-let ((`(,key . ,marker)
+                             (f90-ts-toc--refs-search-find-stale
+                              f90-ts-toc--refs-refresh-seen)))
+                  (cond
+                   ((and key marker)
+                    (push key f90-ts-toc--refs-refresh-seen)
+                    (condition-case err
+                        (let ((items (funcall f90-ts-toc-refs-function marker)))
+                          (f90-ts-toc--refs-set key t items))
+                      (error
+                       (message "f90-ts-toc: ref refresh failed for %S: %s"
+                                key (error-message-string err))))
+                    (f90-ts-toc--buffer-rerender t)
+                    (setq f90-ts-toc--refs-refresh-timer
+                          (run-with-idle-timer f90-ts-toc-refs-refresh-delay nil
+                                               #'f90-ts-toc--refs-refresh-step)))
+                   (t
+                    (f90-ts-toc--refs-refresh-finish))))))
+          (error
+           ;; always end the cycle, otherwise the timer variable stays
+           ;; non-nil and no new cycle can be started
+           (f90-ts-toc--refs-refresh-finish)
+           (message "f90-ts-toc: ref refresh step failed: %s"
+                    (error-message-string err))))))))
 
 
 (defun f90-ts-toc--refs-schedule-refresh-if-stale ()
@@ -2914,7 +3104,8 @@ buffer as current buffer."
       (when (and (buffer-live-p src)
                  (f90-ts-toc--refs-available-p src)
                  (f90-ts-toc--refs-table)
-                 (f90-ts-toc--refs-search-find-stale))
+                 (f90-ts-toc--refs-search-find-stale
+                  f90-ts-toc--refs-refresh-seen))
         (setq f90-ts-toc--refs-refresh-timer
               (run-with-idle-timer f90-ts-toc-refs-refresh-delay nil
                                    #'f90-ts-toc--refs-refresh-step))))))
@@ -2969,9 +3160,12 @@ panel follow that file on the next tick, which is correct for a real jump."
 
 (defun f90-ts-toc-buffer-preview ()
   "Preview the entry or reference at point without leaving the toc buffer.
-On a reference line, preview the location of the reference; references in
-other files are shown in a dedicated peek window so the panel keeps following
-the current source buffer instead of switching to that file's tree."
+On a reference line, preview the location of the reference.  References, which
+refer to positions in other files are shown in a dedicated peek window so the
+panel keeps following the current source buffer instead of switching to that
+file's tree.
+Previewing an entry moves point in the source buffer, so the entry-of-point
+mark in the panel by `f90-ts-toc-position-face' is moved to that entry too."
   (interactive)
   (if-let* ((item (get-text-property (line-beginning-position) 'f90-ts-toc-ref)))
       (f90-ts-toc--refs-preview-item item)
@@ -2979,7 +3173,14 @@ the current source buffer instead of switching to that file's tree."
       (with-selected-window (f90-ts-toc--buffer-source-window (marker-buffer marker))
         (goto-char marker)
         (recenter)
-        (pulse-momentary-highlight-one-line (point))))))
+        (pulse-momentary-highlight-one-line (point)))
+      ;; point in the source buffer moved to MARKER, so the panel's
+      ;; associated mark must follow it
+      (let ((pos (marker-position marker)))
+        (f90-ts-toc--buffer-update-position-mark pos)
+        (setq f90-ts-toc--buffer-last-sync-pos pos
+              f90-ts-toc--buffer-hl-hidden-line nil)
+        (hl-line-highlight)))))
 
 
 (defun f90-ts-toc--buffer-entry-span ()
@@ -3057,7 +3258,7 @@ on `f90-ts-toc-include-doc-comments'."
 
 
 (defun f90-ts-toc--line-structure-p (line)
-  "Return non-nil if LINE of the toc buffer show_s a structure.
+  "Return non-nil if LINE of the toc buffer show(forbiddden s) a structure.
 LINE is an element of the list returned by `f90-ts-toc--lines', or nil.
 Only structures such as modules, subroutines and types can be narrowed to.
 Variables, interface procedures and the separator before the contained
@@ -3255,35 +3456,49 @@ Must be called with the toc buffer as current buffer."
       (cons (line-beginning-position) (line-end-position)))))
 
 
+(defun f90-ts-toc--association-item (id marker doc kind)
+  "Return the element for `f90-ts-toc--associated-entry' of an entry.
+ID identifies the entry, MARKER is its marker, DOC the start of its doc
+comments or nil, and KIND its kind.  The element is (ID MPOS DOC KIND), where
+MPOS is the position of MARKER, or nil if MARKER does not point anywhere."
+  (list id (and marker (marker-position marker)) doc kind))
+
+
 (defun f90-ts-toc--associated-entry (entries pos)
   "Find the entry in ENTRIES which is associated with source position POS.
-ENTRIES is a list in the order of the source of elements (ID MPOS DOC KIND),
-where MPOS is the marker position of the entry, DOC the start of its doc
-comments or nil, and KIND its kind.  Return the ID of the associated entry, or
-nil if ENTRIES is empty.  The rules are described in
+ENTRIES is a list in the order of the source of elements made by
+`f90-ts-toc--association-item', that is (ID MPOS DOC KIND), where MPOS is the
+marker position of the entry or nil, DOC the start of its doc comments or nil,
+and KIND its kind.  Entries without MPOS are ignored.  Return the ID of the
+associated entry, or nil if ENTRIES is empty.  The rules are described in
 `f90-ts-toc--buffer-associated-line'.
 Must be called with the toc buffer as current buffer."
   (pcase-let* ((`(,bol . ,eol) (f90-ts-toc--source-line-bounds pos))
-               (line-seen nil)  ; a line-kind entry on the line of POS was seen
-               (found nil))
-    ;; Scan the entries up to the line of POS.  The last eligible entry wins.
-    (cl-loop
-     for (id mpos doc kind) in entries
-     ;; doc comments are part of the entry, so it starts before its name
-     for epos = (and mpos (or (and f90-ts-toc-include-doc-comments doc) mpos))
-     until (and epos (> epos eol))
-     when mpos
-     do (cond
-         ((not (f90-ts-toc--line-kind-p kind))
-          (setq found id))
-         ;; line-kind entries only count on the line of POS
-         ((>= mpos bol)
-          ;; the first one on the line also captures positions before it
-          (when (or (not line-seen) (<= mpos pos))
-            (setq found id))
-          (setq line-seen t))))
-    ;; point is before the first entry: use the first entry
-    (or found (caar entries))))
+               ;; entries with a live marker, up to the line of POS.  Doc
+               ;; comments are part of the entry, so it starts before its name.
+               (eligible
+                (seq-take-while
+                 (pcase-lambda (`(,_ ,mpos ,doc ,_))
+                   (<= (or (and f90-ts-toc-include-doc-comments doc) mpos) eol))
+                 (seq-filter #'cadr entries)))
+               ;; line-kind entries only count on the line of POS
+               (on-line
+                (seq-filter
+                 (pcase-lambda (`(,_ ,mpos ,_ ,kind))
+                   (and (f90-ts-toc--line-kind-p kind) (>= mpos bol)))
+                 eligible))
+               ;; the first one on the line also captures positions before it
+               (winners
+                (append (take 1 on-line)
+                        (seq-filter (lambda (e) (<= (nth 1 e) pos))
+                                    (cdr on-line)))))
+    ;; The last eligible entry wins.  Point before the first entry: use it.
+    (or (caar (last (seq-filter
+                     (pcase-lambda ((and entry `(,_ ,_ ,_ ,kind)))
+                       (or (not (f90-ts-toc--line-kind-p kind))
+                           (memq entry winners)))
+                     eligible)))
+        (caar entries))))
 
 
 (defun f90-ts-toc--buffer-associated-line (pos)
@@ -3305,10 +3520,10 @@ this entry.  See `f90-ts-toc--associated-entry'."
     for (bol . props) in (f90-ts-toc--lines (f90-ts-toc--buffer-body-start))
     for marker = (plist-get props 'f90-ts-toc-marker)
     when marker
-    collect (list bol
-                  (marker-position marker)
-                  (plist-get props 'f90-ts-toc-doc)
-                  (plist-get props 'f90-ts-toc-kind)))
+    collect (f90-ts-toc--association-item
+             bol marker
+             (plist-get props 'f90-ts-toc-doc)
+             (plist-get props 'f90-ts-toc-kind)))
    pos))
 
 
@@ -3362,6 +3577,29 @@ overlays, see `f90-ts-toc--buffer-update-position-mark'."
     ov))
 
 
+(defun f90-ts-toc--buffer-between-mark-line (pos)
+  "Return the start of the line that gets the in between mark for POS, or nil.
+POS is a source position whose entry the filter hides, see
+`f90-ts-toc--buffer-hidden-position-p'.  The line is the one above where POS
+would be, see `f90-ts-toc--buffer-position-line', and nil if there is no line
+above it.  A hidden position line can land on a reference line of the previous
+expanded entry (it has no `f90-ts-toc-marker'); then the entry line itself is
+used, so that the mark sits on it, but never a line of the header.  With no
+entry line above, the last header line is used.  Must be called with the toc
+buffer as current buffer."
+  (let ((bol   (f90-ts-toc--buffer-position-line pos))
+        (start (f90-ts-toc--buffer-body-start)))
+    (when (> bol (point-min))
+      (or (car (cl-find-if
+                (lambda (line)
+                  (f90-ts-toc--line-get line 'f90-ts-toc-marker))
+                (f90-ts-toc--lines start bol)
+                :from-end t))
+          (save-excursion
+            (goto-char start)
+            (line-beginning-position 0))))))
+
+
 (defun f90-ts-toc--buffer-update-position-mark (pos)
   "Mark the entry of source position POS in the toc buffer.
 The marker is set by using overlays.
@@ -3372,35 +3610,18 @@ If the filter hides the entry, see `f90-ts-toc--buffer-hidden-position-p', the
 line above where POS would be is marked with the face
 `f90-ts-toc-position-between-face' instead, from the first position of the
 line (the indentation is included) to its end.  It is the line before the first
-line with an entry after POS, see `f90-ts-toc--buffer-position-line'.
+line with an entry after POS, see `f90-ts-toc--buffer-between-mark-line'.
 Must be called with the toc buffer as current buffer."
-  (remove-overlays (point-min) (point-max) 'f90-ts-toc-position t)
-  (setq f90-ts-toc--buffer-position-overlay nil
-        f90-ts-toc--buffer-between-overlay  nil)
+  (f90-ts-toc--buffer-reset-position-marks)
   (if (f90-ts-toc--buffer-hidden-position-p pos)
-      (let ((bol (f90-ts-toc--buffer-position-line pos))
-            (start (f90-ts-toc--buffer-body-start)))
-        (when (> bol (point-min))
-          ;; a hidden position line can land on a reference line of the
-          ;; previous expanded entry (it has no `f90-ts-toc-marker'); use
-          ;; the entry line itself so the between mark sits on it, but not
-          ;; a line of the header.  With no entry line above, the last
-          ;; header line gets the mark.
-          (let ((line-pos (or (car (cl-find-if
-                                    (lambda (line)
-                                      (f90-ts-toc--line-get line 'f90-ts-toc-marker))
-                                    (f90-ts-toc--lines start bol)
-                                    :from-end t))
-                              (save-excursion
-                                (goto-char start)
-                                (line-beginning-position 0)))))
-            (setq f90-ts-toc--buffer-between-overlay
-                  (f90-ts-toc--buffer-make-position-overlay
-                   line-pos
-                   (save-excursion
-                     (goto-char line-pos)
-                     (line-end-position))
-                   'f90-ts-toc-position-between-face)))))
+      (when-let* ((line-pos (f90-ts-toc--buffer-between-mark-line pos)))
+        (setq f90-ts-toc--buffer-between-overlay
+              (f90-ts-toc--buffer-make-position-overlay
+               line-pos
+               (save-excursion
+                 (goto-char line-pos)
+                 (line-end-position))
+               'f90-ts-toc-position-between-face)))
     (when-let* ((bol (f90-ts-toc--buffer-associated-line pos)))
       (save-excursion
         (goto-char bol)
@@ -3679,9 +3900,10 @@ checkbox in the filter line is set, see `f90-ts-toc-buffer-toggle-regexp'.
 Every source buffer has its own filter, which is saved while the toc buffer
 shows another buffer."
   (interactive)
-  (let ((toc-buf (current-buffer))
-        (old     f90-ts-toc--filter)
-        (new     nil))
+  (let ((toc-buf    (current-buffer))
+        (old        f90-ts-toc--filter)
+        (old-regexp f90-ts-toc--filter-is-regexp)
+        (new        nil))
     (unwind-protect
         (let ((f90-ts-toc--filter-toc-buffer toc-buf)
               (f90-ts-toc--filter-typing     t))
@@ -3693,8 +3915,14 @@ shows another buffer."
                        "Filter (M-r: toggle regexp): " old
                        f90-ts-toc--filter-minibuffer-map
                        nil 'f90-ts-toc--filter-history))))
-      ;; after C-g there is no new string, so this restores the old one; the
-      ;; filter is done, so render again, now without highlighted matches
+      ;; After C-g there is no new string: restore the old filter together
+      ;; with its regexp flag, which M-r may have toggled.  The flag has to be
+      ;; back before the pattern is recomputed, otherwise the old filter could
+      ;; be invalid for the toggled flag and a pattern of the typed filter
+      ;; would stay in effect.  After RET the flag stays as it is.
+      ;; The filter is done, so render again, now without highlighted matches.
+      (unless new
+        (setq f90-ts-toc--filter-is-regexp old-regexp))
       (f90-ts-toc--set-filter (or new old) t))))
 
 
@@ -3875,14 +4103,14 @@ or other modes, which leave the panel as it is."
      ((eq buf toc-buf)
       (car (sort (cl-remove-if-not
                   (lambda (w)
-                    (and (not (window-parameter w 'f90-ts-toc-peek))
+                    (and (not (f90-ts-toc--peek-window-p w))
                          (with-current-buffer (window-buffer w)
                            (derived-mode-p 'f90-ts-mode))))
                   (window-list nil 'no-minibuf))
                  (lambda (w1 w2)
                    (> (window-use-time w1)
                       (window-use-time w2))))))
-     ((and (not (window-parameter win 'f90-ts-toc-peek))
+     ((and (not (f90-ts-toc--peek-window-p win))
            (with-current-buffer buf (derived-mode-p 'f90-ts-mode)))
       win))))
 
@@ -3897,6 +4125,18 @@ or other modes, which leave the panel as it is."
       (not (equal (buffer-name buf)
                   (buffer-local-value
                    'f90-ts-toc--buffer-rendered-name toc-buf)))))
+
+
+(defun f90-ts-toc--project-stale-p (toc-buf buf)
+  "Return non-nil if the project shown by TOC-BUF is not the one of BUF.
+That is the case if `f90-ts-toc-project-function' changed since the last render,
+or if BUF resolves to another project key."
+  (or (not (eq f90-ts-toc-project-function
+               (buffer-local-value
+                'f90-ts-toc--buffer-project-function toc-buf)))
+      (not (equal (f90-ts-toc--project-key buf)
+                  (buffer-local-value
+                   'f90-ts-toc--buffer-project-key toc-buf)))))
 
 
 (defun f90-ts-toc--source-restriction-stale-p (toc-buf buf)
@@ -3926,69 +4166,74 @@ IN-PANEL indicates whether the TOC buffer is currently selected."
     (setq f90-ts-toc--buffer-last-sync-pos pos)))
 
 
-(defun f90-ts-toc--update-visible (toc-buf)
-  "Switch, refresh and sync the visible TOC-BUF as needed.
-The source buffer is the one of `f90-ts-toc--followed-window'.  Point in the
-panel is only synced if the panel is not selected, so that it does not move
-while the user works in it, unless the source buffer was switched or rebuilt."
-  ;; The source buffer was killed: do not keep dead entries around.
+(defun f90-ts-toc--clear-killed-source (toc-buf)
+  "Clear TOC-BUF if its source buffer was killed, so no dead entries stay."
   (unless (buffer-live-p
            (buffer-local-value 'f90-ts-toc--buffer-source toc-buf))
     (with-current-buffer toc-buf
-      (f90-ts-toc--buffer-clear)))
+      (f90-ts-toc--buffer-clear))))
 
-  ;; the panel was resized: shortened names must fit again
+
+(defun f90-ts-toc--rerender-if-width-stale (toc-buf)
+  "Render TOC-BUF again if its window was resized.
+Shortened names and the filter line must fit the new width."
   (when-let* ((win (get-buffer-window toc-buf 'visible))
-             ((f90-ts-toc--width-stale-p toc-buf win)))
+              ((f90-ts-toc--width-stale-p toc-buf win)))
     (with-current-buffer toc-buf
-      (f90-ts-toc--buffer-rerender)))
+      (f90-ts-toc--buffer-rerender))))
 
-  ;; follow a f90-ts window
+
+(defun f90-ts-toc--refresh-from-source (toc-buf buf)
+  "Bring TOC-BUF up to date with BUF, doing only the first applicable step.
+A source edit rebuilds the tree, a changed project resolver or key re-renders
+the header.  Both end in `f90-ts-toc--buffer-apply-confine', so narrowing or
+widening only needs to be applied on its own if neither happened.
+The predicates are evaluated lazily and in this order, because
+`f90-ts-toc--project-stale-p' may run the project resolver.
+Return non-nil if point in TOC-BUF should be synced to the source."
+  (cond
+   ((f90-ts-toc--source-stale-p toc-buf buf)
+    (f90-ts-toc--buffer-update buf)
+    t)
+   ((f90-ts-toc--project-stale-p toc-buf buf)
+    ;; Must be read before the re-render: apply-confine resets the stored
+    ;; restriction.
+    (let ((restriction-stale
+           (f90-ts-toc--source-restriction-stale-p toc-buf buf)))
+      (with-current-buffer toc-buf
+        (f90-ts-toc--buffer-rerender t))
+      restriction-stale))
+   ((f90-ts-toc--source-restriction-stale-p toc-buf buf)
+    (with-current-buffer toc-buf
+      (f90-ts-toc--buffer-apply-confine))
+    t)))
+
+
+(defun f90-ts-toc--follow-window (toc-buf)
+  "Refresh and sync TOC-BUF to the f90-ts window it should follow.
+Point in the panel is only synced if the panel is not selected, so that it
+does not move, unless the source buffer was switched or rebuilt."
   (when-let* ((src-win (f90-ts-toc--followed-window toc-buf)))
-    (let* ((buf (window-buffer src-win))
-           (pos (window-point src-win))
+    (let* ((buf      (window-buffer src-win))
+           (pos      (window-point src-win))
            (in-panel (eq (window-buffer (selected-window)) toc-buf))
-           (source-stale (f90-ts-toc--source-stale-p toc-buf buf))
-           (project-key (f90-ts-toc--project-key buf))
-           (project-stale
-            (or (not (eq f90-ts-toc-project-function
-                         (buffer-local-value
-                          'f90-ts-toc--buffer-project-function toc-buf)))
-                (not (equal project-key
-                            (buffer-local-value
-                             'f90-ts-toc--buffer-project-key toc-buf)))))
-           (restriction-stale
-            (f90-ts-toc--source-restriction-stale-p toc-buf buf)))
-
-      ;; a source edit rebuilds the tree; a changed project resolver or key
-      ;; re-renders the header
-      (cond
-       (source-stale
-        (f90-ts-toc--buffer-update buf))
-       (project-stale
-        (with-current-buffer toc-buf
-          (f90-ts-toc--buffer-rerender t))))
-
-      ;; apply source narrowing/widening
-      (when restriction-stale
-        (with-current-buffer toc-buf
-          (f90-ts-toc--buffer-apply-confine)))
-
+           (changed  (f90-ts-toc--refresh-from-source toc-buf buf)))
       ;; lazily refetch stale expanded reference lists, e.g. after another
       ;; buffer hosting a reference was edited, or after switching back to a
-      ;; source whose references were fetched earlier; only when the user is
-      ;; not working in the panel itself, so point there is not disturbed
+      ;; source whose references were fetched earlier
       (when (and (not in-panel)
                  (buffer-live-p buf))
         (with-current-buffer toc-buf
           (f90-ts-toc--refs-schedule-refresh-if-stale)))
-
-      ;; synchronize point
-      (when (f90-ts-toc--sync-needed-p
-             toc-buf pos
-             (or source-stale restriction-stale)
-             in-panel)
+      (when (f90-ts-toc--sync-needed-p toc-buf pos changed in-panel)
         (f90-ts-toc--sync-to-source toc-buf pos)))))
+
+
+(defun f90-ts-toc--update-visible (toc-buf)
+  "Switch, refresh and sync the visible TOC-BUF as needed."
+  (f90-ts-toc--clear-killed-source toc-buf)
+  (f90-ts-toc--rerender-if-width-stale toc-buf)
+  (f90-ts-toc--follow-window toc-buf))
 
 
 (defun f90-ts-toc--tick ()
@@ -4073,10 +4318,7 @@ The side is given by `f90-ts-toc-buffer-side'.  Return the window."
 Reference peek windows opened by previews are closed as well."
   (interactive)
   ;; close peek windows created by reference previews
-  (cl-loop
-   for w in (window-list nil 'no-minibuf)
-   when (window-parameter w 'f90-ts-toc-peek)
-   do (delete-window w))
+  (mapc #'delete-window (f90-ts-toc--peek-windows))
 
   (when-let* ((toc-buf (get-buffer f90-ts-toc--buffer-name)))
     (if-let* ((win (get-buffer-window toc-buf 'visible)))

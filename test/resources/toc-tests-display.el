@@ -50,18 +50,18 @@
     (let ((f90-ts-toc-abbreviate-labels nil))
       (with-current-buffer src (f90-ts-toc-buffer-open))
       (should (equal (car (f90-ts-mode-test--toc-lines))
-                     (f90-ts-toc--entry-label 'module "m"))))))
+                     (f90-ts-toc--entry-label "module" "m"))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--short-label-fallback ()
   "Kinds without short label use the long label."
   (let ((f90-ts-toc-abbreviate-labels t)
         (f90-ts-toc-short-labels '(("module" . "mod"))))
-    (should (equal (f90-ts-toc--entry-short-label 'module "m")
+    (should (equal (f90-ts-toc--entry-short-label "module" "m")
                    "mod: m"))
-    (should (equal (f90-ts-toc--entry-short-label 'function "f")
-                   (f90-ts-toc--entry-label 'function "f")))
-    (should (equal (f90-ts-toc--entry-short-label 'module "")
+    (should (equal (f90-ts-toc--entry-short-label "function" "f")
+                   (f90-ts-toc--entry-label "function" "f")))
+    (should (equal (f90-ts-toc--entry-short-label "module" "")
                    "mod"))))
 
 
@@ -89,7 +89,7 @@
         (should (eq (get-text-property pos 'mouse-face)
                     'highlight))
         (should (equal (get-text-property pos 'help-echo)
-                       (f90-ts-toc--entry-label 'subroutine "s")))))))
+                       (f90-ts-toc--entry-label "subroutine" "s")))))))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -646,25 +646,27 @@ subroutine declared inside an interface."
   "The kind predicates follow the display toggles.
 `f90-ts-toc--kind-hidden-p' reports kinds hidden by the toggles,
 `f90-ts-toc--line-kind-p' kinds which are shown as a single line."
+  (should-not (f90-ts-toc--kind-hidden-p nil))
+
   (let ((f90-ts-toc-show-variables nil)
         (f90-ts-toc-show-interface-blocks t))
     (should (f90-ts-toc--kind-hidden-p "variable_declaration"))
     (should-not (f90-ts-toc--kind-hidden-p "procedure_statement"))
     (should-not (f90-ts-toc--kind-hidden-p "subroutine"))
-    (should-not (f90-ts-toc--kind-hidden-p nil))
     (should-not (f90-ts-toc--kind-hidden-p "interface")))
+
   (let ((f90-ts-toc-show-variables t)
         (f90-ts-toc-show-interface-blocks nil))
     (should (f90-ts-toc--kind-hidden-p "procedure_statement"))
     (should-not (f90-ts-toc--kind-hidden-p "variable_declaration"))
     ;; interface blocks are hidden with their contents
     (should (f90-ts-toc--kind-hidden-p "interface"))
-    (should (f90-ts-toc--kind-hidden-p 'interface))
     (should-not (f90-ts-toc--kind-hidden-p "subroutine")))
+
+  (should-not (f90-ts-toc--line-kind-p nil))
   (should (f90-ts-toc--line-kind-p "variable_declaration"))
   (should (f90-ts-toc--line-kind-p "procedure_statement"))
-  (should-not (f90-ts-toc--line-kind-p "interface"))
-  (should-not (f90-ts-toc--line-kind-p nil)))
+  (should-not (f90-ts-toc--line-kind-p "interface")))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -1040,7 +1042,7 @@ While hidden, a position on a variable maps to the enclosing entry."
     (with-current-buffer f90-ts-toc--buffer-name
       (f90-ts-toc-buffer-toggle-abbreviations))
     (should (equal (car (f90-ts-mode-test--toc-lines))
-                   (f90-ts-toc--entry-label 'module "m")))
+                   (f90-ts-toc--entry-label "module" "m")))
     (with-current-buffer f90-ts-toc--buffer-name
       (f90-ts-toc-buffer-toggle-abbreviations))
     (should (equal (car (f90-ts-mode-test--toc-lines))
@@ -1073,139 +1075,106 @@ While hidden, a position on a variable maps to the enclosing entry."
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--real-grammar ()
   "Build the toc buffer from a tree-sitter parsed source."
-  (let ((src (generate-new-buffer "real.f90"))
-        (f90-ts-toc-short-labels f90-ts-mode-test--toc-short-labels)
-        (f90-ts-toc-show-variables t)
-        (f90-ts-toc-abbreviate-labels t))
-    (unwind-protect
-        (progn
-          (with-current-buffer src
-            (insert "module m\n  integer :: a\ncontains\n"
-                    "  subroutine s\n    real :: x\n  end subroutine\n"
-                    "end module\n")
-            (f90-ts-mode)
-            (f90-ts-toc--buffer-update src))
-          (let ((lines (f90-ts-mode-test--toc-lines)))
-            (should (cl-some (lambda (l) (string-match-p "contains" l)) lines))
-            (should (cl-some (lambda (l) (string-match-p "\\`mod.*m\\'" l)) lines))
-            (should (cl-some (lambda (l) (string-match-p "\\`\\s-*subr.*s\\'" l)) lines))))
-      (f90-ts-mode-test--toc-cleanup (list src)))))
+  (f90-ts-mode-test--toc-with-text src
+      (concat "module m\n  integer :: a\ncontains\n"
+              "  subroutine s\n    real :: x\n  end subroutine\n"
+              "end module\n")
+    (f90-ts-toc--buffer-update src)
+    (let ((lines (f90-ts-mode-test--toc-lines)))
+      (should (cl-some (lambda (l) (string-match-p "contains" l)) lines))
+      (should (cl-some (lambda (l) (string-match-p "\\`mod.*m\\'" l)) lines))
+      (should (cl-some (lambda (l) (string-match-p "\\`\\s-*subr.*s\\'" l)) lines)))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--real-grammar-contains-nesting ()
   "Each `contains' separates only the entries of its own structure."
-  (let ((src (generate-new-buffer "real2.f90"))
-        (f90-ts-toc-short-labels f90-ts-mode-test--toc-short-labels)
-        (f90-ts-toc-show-variables t)
-        (f90-ts-toc-contains-label "---contains---"))
-    (unwind-protect
-        (progn
-          (with-current-buffer src
-            (insert "module m\n  type t\n    integer :: i\n  contains\n"
-                    "    procedure :: p\n  end type\n"
-                    "contains\n  subroutine s\n  contains\n"
-                    "    subroutine inner\n    end subroutine\n"
-                    "  end subroutine\nend module\n")
-            (f90-ts-mode)
-            (f90-ts-toc--buffer-update src))
-          ;; module: before s;  s: before inner;  the type has no entry
-          ;; after its contains and must not add one
-          (should (= 2 (cl-count-if
-                        (lambda (l) (string-match-p "contains" l))
-                        (f90-ts-mode-test--toc-lines)))))
-      (f90-ts-mode-test--toc-cleanup (list src)))))
+  (f90-ts-mode-test--toc-with-text src
+      (concat "module m\n  type t\n    integer :: i\n  contains\n"
+              "    procedure :: p\n  end type\n"
+              "contains\n  subroutine s\n  contains\n"
+              "    subroutine inner\n    end subroutine\n"
+              "  end subroutine\nend module\n")
+    (f90-ts-toc--buffer-update src)
+    ;; module: before s;  s: before inner;  the type has no entry
+    ;; after its contains and must not add one
+    (should (= 2 (cl-count-if
+                  (lambda (l) (string-match-p "contains" l))
+                  (f90-ts-mode-test--toc-lines))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--real-grammar-interfaces ()
   "Interface blocks with real parse trees."
-  (let ((src (generate-new-buffer "real3.f90"))
-        (f90-ts-toc-short-labels f90-ts-mode-test--toc-short-labels)
-        (f90-ts-toc-show-variables t)
-        (f90-ts-toc-show-interface-blocks t)
-        (f90-ts-toc-abbreviate-labels t))
-    (unwind-protect
-        (progn
-          (with-current-buffer src
-            (insert "module m\n"
-                    "  type t\n    integer :: i\n  contains\n"
-                    "    procedure :: p1\n  end type\n"
-                    "  interface gen\n"
-                    "    module procedure sub1\n    module procedure sub2, sub3\n"
-                    "  end interface gen\n"
-                    "  interface\n"
-                    "    module subroutine fs()\n    end subroutine\n"
-                    "  end interface\n"
-                    "  abstract interface\n"
-                    "    subroutine ab()\n    end subroutine\n"
-                    "  end interface\n"
-                    "  interface operator(+)\n    module procedure add\n  end interface\n"
-                    "end module\n")
-            (f90-ts-mode)
-            (f90-ts-toc--buffer-update src))
-          (should (equal (f90-ts-mode-test--toc-lines)
-                         '("mod: m"
-                           "  type: t" "    var: i"
-                           "  ifc: gen"
-                           "    proc: sub1" "    proc: sub2" "    proc: sub3"
-                           "  ifc"
-                           "    subr: fs"
-                           "  ifc: abstract"
-                           "    subr: ab"
-                           "  ifc: operator(+)"
-                           "    proc: add")))
-          ;; type-bound procedure p1 is not listed
-          (should-not (cl-some (lambda (l) (string-match-p "p1" l))
-                               (f90-ts-mode-test--toc-lines)))
-          ;; toggle: no interface lines and no procedure statements
-          (let ((f90-ts-toc-show-interface-blocks nil))
-            (f90-ts-toc--buffer-update src)
-            (should (equal (f90-ts-mode-test--toc-lines)
-                           '("mod: m" "  type: t" "    var: i")))))
-      (f90-ts-mode-test--toc-cleanup (list src)))))
+  (f90-ts-mode-test--toc-with-text src
+      (concat "module m\n"
+              "  type t\n    integer :: i\n  contains\n"
+              "    procedure :: p1\n  end type\n"
+              "  interface gen\n"
+              "    module procedure sub1\n    module procedure sub2, sub3\n"
+              "  end interface gen\n"
+              "  interface\n"
+              "    module subroutine fs()\n    end subroutine\n"
+              "  end interface\n"
+              "  abstract interface\n"
+              "    subroutine ab()\n    end subroutine\n"
+              "  end interface\n"
+              "  interface operator(+)\n    module procedure add\n  end interface\n"
+              "end module\n")
+    (f90-ts-toc--buffer-update src)
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m"
+                     "  type: t" "    var: i"
+                     "  ifc: gen"
+                     "    proc: sub1" "    proc: sub2" "    proc: sub3"
+                     "  ifc"
+                     "    subr: fs"
+                     "  ifc: abstract"
+                     "    subr: ab"
+                     "  ifc: operator(+)"
+                     "    proc: add")))
+    ;; type-bound procedure p1 is not listed
+    (should-not (cl-some (lambda (l) (string-match-p "p1" l))
+                         (f90-ts-mode-test--toc-lines)))
+    ;; toggle: no interface lines and no procedure statements
+    (let ((f90-ts-toc-show-interface-blocks nil))
+      (f90-ts-toc--buffer-update src)
+      (should (equal (f90-ts-mode-test--toc-lines)
+                     '("mod: m" "  type: t" "    var: i"))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--real-grammar-interfaces-hidden ()
   "Generic, unnamed, abstract and nested interfaces all follow the toggle."
-  (let ((src (generate-new-buffer "real4.f90"))
-        (f90-ts-toc-short-labels f90-ts-mode-test--toc-short-labels)
-        (f90-ts-toc-show-variables t)
-        (f90-ts-toc-abbreviate-labels t))
-    (unwind-protect
-        (progn
-          (with-current-buffer src
-            (insert "module m\n"
-                    "  interface gen\n    module procedure sub1\n  end interface gen\n"
-                    "  interface\n    module subroutine fs()\n    end subroutine\n"
-                    "  end interface\n"
-                    "  abstract interface\n    subroutine ab()\n    end subroutine\n"
-                    "  end interface\n"
-                    "  interface operator(+)\n    module procedure add\n  end interface\n"
-                    "contains\n"
-                    "  subroutine s\n"
-                    "    interface\n      subroutine ext()\n      end subroutine\n"
-                    "    end interface\n"
-                    "  end subroutine\n"
-                    "end module\n")
-            (f90-ts-mode))
-          (let ((f90-ts-toc-show-interface-blocks t))
-            (f90-ts-toc--buffer-update src)
-            (should (equal (f90-ts-mode-test--toc-lines)
-                           '("mod: m"
-                             "  ifc: gen" "    proc: sub1"
-                             "  ifc" "    subr: fs"
-                             "  ifc: abstract" "    subr: ab"
-                             "  ifc: operator(+)" "    proc: add"
-                             "  ---contains---"
-                             "  subr: s"
-                             "    ifc" "      subr: ext"))))
-          (let ((f90-ts-toc-show-interface-blocks nil))
-            (f90-ts-toc--buffer-update src)
-            ;; everything inside interface blocks is hidden, also in a procedure
-            (should (equal (f90-ts-mode-test--toc-lines)
-                           '("mod: m"
-                             "  ---contains---"
-                             "  subr: s")))))
-      (f90-ts-mode-test--toc-cleanup (list src)))))
+  (f90-ts-mode-test--toc-with-text src
+      (concat "module m\n"
+              "  interface gen\n    module procedure sub1\n  end interface gen\n"
+              "  interface\n    module subroutine fs()\n    end subroutine\n"
+              "  end interface\n"
+              "  abstract interface\n    subroutine ab()\n    end subroutine\n"
+              "  end interface\n"
+              "  interface operator(+)\n    module procedure add\n  end interface\n"
+              "contains\n"
+              "  subroutine s\n"
+              "    interface\n      subroutine ext()\n      end subroutine\n"
+              "    end interface\n"
+              "  end subroutine\n"
+              "end module\n")
+    (let ((f90-ts-toc-show-interface-blocks t))
+      (f90-ts-toc--buffer-update src)
+      (should (equal (f90-ts-mode-test--toc-lines)
+                     '("mod: m"
+                       "  ifc: gen" "    proc: sub1"
+                       "  ifc" "    subr: fs"
+                       "  ifc: abstract" "    subr: ab"
+                       "  ifc: operator(+)" "    proc: add"
+                       "  ---contains---"
+                       "  subr: s"
+                       "    ifc" "      subr: ext"))))
+    (let ((f90-ts-toc-show-interface-blocks nil))
+      (f90-ts-toc--buffer-update src)
+      ;; everything inside interface blocks is hidden, also in a procedure
+      (should (equal (f90-ts-mode-test--toc-lines)
+                     '("mod: m"
+                       "  ---contains---"
+                       "  subr: s"))))))
 
 
 (provide 'toc-tests-display)

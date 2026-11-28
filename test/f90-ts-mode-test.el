@@ -1249,6 +1249,7 @@ Point is placed after the first \"[...]\" replacement."
  '("abbrev-table.el"
    "imenu-tests.el"
    "toc-tests-nodes.el"
+   "toc-tests-tree.el"
    "toc-tests-display.el"
    "toc-tests-navigation.el"
    "toc-tests-refs.el"))
