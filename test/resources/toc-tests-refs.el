@@ -1,0 +1,642 @@
+;;; toc-tests-refs.el --- Reference and project tests for the toc buffer of f90-ts-mode -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2025-2026 Martin Stein
+
+;; This file is NOT part of GNU Emacs.
+
+;; This program is free software; you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation; either version 3, or (at your option)
+;; any later version.
+
+;;; Commentary:
+
+;; Resource file with subtests for `f90-ts-toc', not meant to be loaded
+;; directly.  It is registered in f90-ts-mode-test.el through
+;; `f90-ts-mode-test--collection-register' and runs as a single ert test, with
+;; one subtest per `f90-ts-mode-test-defsub' form below.
+;;
+;; These subtests check the reference display of the toc buffer, which runs on
+;; a mock xref backend, and the project handling of the header and the cache.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'ert)
+(require 'f90-ts-mode)
+(require 'f90-ts-mode-test)
+(require 'f90-ts-toc)
+(require 'toc-tests-common)
+
+
+;;;-----------------------------------------------------------------------------
+;; references (with mock xref backend)
+
+;; The mock backend answers `xref-backend-references' from a table, so the
+;; reference display runs without an LSP server.  Reference locations are file
+;; based, so the sources visit files of a temporary directory.  The directory
+;; also holds the files with the references from other buffers.  The table
+;; deliberately returns the items unsorted and including the declaration, to
+;; see the filtering and sorting of `f90-ts-toc--refs-fetch'.
+
+(defvar f90-ts-mode-test--toc-xref-dir nil
+  "Temporary directory with the files used by the reference tests.")
+
+
+(defvar f90-ts-mode-test--toc-xref-items nil
+  "Alist (IDENTIFIER . ITEMS) which the mock xref backend answers with.")
+
+
+(defvar f90-ts-mode-test--toc-xref-queries nil
+  "Identifiers asked from the mock xref backend, most recent first.")
+
+
+(defconst f90-ts-mode-test--toc-xref-other-text
+  "subroutine caller\n  call s\n  call s\n  call f\nend subroutine\n"
+  "Text of other.f90, a file which refers to the entries of the basic text.")
+
+
+(defun f90-ts-mode-test--toc-xref-backend ()
+  "Return the mock xref backend, for `xref-backend-functions'."
+  'f90-ts-mode-test-toc)
+
+
+(cl-defmethod xref-backend-identifier-at-point
+  ((_backend (eql 'f90-ts-mode-test-toc)))
+  "Return the symbol at point as identifier, for the mock xref backend."
+  (thing-at-point 'symbol t))
+
+
+(cl-defmethod xref-backend-references
+  ((_backend (eql 'f90-ts-mode-test-toc)) identifier)
+  "Return the items of IDENTIFIER from `f90-ts-mode-test--toc-xref-items'.
+Record IDENTIFIER in `f90-ts-mode-test--toc-xref-queries', so tests can count
+the queries.  The items are returned as stored, that is unsorted and with the
+declaration, since filtering and sorting is the task of the toc code."
+  (push identifier f90-ts-mode-test--toc-xref-queries)
+  (copy-sequence (cdr (assoc identifier f90-ts-mode-test--toc-xref-items))))
+
+
+(defun f90-ts-mode-test--toc-xref-file (name)
+  "Return the absolute name of file NAME in the temporary directory."
+  (expand-file-name name f90-ts-mode-test--toc-xref-dir))
+
+
+(defun f90-ts-mode-test--toc-xref-item (name line summary &optional column)
+  "Return an xref item at LINE (and COLUMN) of the file NAME with SUMMARY."
+  (xref-make summary
+             (xref-make-file-location
+              (f90-ts-mode-test--toc-xref-file name) line (or column 0))))
+
+
+(defun f90-ts-mode-test--toc-xref-fill ()
+  "Fill the table of the mock backend.
+The references of s are its declaration (line 4 of a.f90), line 6 (in s) and
+line 9 (in f) of a.f90, line 12 of alpha.f90, and lines 2 and 3 of other.f90.
+The variable x has a reference in a.f90 and the variable a one in other.f90.
+The module m and the function f have none."
+  (let ((item #'f90-ts-mode-test--toc-xref-item))
+    (setq f90-ts-mode-test--toc-xref-items
+          (list (cons "s" (list (funcall item "other.f90" 3 "call s")
+                                (funcall item "a.f90" 9 "end function")
+                                (funcall item "a.f90" 4 "subroutine s")
+                                (funcall item "alpha.f90" 12 "call s")
+                                (funcall item "other.f90" 2 "call s")
+                                (funcall item "a.f90" 6 "x = 1" 4)))
+                (cons "x" (list (funcall item "a.f90" 5 "real :: x")
+                                (funcall item "a.f90" 6 "x = 1" 4)))
+                (cons "a" (list (funcall item "other.f90" 2 "call a")))))))
+
+
+(defun f90-ts-mode-test--toc-xref-attach (buffer name)
+  "Make the source BUFFER visit the file NAME and use the mock xref backend."
+  (with-current-buffer buffer
+    (let ((file (f90-ts-mode-test--toc-xref-file name)))
+      (write-region (point-min) (point-max) file nil 'silent)
+      (setq buffer-file-name file)
+      (set-visited-file-modtime)
+      (set-buffer-modified-p nil)
+      ;; in front of the backend of the mode
+      (add-hook 'xref-backend-functions
+                #'f90-ts-mode-test--toc-xref-backend -90 t))))
+
+
+(defun f90-ts-mode-test--toc-xref-cleanup ()
+  "Kill the buffers visiting files of the temporary directory, delete it."
+  (let ((dir (file-truename f90-ts-mode-test--toc-xref-dir)))
+    (cl-loop
+     for buffer in (buffer-list)
+     do (when-let* ((file (buffer-file-name buffer))
+                    ((string-prefix-p dir (file-truename file))))
+          (with-current-buffer buffer
+            (set-buffer-modified-p nil))
+          (kill-buffer buffer))))
+  (delete-directory f90-ts-mode-test--toc-xref-dir t))
+
+
+(defmacro f90-ts-mode-test--toc-with-refs (bindings &rest body)
+  "Run BODY with the sources BINDINGS visiting files, with the mock backend.
+BINDINGS is as for `f90-ts-mode-test--toc-with-sources', each source visits a
+file of its name in a temporary directory, which also holds other.f90.  The
+reference indicators are on, and the table of the backend is empty, see
+`f90-ts-mode-test--toc-xref-fill'.  The project generations are bound too."
+  (declare (indent 1))
+  `(let ((f90-ts-mode-test--toc-xref-dir
+          (make-temp-file "f90-ts-toc-xref-" t))
+         (f90-ts-mode-test--toc-xref-items nil)
+         (f90-ts-mode-test--toc-xref-queries nil)
+         (f90-ts-toc--project-generations (make-hash-table :test #'equal))
+         (create-lockfiles nil))
+     (unwind-protect
+         (f90-ts-mode-test--toc-with-sources ,bindings
+           (unwind-protect
+               (progn
+                 (with-temp-file (f90-ts-mode-test--toc-xref-file "other.f90")
+                   (insert f90-ts-mode-test--toc-xref-other-text))
+                 ,@(mapcar (lambda (b)
+                             `(f90-ts-mode-test--toc-xref-attach
+                               ,(car b) ,(cadr b)))
+                           bindings)
+                 (let ((f90-ts-toc-show-refs t))
+                   ,@body))
+             ;; unmodified, so that killing the sources does not ask anything
+             (cl-loop
+              for buffer in (list ,@(mapcar #'car bindings))
+              when (buffer-live-p buffer)
+              do (with-current-buffer buffer
+                   (set-buffer-modified-p nil)))))
+       (f90-ts-mode-test--toc-xref-cleanup))))
+
+
+(defun f90-ts-mode-test--toc-open-selected (src)
+  "Open the panel of SRC and select its window."
+  (with-current-buffer src (f90-ts-toc-buffer-open))
+  (select-window (get-buffer-window f90-ts-toc--buffer-name)))
+
+
+(defun f90-ts-mode-test--toc-goto-match (regexp)
+  "Move point in toc buffer to first line below the header matching REGEXP."
+  (let ((n (cl-position-if
+            (lambda (line)
+              (string-match-p regexp line))
+            (f90-ts-mode-test--toc-lines))))
+    (should n)
+    (f90-ts-mode-test--toc-goto-line (1+ n))))
+
+
+(defun f90-ts-mode-test--toc-line-faces (regexp)
+  "Return the faces (a list) at the start of the first toc line matching REGEXP."
+  (with-current-buffer f90-ts-toc--buffer-name
+    (save-excursion
+      (f90-ts-mode-test--toc-goto-match regexp)
+      (ensure-list (get-text-property
+                    (+ (line-beginning-position) 2) 'face)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-availability ()
+  "Indicators need the option and a backend which is not etags.
+Without the option, or with etags, the lines have no indicator and the toggle
+command refuses; the `R' command turns the indicators on and off."
+  (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
+    (f90-ts-mode-test--toc-xref-fill)
+    (setq f90-ts-toc-show-refs nil)
+    (f90-ts-mode-test--toc-open-selected src)
+    (should-not (f90-ts-toc--refs-available-p src))
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m" "  var: a" "  var: b" "  ---contains---"
+                     "  subr: s" "    var: x" "  fun: f")))
+    (f90-ts-mode-test--toc-goto-line 5)
+    (should-error (f90-ts-toc-buffer-toggle-refs) :type 'user-error)
+    ;; the option is on, but only etags is there
+    (setq f90-ts-toc-show-refs t)
+    (cl-letf (((symbol-function 'xref-find-backend) (lambda () 'etags)))
+      (should-not (f90-ts-toc--refs-available-p src))
+      (should-error (f90-ts-toc-buffer-toggle-refs) :type 'user-error))
+    ;; the mock backend: all entries but the contains line get an indicator
+    (should (f90-ts-toc--refs-available-p src))
+    (setq f90-ts-toc-show-refs nil)
+    (f90-ts-toc-buffer-toggle-refs-show)
+    (should f90-ts-toc-show-refs)
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m ▸" "  var: a ▸" "  var: b ▸" "  ---contains---"
+                     "  subr: s ▸" "    var: x ▸" "  fun: f ▸")))
+    (f90-ts-toc-buffer-toggle-refs-show)
+    (should (= (length (f90-ts-mode-test--toc-lines)) 7))
+    (should-not (cl-some (lambda (line)
+                           (string-match-p "▸" line))
+                         (f90-ts-mode-test--toc-lines)))
+    ;; nothing was asked from the backend
+    (should-not f90-ts-mode-test--toc-xref-queries)))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-fetch-sorted ()
+  "The fetch drops the declaration and sorts by file and line.
+The function asks the backend for the identifier at the marker."
+  (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
+    (f90-ts-mode-test--toc-xref-fill)
+    (let* ((marker (with-current-buffer src
+                     (copy-marker (f90-ts-mode-test--toc-pos "subroutine \\(s\\)" 1))))
+           (items (f90-ts-toc--refs-fetch marker)))
+      (should (equal f90-ts-mode-test--toc-xref-queries '("s")))
+      (should (equal (mapcar (lambda (item)
+                               (let ((loc (xref-item-location item)))
+                                 (cons (file-name-nondirectory
+                                        (xref-file-location-file loc))
+                                       (xref-file-location-line loc))))
+                             items)
+                     '(("a.f90" . 6) ("a.f90" . 9) ("alpha.f90" . 12)
+                       ("other.f90" . 2) ("other.f90" . 3)))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-expand-collapse ()
+  "TAB expands an entry to its references, from this and from other files.
+References in the source are labelled with the enclosing entry and the line,
+references in other files with file and line.  Collapsing keeps the count,
+expanding again uses the cache, and a prefix argument fetches again."
+  (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
+    (f90-ts-mode-test--toc-xref-fill)
+    (f90-ts-mode-test--toc-open-selected src)
+    (f90-ts-mode-test--toc-goto-line 5)
+    (f90-ts-toc-buffer-toggle-refs)
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m ▸" "  var: a ▸" "  var: b ▸" "  ---contains---"
+                     "  subr: s ▾ 5"
+                     "    in s :6"
+                     "    in f :9"
+                     "    alpha.f90:12: call s"
+                     "    other.f90:2: call s"
+                     "    other.f90:3: call s"
+                     "    var: x ▸" "  fun: f ▸")))
+    ;; point stays on the entry
+    (should (equal (f90-ts-mode-test--toc-current-line) "subr: s ▾ 5"))
+    (should (equal f90-ts-mode-test--toc-xref-queries '("s")))
+    ;; collapse: the count stays
+    (f90-ts-toc-buffer-toggle-refs)
+    (should (equal (nth 4 (f90-ts-mode-test--toc-lines)) "  subr: s ▸ 5"))
+    (should (= (length (f90-ts-mode-test--toc-lines)) 7))
+    ;; expand again from the cache
+    (f90-ts-toc-buffer-toggle-refs)
+    (should (= (length (f90-ts-mode-test--toc-lines)) 12))
+    (should (equal f90-ts-mode-test--toc-xref-queries '("s")))
+    ;; the prefix argument fetches again
+    (f90-ts-toc-buffer-toggle-refs t)
+    (should (equal f90-ts-mode-test--toc-xref-queries '("s" "s")))
+    (should (= (length (f90-ts-mode-test--toc-lines)) 12))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-collapse-from-reference ()
+  "TAB on a reference line collapses the owner and moves to it."
+  (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
+    (f90-ts-mode-test--toc-xref-fill)
+    (f90-ts-mode-test--toc-open-selected src)
+    (f90-ts-mode-test--toc-goto-line 5)
+    (f90-ts-toc-buffer-toggle-refs)
+    (f90-ts-mode-test--toc-goto-match "other\\.f90:3")
+    (f90-ts-toc-buffer-toggle-refs)
+    (should (= (length (f90-ts-mode-test--toc-lines)) 7))
+    (should (equal (f90-ts-mode-test--toc-current-line) "subr: s ▸ 5"))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-no-references ()
+  "An entry without references shows a placeholder line.
+The `contains' line has no references and no indicator."
+  (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
+    (f90-ts-mode-test--toc-xref-fill)
+    (f90-ts-mode-test--toc-open-selected src)
+    (f90-ts-mode-test--toc-goto-line 1)
+    (f90-ts-toc-buffer-toggle-refs)
+    (should (equal (seq-take (f90-ts-mode-test--toc-lines) 3)
+                   '("mod: m ▾ 0" "  no references" "  var: a ▸")))
+    (f90-ts-mode-test--toc-goto-match "contains")
+    (should-error (f90-ts-toc-buffer-toggle-refs) :type 'user-error)
+    ;; no query for the separator
+    (should (equal f90-ts-mode-test--toc-xref-queries '("m")))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-survive-rerender ()
+  "Expanded references stay expanded when the panel is rendered again."
+  (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
+    (f90-ts-mode-test--toc-xref-fill)
+    (f90-ts-mode-test--toc-open-selected src)
+    (f90-ts-mode-test--toc-goto-line 5)
+    (f90-ts-toc-buffer-toggle-refs)
+    (f90-ts-mode-test--toc-goto-match "var: x")
+    (f90-ts-toc-buffer-toggle-refs)
+    (should (= (length (f90-ts-mode-test--toc-lines)) 13))
+    ;; hiding the variables hides the entries, not the state of s
+    (f90-ts-toc-buffer-toggle-variables)
+    (should (= (length (f90-ts-mode-test--toc-lines)) 9))
+    (f90-ts-toc-buffer-toggle-variables)
+    (should (= (length (f90-ts-mode-test--toc-lines)) 13))
+    ;; collapsing everything keeps the cached counts
+    (f90-ts-toc-buffer-collapse-all-refs)
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m ▸" "  var: a ▸" "  var: b ▸" "  ---contains---"
+                     "  subr: s ▸ 5" "    var: x ▸ 1" "  fun: f ▸")))
+    ;; both were fetched once
+    (should (equal (sort (copy-sequence f90-ts-mode-test--toc-xref-queries)
+                         #'string<)
+                   '("s" "x")))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-jump ()
+  "Jump on a reference goes to the reference, in this and in another file."
+  (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
+    (f90-ts-mode-test--toc-xref-fill)
+    (f90-ts-mode-test--toc-open-selected src)
+    (f90-ts-mode-test--toc-goto-line 5)
+    (f90-ts-toc-buffer-toggle-refs)
+    ;; within the source
+    (f90-ts-mode-test--toc-goto-match "in s :6")
+    (f90-ts-toc-buffer-jump)
+    (should (eq (window-buffer (selected-window)) src))
+    (should (= (line-number-at-pos) 6))
+    (should (= (current-column) 4))
+    ;; in another buffer
+    (select-window (get-buffer-window f90-ts-toc--buffer-name))
+    (f90-ts-mode-test--toc-goto-match "other\\.f90:3")
+    (f90-ts-toc-buffer-jump)
+    (should-not (eq (window-buffer (selected-window)) src))
+    (should (file-equal-p (buffer-file-name (window-buffer (selected-window)))
+                          (f90-ts-mode-test--toc-xref-file "other.f90")))
+    (should (= (line-number-at-pos) 3))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-preview ()
+  "Preview of a reference keeps the toc selected.
+A reference in another file is shown in a peek window and the panel keeps
+showing the source, instead of switching to the tree of the other file."
+  (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
+    (f90-ts-mode-test--toc-xref-fill)
+    (f90-ts-mode-test--toc-open-selected src)
+    (f90-ts-mode-test--toc-goto-line 5)
+    (f90-ts-toc-buffer-toggle-refs)
+    (let ((toc (get-buffer f90-ts-toc--buffer-name)))
+      ;; within the source: the normal source window
+      (f90-ts-mode-test--toc-goto-match "in f :9")
+      (f90-ts-toc-buffer-preview)
+      (should (eq (window-buffer (selected-window)) toc))
+      (should (= (with-current-buffer src (line-number-at-pos)) 9))
+      ;; another file: the peek window
+      (f90-ts-mode-test--toc-goto-match "other\\.f90:2")
+      (f90-ts-toc-buffer-preview)
+      (should (eq (window-buffer (selected-window)) toc))
+      (let ((peek (cl-find-if (lambda (w) (window-parameter w 'f90-ts-toc-peek))
+                              (window-list))))
+        (should peek)
+        (should (file-equal-p (buffer-file-name (window-buffer peek))
+                              (f90-ts-mode-test--toc-xref-file "other.f90")))
+        (should (= (with-current-buffer (window-buffer peek) (line-number-at-pos))
+                   2)))
+      ;; the panel does not switch to the other file
+      (f90-ts-toc--tick)
+      (should (equal (f90-ts-mode-test--toc-header-name) "a.f90"))
+      (should (eq (buffer-local-value 'f90-ts-toc--buffer-source toc) src)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-stale-after-edit ()
+  "An edit of the source makes the references stale, the refresh fetches again.
+Stale references are dimmed, the refresh happens lazily, one entry per step."
+  (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
+    (f90-ts-mode-test--toc-xref-fill)
+    (f90-ts-mode-test--toc-open-selected src)
+    (f90-ts-mode-test--toc-goto-line 5)
+    (f90-ts-toc-buffer-toggle-refs)
+    (let ((key '(("module" . "m") ("subroutine" . "s"))))
+      (with-current-buffer f90-ts-toc--buffer-name
+        (should-not (f90-ts-toc--refs-stale-p key)))
+      (should-not (memq 'f90-ts-toc-dimmed-face
+                        (f90-ts-mode-test--toc-line-faces "in s :6")))
+      ;; the edit is behind the entries, so their positions do not change
+      (with-current-buffer src
+        (goto-char (point-max))
+        (insert "! edit\n"))
+      (f90-ts-toc--tick)
+      (with-current-buffer f90-ts-toc--buffer-name
+        (should (f90-ts-toc--refs-stale-p key)))
+      (should (memq 'f90-ts-toc-dimmed-face
+                    (f90-ts-mode-test--toc-line-faces "in s :6")))
+      (should (equal f90-ts-mode-test--toc-xref-queries '("s")))
+      ;; no lazy refresh while the panel is selected
+      (should-not f90-ts-toc--refs-refresh-timer)
+      (select-window (get-buffer-window src))
+      (f90-ts-toc--tick)
+      (should (timerp f90-ts-toc--refs-refresh-timer))
+      (with-current-buffer f90-ts-toc--buffer-name
+        (f90-ts-toc--refs-refresh-step)
+        (should-not (f90-ts-toc--refs-stale-p key)))
+      (should (equal f90-ts-mode-test--toc-xref-queries '("s" "s")))
+      (should-not (memq 'f90-ts-toc-dimmed-face
+                        (f90-ts-mode-test--toc-line-faces "in s :6")))
+      ;; nothing is stale any more: the next step ends the cycle
+      (with-current-buffer f90-ts-toc--buffer-name
+        (f90-ts-toc--refs-refresh-step))
+      (should-not f90-ts-toc--refs-refresh-timer)
+      (should (equal f90-ts-mode-test--toc-xref-queries '("s" "s"))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-collapsed-stale-reexpand ()
+  "A collapsed entry with stale references fetches again when expanded."
+  (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
+    (f90-ts-mode-test--toc-xref-fill)
+    (f90-ts-mode-test--toc-open-selected src)
+    (f90-ts-mode-test--toc-goto-line 5)
+    (f90-ts-toc-buffer-toggle-refs)
+    (f90-ts-toc-buffer-toggle-refs)
+    (with-current-buffer src
+      (goto-char (point-max))
+      (insert "! edit\n"))
+    (f90-ts-toc--tick)
+    (f90-ts-mode-test--toc-goto-match "subr: s")
+    (f90-ts-toc-buffer-toggle-refs)
+    (should (equal f90-ts-mode-test--toc-xref-queries '("s" "s")))
+    (should (equal (f90-ts-mode-test--toc-current-line) "subr: s ▾ 5"))))
+
+
+;;;-----------------------------------------------------------------------------
+;; projects
+
+(defvar f90-ts-mode-test--toc-project-alist nil
+  "Alist (BUFFER . PROJECT) for `f90-ts-mode-test--toc-project-resolver'.")
+
+
+(defvar f90-ts-mode-test--toc-project-calls 0
+  "Number of calls of `f90-ts-mode-test--toc-project-resolver'.")
+
+
+(defun f90-ts-mode-test--toc-project-resolver (buffer)
+  "Return the project of BUFFER from `f90-ts-mode-test--toc-project-alist'."
+  (cl-incf f90-ts-mode-test--toc-project-calls)
+  (cdr (assq buffer f90-ts-mode-test--toc-project-alist)))
+
+
+(defun f90-ts-mode-test--toc-edit (buffer)
+  "Edit BUFFER at its end and keep it unmodified.
+The project tracking of BUFFER is set up first, since it is installed by
+`f90-ts-mode-hook' only if the module was loaded before the buffer was created,
+which is not the case when the test runs in a fresh Emacs.  Setting it up
+again is harmless."
+  (with-current-buffer buffer
+    (f90-ts-toc--project-setup)
+    (save-excursion
+      (goto-char (point-max))
+      (insert "! edit\n"))
+    (set-buffer-modified-p nil)))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--project-key-cache ()
+  "The project is resolved once per buffer, resolver and default directory.
+A resolver without project gives the buffer itself as key."
+  (f90-ts-mode-test--toc-with-sources ((a "a.f90") (b "b.f90"))
+    (let ((f90-ts-toc--project-generations (make-hash-table :test #'equal))
+          (f90-ts-mode-test--toc-project-calls 0)
+          (f90-ts-mode-test--toc-project-alist
+           (list (cons a "proj")))
+          (f90-ts-toc-project-function
+           #'f90-ts-mode-test--toc-project-resolver))
+      (should (equal (f90-ts-toc--project-key a) "proj"))
+      (should (equal (f90-ts-toc--project-key a) "proj"))
+      (should (= f90-ts-mode-test--toc-project-calls 1))
+      ;; another default directory: resolved again
+      (with-current-buffer a
+        (setq default-directory (expand-file-name "x/" temporary-file-directory)))
+      (should (equal (f90-ts-toc--project-key a) "proj"))
+      (should (= f90-ts-mode-test--toc-project-calls 2))
+      ;; no project: the buffer, also cached
+      (should (equal (f90-ts-toc--project-key b) (cons :buffer b)))
+      (should (equal (f90-ts-toc--project-key b) (cons :buffer b)))
+      (should (= f90-ts-mode-test--toc-project-calls 3))
+      ;; another resolver: resolved again
+      (let ((f90-ts-toc-project-function (lambda (_buffer) "other")))
+        (should (equal (f90-ts-toc--project-key a) "other")))
+      ;; without resolver all sources are separate
+      (let ((f90-ts-toc-project-function nil))
+        (should (equal (f90-ts-toc--project-key a) (cons :buffer a)))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--project-generation ()
+  "An edit counts in the generation of the project of the buffer.
+Buffers of one project share the counter, other projects keep theirs.
+Without a project function each buffer has its own counter, which is removed
+when the buffer is killed."
+  (f90-ts-mode-test--toc-with-sources ((a "a.f90") (b "b.f90") (c "c.f90"))
+    (let ((f90-ts-toc--project-generations (make-hash-table :test #'equal))
+          (f90-ts-mode-test--toc-project-alist
+           (list (cons a "proj") (cons b "proj") (cons c "other")))
+          (f90-ts-toc-project-function
+           #'f90-ts-mode-test--toc-project-resolver))
+      (should (= (f90-ts-toc--project-generation "proj") 0))
+      (f90-ts-mode-test--toc-edit a)
+      (should (= (f90-ts-toc--project-generation "proj") 1))
+      (f90-ts-mode-test--toc-edit b)
+      (should (= (f90-ts-toc--project-generation "proj") 2))
+      (should (= (f90-ts-toc--project-generation "other") 0))
+      (f90-ts-mode-test--toc-edit c)
+      (should (= (f90-ts-toc--project-generation "proj") 2))
+      (should (= (f90-ts-toc--project-generation "other") 1)))
+    ;; no project function: one counter per buffer
+    (let ((f90-ts-toc--project-generations (make-hash-table :test #'equal))
+          (f90-ts-toc-project-function nil))
+      (f90-ts-mode-test--toc-edit a)
+      (f90-ts-mode-test--toc-edit a)
+      (f90-ts-mode-test--toc-edit b)
+      (should (= (f90-ts-toc--project-generation (cons :buffer a)) 2))
+      (should (= (f90-ts-toc--project-generation (cons :buffer b)) 1))
+      (kill-buffer b)
+      (should-not (gethash (cons :buffer b) f90-ts-toc--project-generations))
+      (should (= (f90-ts-toc--project-generation (cons :buffer a)) 2)))))
+
+
+(defun f90-ts-mode-test--toc-header-lines-project ()
+  "Return the project line of the header of the toc buffer."
+  (cadr (f90-ts-mode-test--toc-header-lines)))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--project-header ()
+  "The header has a project line only if a project function is set.
+The line shows the description of the project and the generation, which the
+panel updates after an edit in another buffer of the project."
+  (f90-ts-mode-test--toc-with-sources ((a "a.f90") (b "b.f90") (c "c.f90"))
+    (let ((f90-ts-toc--project-generations (make-hash-table :test #'equal)))
+      ;; no project function: name, filter, rule
+      (with-current-buffer a (f90-ts-toc-buffer-open))
+      (should (= (length (f90-ts-mode-test--toc-header-lines)) 3))
+      (let ((f90-ts-mode-test--toc-project-alist
+             (list (cons a "proj") (cons b "proj") (cons c "other")))
+            (f90-ts-toc-project-function
+             #'f90-ts-mode-test--toc-project-resolver)
+            (f90-ts-toc-project-description-function
+             (lambda (project) (format "<%s>" project))))
+        (f90-ts-toc--tick)
+        (should (equal (f90-ts-mode-test--toc-header-lines-project)
+                       "Project: <proj>"))
+        ;; no project found: the buffer is alone
+        (setq f90-ts-mode-test--toc-project-alist nil)
+        (with-current-buffer a (setq f90-ts-toc--project-cache nil))
+        (f90-ts-toc--tick)
+        (should (equal (f90-ts-mode-test--toc-header-lines-project)
+                       "Project: (no project)"))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-stale-by-other-buffer ()
+  "An edit in another buffer of the project makes the references stale.
+An edit in a buffer of another project does not.  The refresh then fetches
+the references again."
+  (f90-ts-mode-test--toc-with-refs ((a "a.f90") (b "b.f90") (c "c.f90"))
+    (f90-ts-mode-test--toc-xref-fill)
+    (let ((f90-ts-mode-test--toc-project-alist
+           (list (cons a "proj") (cons b "proj") (cons c "other")))
+          (f90-ts-toc-project-function
+           #'f90-ts-mode-test--toc-project-resolver)
+          (key '(("module" . "m") ("subroutine" . "s"))))
+      (f90-ts-mode-test--toc-open-selected a)
+      (f90-ts-mode-test--toc-goto-line 5)
+      (f90-ts-toc-buffer-toggle-refs)
+      (with-current-buffer f90-ts-toc--buffer-name
+        (should-not (f90-ts-toc--refs-stale-p key)))
+      ;; another project
+      (f90-ts-mode-test--toc-edit c)
+      (f90-ts-toc--tick)
+      (with-current-buffer f90-ts-toc--buffer-name
+        (should-not (f90-ts-toc--refs-stale-p key)))
+      (should-not f90-ts-toc--refs-refresh-timer)
+      ;; the same project: stale although the tick of a did not change
+      (f90-ts-mode-test--toc-edit b)
+      (should (equal f90-ts-mode-test--toc-xref-queries '("s")))
+      (with-current-buffer f90-ts-toc--buffer-name
+        (should (f90-ts-toc--refs-stale-p key)))
+      (f90-ts-toc--tick)
+      (should-not f90-ts-toc--refs-refresh-timer)
+      (select-window (get-buffer-window a))
+      (f90-ts-toc--tick)
+      (should (timerp f90-ts-toc--refs-refresh-timer))
+      (with-current-buffer f90-ts-toc--buffer-name
+        (f90-ts-toc--refs-refresh-step)
+        (should-not (f90-ts-toc--refs-stale-p key)))
+      (should (equal f90-ts-mode-test--toc-xref-queries '("s" "s"))))))
+
+
+;;;-----------------------------------------------------------------------------
+;; references: real grammar
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-fetch-drops-use-statements ()
+  "USE statements in other files are removed from references.
+The file of the reference is visited in `f90-ts-mode', for the grammar."
+  (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
+    (let ((auto-mode-alist (cons '("\\.f90\\'" . f90-ts-mode) auto-mode-alist))
+          (item #'f90-ts-mode-test--toc-xref-item))
+      (with-temp-file (f90-ts-mode-test--toc-xref-file "other.f90")
+        (insert "subroutine caller\nuse m, only: s\n  call s\nend subroutine\n"))
+      (setq f90-ts-mode-test--toc-xref-items
+            (list (cons "s" (list (funcall item "other.f90" 2 "use m, only: s")
+                                  (funcall item "other.f90" 3 "call s")))))
+      (let* ((marker (with-current-buffer src
+                       (copy-marker
+                        (f90-ts-mode-test--toc-pos "subroutine \\(s\\)" 1))))
+             (items (f90-ts-toc--refs-fetch marker)))
+        (should (equal (mapcar #'xref-item-summary items) '("call s")))))))
+
+
+(provide 'toc-tests-refs)
+
+;;; toc-tests-refs.el ends here

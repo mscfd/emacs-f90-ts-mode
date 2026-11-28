@@ -44,6 +44,12 @@
 
 ;;; Code:
 
+;; add resources to load path, which is required to load `toc-tests-common'
+(add-to-list 'load-path
+             (expand-file-name "resources"
+                               (file-name-directory
+                                (or load-file-name buffer-file-name))))
+
 (defcustom f90-ts-mode-test-diff-command "kompare"
   "External diff tool to use for test comparisons.
 Can be \"kompare\", \"meld\", \"kdiff3\", \"diffuse\", etc."
@@ -1242,7 +1248,10 @@ Point is placed after the first \"[...]\" replacement."
  "f90-ts-mode-test"
  '("abbrev-table.el"
    "imenu-tests.el"
-   "toc-tests.el"))
+   "toc-tests-nodes.el"
+   "toc-tests-display.el"
+   "toc-tests-navigation.el"
+   "toc-tests-refs.el"))
 
 
 ;; register font lock tests

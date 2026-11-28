@@ -1,0 +1,1213 @@
+;;; toc-tests-display.el --- Display tests for the toc buffer of f90-ts-mode -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2025-2026 Martin Stein
+
+;; This file is NOT part of GNU Emacs.
+
+;; This program is free software; you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation; either version 3, or (at your option)
+;; any later version.
+
+;;; Commentary:
+
+;; Resource file with subtests for `f90-ts-toc', not meant to be loaded
+;; directly.  It is registered in f90-ts-mode-test.el through
+;; `f90-ts-mode-test--collection-register' and runs as a single ert test, with
+;; one subtest per `f90-ts-mode-test-defsub' form below.
+;;
+;; These subtests check what the toc buffer shows: rendering and labels, the
+;; header, the contains separator, interface blocks, the side of the panel,
+;; shortening of long names and the display toggles.  The last two sections
+;; check the hard coded sparse trees against the real grammar and render real
+;; source.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'ert)
+(require 'f90-ts-mode)
+(require 'f90-ts-mode-test)
+(require 'f90-ts-toc)
+(require 'toc-tests-common)
+
+
+;;;-----------------------------------------------------------------------------
+;; rendering and labels
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--render-abbreviated ()
+  "Abbreviated labels render the whole tree with the contains separator."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m" "  var: a" "  var: b" "  ---contains---"
+                     "  subr: s" "    var: x" "  fun: f")))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--render-long-labels ()
+  "With abbreviation switched off, entries use the long labels."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (let ((f90-ts-toc-abbreviate-labels nil))
+      (with-current-buffer src (f90-ts-toc-buffer-open))
+      (should (equal (car (f90-ts-mode-test--toc-lines))
+                     (f90-ts-toc--entry-label 'module "m"))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--short-label-fallback ()
+  "Kinds without short label use the long label."
+  (let ((f90-ts-toc-abbreviate-labels t)
+        (f90-ts-toc-short-labels '(("module" . "mod"))))
+    (should (equal (f90-ts-toc--entry-short-label 'module "m")
+                   "mod: m"))
+    (should (equal (f90-ts-toc--entry-short-label 'function "f")
+                   (f90-ts-toc--entry-label 'function "f")))
+    (should (equal (f90-ts-toc--entry-short-label 'module "")
+                   "mod"))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--face-lookup-key-types ()
+  "Face lookup works for symbol and string keys."
+  (should (eq (f90-ts-toc--entry-face 'subroutine)
+              'f90-ts-toc-procedure-face))
+  (should (eq (f90-ts-toc--entry-face "subroutine")
+              'f90-ts-toc-procedure-face))
+  (should (eq (f90-ts-toc--entry-face 'nonexistent)
+              'f90-ts-toc-variable-face)))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--text-properties ()
+  "Each line carries marker, kind, mouse face and tooltip."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (goto-char (f90-ts-toc--buffer-body-start))
+      (forward-line 4)
+      (let ((pos (line-beginning-position)))
+        (should (markerp (get-text-property pos 'f90-ts-toc-marker)))
+        (should (equal (get-text-property pos 'f90-ts-toc-kind)
+                       "subroutine"))
+        (should (eq (get-text-property pos 'mouse-face)
+                    'highlight))
+        (should (equal (get-text-property pos 'help-echo)
+                       (f90-ts-toc--entry-label 'subroutine "s")))))))
+
+
+;;;-----------------------------------------------------------------------------
+;; header
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--header-lines ()
+  "The header has the buffer name, the filter line and a separator.
+The filter line and the separator are as wide as the panel."
+  (f90-ts-mode-test--toc-with-sources ((src "my_code.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (let ((header (f90-ts-mode-test--toc-header-lines))
+          (width  (f90-ts-mode-test--toc-panel-width)))
+      (should (= 3 (length header)))
+      (should (equal (nth 0 header)
+                     "my_code.f90"))
+      (should (string-prefix-p "Filter: <none>" (nth 1 header)))
+      (should (string-suffix-p "[ ] rx" (nth 1 header)))
+      (should (= (string-width (nth 1 header))
+                 width))
+      (should (equal (nth 2 header)
+                     (make-string width ?=))))
+    ;; the entries follow directly, the header does not change them
+    (should (equal (car (f90-ts-mode-test--toc-lines))
+                   "mod: m"))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (should (= (f90-ts-toc--buffer-body-start)
+                 (save-excursion
+                   (goto-char (point-min))
+                   (forward-line 3)
+                   (point)))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--header-separator-width ()
+  "The separator is as wide as the wider of the name and the filter line.
+The filter line is as wide as the panel, so only a name which is longer than
+the panel (shown whole with `truncate') makes the separator wider."
+  (f90-ts-mode-test--toc-with-sources ((src "a_longer_name.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (let ((header (f90-ts-mode-test--toc-header-lines)))
+      (should (equal (car header)
+                     "a_longer_name.f90"))
+      (should (equal (nth 2 header)
+                     (make-string (f90-ts-mode-test--toc-panel-width) ?=)))))
+  (let ((name "a_rather_long_buffer_name_of_a_source.f90"))
+    (f90-ts-mode-test--toc-with-sources ((src name))
+      (let ((f90-ts-toc-buffer-width 24))
+        (with-current-buffer src (f90-ts-toc-buffer-open)))
+      (let ((header (f90-ts-mode-test--toc-header-lines)))
+        (should (equal (car header)
+                       name))
+        (should (> (length name)
+                   (f90-ts-mode-test--toc-panel-width)))
+        (should (equal (nth 2 header)
+                       (make-string (length name) ?=)))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--header-properties ()
+  "Header lines are marked, have faces and a tooltip, but no marker or kind."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (let ((line-start (lambda (n)
+                          (save-excursion (goto-char (point-min))
+                                          (forward-line n)
+                                          (point)))))
+        (cl-loop
+         for n from 0 to 2
+         for pos = (funcall line-start n)
+         do (progn
+              (should (get-text-property pos 'f90-ts-toc-header))
+              (should-not (get-text-property pos 'f90-ts-toc-marker))
+              (should-not (get-text-property pos 'f90-ts-toc-kind))
+              (should-not (get-text-property pos 'mouse-face))))
+        ;; clicks: name and separator do nothing, the filter line edits
+        (should (eq (get-text-property (funcall line-start 0) 'keymap)
+                    f90-ts-toc--header-map))
+        (should (eq (get-text-property (funcall line-start 1) 'keymap)
+                    f90-ts-toc--filter-map))
+        (should (eq (get-text-property (funcall line-start 2) 'keymap)
+                    f90-ts-toc--header-map))
+        (should (eq (get-text-property (funcall line-start 0) 'face)
+                    'f90-ts-toc-header-face))
+        (should (eq (get-text-property (funcall line-start 1) 'face)
+                    'f90-ts-toc-separator-face))
+        (should (eq (get-text-property (funcall line-start 2) 'face)
+                    'f90-ts-toc-separator-face))
+        ;; the last character of the filter line belongs to the checkbox
+        (should (eq (get-text-property (- (funcall line-start 2) 2) 'mouse-face)
+                    'highlight))
+        (should (eq (get-text-property (- (funcall line-start 2) 2) 'keymap)
+                    f90-ts-toc--regexp-map)))
+      ;; no file: the tooltip is the buffer name
+      (should (equal (get-text-property (point-min) 'help-echo)
+                     "a.f90"))
+      ;; the first entry is not part of the header
+      (should-not (get-text-property (f90-ts-toc--buffer-body-start)
+                                     'f90-ts-toc-header)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--header-tooltip-file ()
+  "For a buffer visiting a file the tooltip is the file name."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src
+      (setq buffer-file-name "/tmp/some/dir/a.f90")
+      (f90-ts-toc-buffer-open))
+    (unwind-protect
+        (with-current-buffer f90-ts-toc--buffer-name
+          (should (equal (get-text-property (point-min) 'help-echo)
+                         "/tmp/some/dir/a.f90")))
+      ;; do not leave a file name on a buffer which is about to be killed
+      (with-current-buffer src (setq buffer-file-name nil)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--header-mouse-ignored ()
+  "Mouse clicks on the header do nothing."
+  (cl-loop
+   for key in '([down-mouse-1] [mouse-1] [double-mouse-1] [mouse-2] [mouse-3])
+   do (should (eq (lookup-key f90-ts-toc--header-map key)
+                  #'ignore))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--header-not-selectable ()
+  "Point never stays in the header, so no entry command works on it."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (select-window (get-buffer-window f90-ts-toc--buffer-name))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (should (memq #'f90-ts-toc--buffer-keep-off-header post-command-hook))
+      ;; the hook runs before walking, so walking never sees the header
+      (should (< (cl-position #'f90-ts-toc--buffer-keep-off-header
+                              post-command-hook)
+                 (cl-position #'f90-ts-toc--buffer-walk post-command-hook)))
+      (let ((body (f90-ts-toc--buffer-body-start)))
+        ;; first line of the header, second line, end of the separator
+        (cl-loop
+         for pos in (list (point-min)
+                          (1+ (point-min))
+                          (1- body))
+         do (progn
+              (goto-char pos)
+              (f90-ts-toc--buffer-keep-off-header)
+              (should (= (point) body))))
+
+        ;; positions below the header stay
+        (goto-char (1+ body))
+        (f90-ts-toc--buffer-keep-off-header)
+        (should (= (point) (1+ body)))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--header-motion-commands ()
+  "Check that point does not move into the header.
+Moving up from the first entry or going to the buffer start should leave point
+below the header."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (select-window (get-buffer-window f90-ts-toc--buffer-name))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (let ((body (f90-ts-toc--buffer-body-start)))
+        ;; the motion, followed by the hook as after a command
+        (goto-char body)
+        (forward-line -1)              ; `previous-line' from the first entry
+        (should (< (point) body))
+        (f90-ts-toc--buffer-keep-off-header)
+        (should (= (point) body))
+        (goto-char (point-min))        ; `beginning-of-buffer'
+        (f90-ts-toc--buffer-keep-off-header)
+        (should (= (point) body))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--header-is-no-entry ()
+  "Entry commands on a header line signal a user error, jump does nothing."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (select-window (get-buffer-window f90-ts-toc--buffer-name))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (goto-char (point-min))
+      (should-not (f90-ts-toc--buffer-marker-at-point))
+      (should-error (f90-ts-toc-buffer-narrow-node) :type 'user-error)
+      (should-error (f90-ts-toc-buffer-mark-node) :type 'user-error)
+      (should-error (f90-ts-toc-buffer-comment-node) :type 'user-error)
+      (let ((point-before (with-current-buffer src (point))))
+        (f90-ts-toc-buffer-jump)
+        (f90-ts-toc-buffer-preview)
+        (should (eq (window-buffer (selected-window))
+                    (get-buffer f90-ts-toc--buffer-name)))
+        (should (= point-before (with-current-buffer src (point))))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--header-switches-with-source ()
+  "The header shows the name of the buffer the panel belongs to."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90") (src2 "bb.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (should (equal (f90-ts-mode-test--toc-header-name)
+                   "a.f90"))
+    (switch-to-buffer src2)
+    (f90-ts-toc--tick)
+    (should (equal (f90-ts-mode-test--toc-header-name)
+                   "bb.f90"))
+    (should (= 3 (length (f90-ts-mode-test--toc-header-lines))))
+    ;; and back
+    (switch-to-buffer src)
+    (f90-ts-toc--tick)
+    (should (equal (f90-ts-mode-test--toc-header-name)
+                   "a.f90"))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--header-follows-rename ()
+  "Renaming the source buffer updates the header at the next tick."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (with-current-buffer src (rename-buffer "renamed.f90"))
+    (f90-ts-toc--tick)
+    (should (equal (f90-ts-mode-test--toc-header-name)
+                   "renamed.f90"))
+    ;; nothing is rebuilt as long as the name stays
+    (let ((n f90-ts-mode-test--toc-build-count))
+      (f90-ts-toc--tick)
+      (should (= n f90-ts-mode-test--toc-build-count)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--header-survives-refresh ()
+  "Refresh and display toggles keep exactly one header."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-refresh)
+      (f90-ts-toc-buffer-toggle-variables)
+      (f90-ts-toc-buffer-toggle-variables))
+    (should (equal (f90-ts-mode-test--toc-header-name)
+                   "a.f90"))
+    (should (= 3 (length (f90-ts-mode-test--toc-header-lines))))
+    (should (= 7 (length (f90-ts-mode-test--toc-lines))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--header-refresh-keeps-point ()
+  "Rendering again keeps point on its entry, never in the header."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (select-window (get-buffer-window f90-ts-toc--buffer-name))
+    (f90-ts-mode-test--toc-goto-line 5)
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-refresh))
+    (should (equal (f90-ts-mode-test--toc-current-line)
+                   "subr: s"))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (should (>= (point)
+                  (f90-ts-toc--buffer-body-start))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--header-shortened ()
+  "A long buffer name in the header is shortened as the entries are."
+  (f90-ts-mode-test--toc-with-sources ((src "a_rather_long_buffer_name_of_a_source.f90"))
+    (let ((f90-ts-toc-buffer-width 24))
+      (with-current-buffer src (f90-ts-toc-buffer-open)))
+    ;; truncate: the name stays whole, the window cuts it
+    (should (equal (car (f90-ts-mode-test--toc-header-lines))
+                   "a_rather_long_buffer_name_of_a_source.f90"))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-set-shortening 'left))
+    (let ((header (f90-ts-mode-test--toc-header-lines))
+          (width  (f90-ts-mode-test--toc-panel-width)))
+      (should (<= (string-width (car header)) width))
+      (should (string-prefix-p "…" (car header)))
+      (should (string-suffix-p "source.f90" (car header)))
+      ;; filter line and separator are as wide as the panel
+      (should (= (string-width (nth 1 header)) width))
+      (should (= (string-width (nth 2 header)) width)))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-set-shortening 'right))
+    (let ((header (f90-ts-mode-test--toc-header-lines)))
+      (should (<= (string-width (car header)) (f90-ts-mode-test--toc-panel-width)))
+      (should (string-suffix-p "…" (car header)))
+      (should (string-prefix-p "a_rather" (car header)))
+      (should (= (string-width (nth 2 header))
+                 (f90-ts-mode-test--toc-panel-width))))))
+
+
+;;;-----------------------------------------------------------------------------
+;; contains separator
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--contains-separator-line ()
+  "The separator sits between the entries before and after `contains'."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (should (equal (nth 3 (f90-ts-mode-test--toc-lines))
+                   "  ---contains---"))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (goto-char (f90-ts-toc--buffer-body-start))
+      (forward-line 3)
+      (let ((pos (line-beginning-position)))
+        (should (equal (get-text-property pos 'f90-ts-toc-kind)
+                       "contains"))
+        (should (eq (get-text-property (+ pos 3) 'face)
+                    'f90-ts-toc-separator-face))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--contains-jump ()
+  "Jumping to the separator goes to the `contains' keyword."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (select-window (get-buffer-window f90-ts-toc--buffer-name))
+    (f90-ts-mode-test--toc-goto-line 4)
+    (f90-ts-toc-buffer-jump)
+    (should (eq (window-buffer (selected-window))
+                src))
+    (should (= (point)
+               (f90-ts-mode-test--toc-pos "contains")))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--contains-label-nil ()
+  "Without `f90-ts-toc-contains-label' no separator line is shown."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (let ((f90-ts-toc-contains-label nil))
+      (with-current-buffer src (f90-ts-toc-buffer-open))
+      (should (equal (f90-ts-mode-test--toc-lines)
+                     '("mod: m" "  var: a" "  var: b"
+                       "  subr: s" "    var: x" "  fun: f"))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--contains-custom-label ()
+  "A custom `f90-ts-toc-contains-label' is used for the separator."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (let ((f90-ts-toc-contains-label "-- contains --"))
+      (with-current-buffer src (f90-ts-toc-buffer-open))
+      (should (equal (nth 3 (f90-ts-mode-test--toc-lines))
+                     "  -- contains --")))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--contains-needs-child-after ()
+  "No separator without entries after `contains', or without `contains'."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src
+      (let* ((a (f90-ts-toc--buffer-node-from-entry
+                 (make-f90-ts-toc-entry :key 'variable_declaration
+                                        :name "a"
+                                        :pos (f90-ts-mode-test--toc-pos "a, b"))))
+             (nodes (list a))
+             (after-all (point-max)))
+        ;; contains behind every child
+        (should (eq nodes
+                    (f90-ts-toc--buffer-add-contains
+                     (make-f90-ts-toc-entry :key 'module
+                                            :name "m"
+                                            :pos 1
+                                            :contains after-all)
+                     nodes)))
+        ;; no contains at all
+        (should (eq nodes
+                    (f90-ts-toc--buffer-add-contains
+                     (make-f90-ts-toc-entry :key 'module
+                                            :name "m"
+                                            :pos 1)
+                     nodes)))
+        ;; contains before the child: separator in front of it
+        (let ((result (f90-ts-toc--buffer-add-contains
+                       (make-f90-ts-toc-entry :key 'module
+                                              :name "m"
+                                              :pos 1
+                                              :contains 2)
+                       nodes)))
+          (should (= (length result) 2))
+          (should (equal (f90-ts-toc-buffer-node-kind (car result))
+                         "contains"))
+          (should (eq (cadr result)
+                      a)))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--contains-in-middle ()
+  "Entries before and after `contains' are kept in order."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src
+      (let* ((a (f90-ts-toc--buffer-node-from-entry
+                 (make-f90-ts-toc-entry :key 'variable_declaration
+                                        :name "a"
+                                        :pos (f90-ts-mode-test--toc-pos "a, b"))))
+             (f (f90-ts-toc--buffer-node-from-entry
+                 (make-f90-ts-toc-entry :key 'function
+                                        :name "f"
+                                        :pos (f90-ts-mode-test--toc-pos "f()"))))
+             (result (f90-ts-toc--buffer-add-contains
+                      (make-f90-ts-toc-entry :key 'module
+                                             :name "m"
+                                             :pos 1
+                                             :contains (f90-ts-mode-test--toc-pos "contains"))
+                      (list a f))))
+        (should (equal (mapcar #'f90-ts-toc-buffer-node-kind result)
+                       (list 'variable_declaration "contains" 'function)))))))
+
+
+;;;-----------------------------------------------------------------------------
+;; interfaces: unnamed interface lines and procedure statements
+
+(defconst f90-ts-mode-test--toc-iface-text
+  "module m
+  interface gen
+     module procedure sub1
+     module procedure sub2, sub3
+  end interface gen
+  interface
+     module subroutine fs()
+     end subroutine
+  end interface
+end module
+"
+  "Source text for the interface tests.")
+
+
+(defconst f90-ts-mode-test--toc-iface-text-tree
+  `(nil ((,(make-f90-ts-toc-entry :key "module" :name "m"
+                                  :pos 8 :span '(1 . 192)))
+         ((,(make-f90-ts-toc-entry :key "interface" :name "gen"
+                                   :pos 22 :span '(12 . 105)))
+          ((,(make-f90-ts-toc-entry :key "procedure_statement" :name "sub1"
+                                    :pos 48 :span '(31 . 52))))
+          ((,(make-f90-ts-toc-entry :key "procedure_statement" :name "sub2"
+                                    :pos 75 :span '(58 . 85))
+            ,(make-f90-ts-toc-entry :key "procedure_statement" :name "sub3"
+                                    :pos 81 :span '(58 . 85)))))
+         ((,(make-f90-ts-toc-entry :key "interface"
+                                   :pos 108 :span '(108 . 181)))
+          ((,(make-f90-ts-toc-entry :key "subroutine" :name "fs"
+                                    :pos 141 :span '(123 . 165)))))))
+  "Sparse toc tree of `f90-ts-mode-test--toc-iface-text', from the real grammar.
+See `f90-ts-mode-test--toc-text-tree'.  The unnamed interface has no name and
+its position is the one of the statement.")
+
+
+(defun f90-ts-mode-test--toc-iface-tree ()
+  "Return the sparse tree for `f90-ts-mode-test--toc-iface-text'.
+This is a copy of `f90-ts-mode-test--toc-iface-text-tree'.  Count the build in
+`f90-ts-mode-test--toc-build-count'."
+  (cl-incf f90-ts-mode-test--toc-build-count)
+  (copy-tree f90-ts-mode-test--toc-iface-text-tree))
+
+
+(defmacro f90-ts-mode-test--toc-with-iface (var &rest body)
+  "Run BODY with VAR bound to a source buffer holding the interface text."
+  (declare (indent 1))
+  `(let ((f90-ts-mode-test--toc-text f90-ts-mode-test--toc-iface-text)
+         (f90-ts-mode-test--toc-tree-function #'f90-ts-mode-test--toc-iface-tree))
+     (f90-ts-mode-test--toc-with-sources ((,var "i.f90"))
+       (with-current-buffer ,var (f90-ts-toc-buffer-open))
+       ,@body)))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-render ()
+  "Unnamed interfaces get a line, their contents are indented below it."
+  (f90-ts-mode-test--toc-with-iface src
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m"
+                     "  ifc: gen"
+                     "    proc: sub1" "    proc: sub2" "    proc: sub3"
+                     "  ifc"
+                     "    subr: fs")))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-long-labels ()
+  "With abbreviations off, interface lines use the long labels."
+  (f90-ts-mode-test--toc-with-iface src
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-toggle-abbreviations))
+    (should (equal (nth 1 (f90-ts-mode-test--toc-lines))
+                   (concat "  " (f90-ts-toc--entry-label "interface" "gen"))))
+    (should (equal (nth 2 (f90-ts-mode-test--toc-lines))
+                   (concat "    " (f90-ts-toc--entry-label
+                                   "procedure_statement" "sub1"))))
+    (should (equal (nth 5 (f90-ts-mode-test--toc-lines))
+                   (concat "  " (f90-ts-toc--entry-label "interface" nil))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-toggle ()
+  "Toggling interface procedures hides and shows all interface lines."
+  (f90-ts-mode-test--toc-with-iface src
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-toggle-interface-procedures))
+    (should-not f90-ts-toc-show-interface-procedures)
+    ;; no interface line at all and none of the contents
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m")))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-toggle-interface-procedures))
+    (should (= (length (f90-ts-mode-test--toc-lines)) 7))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-toggle-independent-of-variables ()
+  "Hiding variables keeps interface procedures and vice versa."
+  (f90-ts-mode-test--toc-with-iface src
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-toggle-variables))
+    (should (= (length (f90-ts-mode-test--toc-lines)) 7))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-toggle-variables)
+      (f90-ts-toc-buffer-toggle-interface-procedures))
+    (should (= (length (f90-ts-mode-test--toc-lines)) 1))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-sync ()
+  "Point in an interface block selects the matching entry.
+Covers named and unnamed interfaces, procedure statements and the
+subroutine declared inside an interface."
+  (f90-ts-mode-test--toc-with-iface src
+    (should (equal (f90-ts-mode-test--toc-sync-at-match src "interface gen")
+                   "ifc: gen"))
+    (should (equal (f90-ts-mode-test--toc-sync-at-match src "module procedure sub1")
+                   "proc: sub1"))
+    (should (equal (f90-ts-mode-test--toc-sync-at-match src "sub3")
+                   "proc: sub3"))
+    ;; the first procedure on the line captures point before it
+    (should (equal (f90-ts-mode-test--toc-sync-at-match src "module procedure sub2")
+                   "proc: sub2"))
+    ;; the line after the procedures belongs to the interface again
+    (should (equal (f90-ts-mode-test--toc-sync-at-match src "end interface gen")
+                   "ifc: gen"))
+    (should (equal (f90-ts-mode-test--toc-sync-at-match src "interface$")
+                   "ifc"))
+    ;; the name of the subroutine is on that line
+    (should (equal (f90-ts-mode-test--toc-sync-at-match src "module subroutine")
+                   "subr: fs"))
+    (should (equal (f90-ts-mode-test--toc-sync-at-match src "fs()")
+                   "subr: fs"))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-sync-hidden ()
+  "With interfaces hidden, their lines belong to the enclosing entry."
+  (f90-ts-mode-test--toc-with-iface src
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-toggle-interface-procedures))
+    (should (equal (f90-ts-mode-test--toc-sync-at-match src "sub3")
+                   "mod: m"))
+    ;; also the subroutine declared in the (hidden) interface block
+    (should (equal (f90-ts-mode-test--toc-sync-at-match src "fs()")
+                   "mod: m"))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-jump-unnamed ()
+  "Jumping to an unnamed interface goes to its statement."
+  (f90-ts-mode-test--toc-with-iface src
+    (select-window (get-buffer-window f90-ts-toc--buffer-name))
+    (f90-ts-mode-test--toc-goto-line 6)
+    (f90-ts-toc-buffer-jump)
+    (should (eq (window-buffer (selected-window))
+                src))
+    (should (= (point)
+               (f90-ts-mode-test--toc-pos "interface$")))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-key-binding ()
+  "The key i is bound to the interface procedures toggle."
+  (should (eq (lookup-key f90-ts-toc-mode-map "i")
+              'f90-ts-toc-buffer-toggle-interface-procedures)))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--kind-predicates ()
+  "The kind predicates follow the display toggles.
+`f90-ts-toc--kind-hidden-p' reports kinds hidden by the toggles,
+`f90-ts-toc--line-kind-p' kinds which are shown as a single line."
+  (let ((f90-ts-toc-show-variables nil)
+        (f90-ts-toc-show-interface-procedures t))
+    (should (f90-ts-toc--kind-hidden-p "variable_declaration"))
+    (should-not (f90-ts-toc--kind-hidden-p "procedure_statement"))
+    (should-not (f90-ts-toc--kind-hidden-p "subroutine"))
+    (should-not (f90-ts-toc--kind-hidden-p nil))
+    (should-not (f90-ts-toc--kind-hidden-p "interface")))
+  (let ((f90-ts-toc-show-variables t)
+        (f90-ts-toc-show-interface-procedures nil))
+    (should (f90-ts-toc--kind-hidden-p "procedure_statement"))
+    (should-not (f90-ts-toc--kind-hidden-p "variable_declaration"))
+    ;; interface blocks are hidden with their contents
+    (should (f90-ts-toc--kind-hidden-p "interface"))
+    (should (f90-ts-toc--kind-hidden-p 'interface))
+    (should-not (f90-ts-toc--kind-hidden-p "subroutine")))
+  (should (f90-ts-toc--line-kind-p "variable_declaration"))
+  (should (f90-ts-toc--line-kind-p "procedure_statement"))
+  (should-not (f90-ts-toc--line-kind-p "interface"))
+  (should-not (f90-ts-toc--line-kind-p nil)))
+
+
+;;;-----------------------------------------------------------------------------
+;; side of the panel
+
+(defun f90-ts-mode-test--toc-panel-side ()
+  "Return the side (left or right) of the visible toc panel window."
+  (window-parameter (get-buffer-window f90-ts-toc--buffer-name 'visible)
+                    'window-side))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--side-default-left ()
+  "The panel opens on the left by default."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (should (eq (f90-ts-mode-test--toc-panel-side)
+                'left))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--side-right-option ()
+  "With side set to right the panel opens right of the source window."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (let ((f90-ts-toc-buffer-side 'right))
+      (with-current-buffer src (f90-ts-toc-buffer-open))
+      (should (eq (f90-ts-mode-test--toc-panel-side)
+                  'right))
+      ;; the panel is right of the source window
+      (should (> (window-left-column (get-buffer-window f90-ts-toc--buffer-name))
+                 (window-left-column (get-buffer-window src)))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--side-toggle-moves-panel ()
+  "Toggling the side moves the panel and keeps its selected entry.
+Only one panel window may exist after the move."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (f90-ts-mode-test--toc-sync-at-match src "function f")
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-toggle-side))
+    (should (eq f90-ts-toc-buffer-side
+                'right))
+    (should (eq (f90-ts-mode-test--toc-panel-side)
+                'right))
+    (should (equal (f90-ts-mode-test--toc-current-line)
+                   "fun: f"))
+    (should (= 1 (cl-count-if
+                  (lambda (w)
+                    (eq (window-buffer w)
+                        (get-buffer f90-ts-toc--buffer-name)))
+                  (window-list))))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-toggle-side))
+    (should (eq f90-ts-toc-buffer-side
+                'left))
+    (should (eq (f90-ts-mode-test--toc-panel-side)
+                'left))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--side-toggle-keeps-focus ()
+  "A selected panel stays selected, a source window stays selected."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    ;; toggle from the source buffer: focus stays there
+    (f90-ts-toc-buffer-toggle-side)
+    (should (eq (window-buffer (selected-window))
+                src))
+    ;; toggle from the panel: focus stays in the panel
+    (select-window (get-buffer-window f90-ts-toc--buffer-name))
+    (f90-ts-toc-buffer-toggle-side)
+    (should (eq (window-buffer (selected-window))
+                (get-buffer f90-ts-toc--buffer-name)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--side-toggle-without-panel ()
+  "Without a panel only the option changes, no window is created."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-toggle-side))
+    (should (eq f90-ts-toc-buffer-side
+                'right))
+    (should-not (get-buffer-window f90-ts-toc--buffer-name 'visible))))
+
+
+;;;-----------------------------------------------------------------------------
+;; shortening of long names
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--shorten-name ()
+  "`f90-ts-toc--shorten-name' cuts names left or right, or leaves them.
+Names are kept if they fit, if the width is too small for the marker,
+or if shortening is `truncate'."
+  (let ((f90-ts-toc-ellipsis "…"))
+    (let ((f90-ts-toc-name-shortening 'left))
+      (should (equal (f90-ts-toc--shorten-name "very_long_name" 8)
+                     "…ng_name"))
+      (should (equal (f90-ts-toc--shorten-name "very_long_name" 14)
+                     "very_long_name"))
+      (should (equal (f90-ts-toc--shorten-name "very_long_name" 99)
+                     "very_long_name"))
+      ;; too narrow for anything besides the marker
+      (should (equal (f90-ts-toc--shorten-name "very_long_name" 1)
+                     "very_long_name"))
+      (should (equal (f90-ts-toc--shorten-name "very_long_name" 2)
+                     "…e")))
+    (let ((f90-ts-toc-name-shortening 'right))
+      (should (equal (f90-ts-toc--shorten-name "very_long_name" 8)
+                     "very_lo…"))
+      (should (equal (f90-ts-toc--shorten-name "very_long_name" 14)
+                     "very_long_name"))
+      (should (equal (f90-ts-toc--shorten-name "very_long_name" 1)
+                     "very_long_name")))
+    (let ((f90-ts-toc-name-shortening 'truncate))
+      (should (equal (f90-ts-toc--shorten-name "very_long_name" 8)
+                     "very_long_name")))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--shorten-name-ellipsis-choices ()
+  "Every predefined ellipsis choice works, and the default is among them."
+  (let* ((choices (cl-loop for item in (cdr (get 'f90-ts-toc-ellipsis 'custom-type))
+                           when (eq (car item) 'const)
+                           collect (car (last item))))
+         (f90-ts-toc-name-shortening 'left))
+    (should (>= (length choices) 8))
+    (should (member "…" choices))
+    (should (member "*" choices))
+    (should (member "+" choices))
+    (cl-loop
+     for ellipsis in choices
+     do (progn
+          (should (= (length ellipsis) 1))
+          (let* ((f90-ts-toc-ellipsis ellipsis)
+                 (result (f90-ts-toc--shorten-name "very_long_name" 8)))
+            (should (<= (string-width result) 8))
+            (should (string-prefix-p ellipsis result))
+            (should (string-suffix-p "name" result)))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--fit-label ()
+  "`f90-ts-toc--fit-label' shortens only the name part of a label.
+The prefix is kept, and labels which fit or do not end with the name
+stay unchanged."
+  (let ((f90-ts-toc-ellipsis "…")
+        (f90-ts-toc-name-shortening 'left))
+    (should (equal (f90-ts-toc--fit-label "subr: very_long_name" "very_long_name" 12)
+                   "subr: …_name"))
+    ;; prefix is kept
+    (should (string-prefix-p "subr: "
+                             (f90-ts-toc--fit-label "subr: very_long_name"
+                                                    "very_long_name" 10)))
+    ;; unchanged: fits, no width, no name, label does not end with name
+    (should (equal (f90-ts-toc--fit-label "subr: x" "x" 12)
+                   "subr: x"))
+    (should (equal (f90-ts-toc--fit-label "subr: very_long_name" "very_long_name" nil)
+                   "subr: very_long_name"))
+    (should (equal (f90-ts-toc--fit-label "---contains---" nil 5)
+                   "---contains---"))
+    (should (equal (f90-ts-toc--fit-label "subr" "very_long_name" 3)
+                   "subr"))))
+
+
+(defconst f90-ts-mode-test--toc-long-text
+  "module a_rather_long_module_name
+contains
+  subroutine very_long_subroutine_name_which_does_not_fit
+  end subroutine
+end module
+"
+  "Source text with long names.")
+
+
+(defconst f90-ts-mode-test--toc-long-text-tree
+  `(nil ((,(make-f90-ts-toc-entry :key "module" :name "a_rather_long_module_name"
+                                  :pos 8 :contains 34 :span '(1 . 128)))
+         ((,(make-f90-ts-toc-entry :key "subroutine" :name "very_long_subroutine_name_which_does_not_fit"
+                                   :pos 56 :span '(45 . 117))))))
+  "Sparse toc tree of `f90-ts-mode-test--toc-long-text' from the real grammar.
+See `f90-ts-mode-test--toc-text-tree'.")
+
+
+(defun f90-ts-mode-test--toc-long-tree ()
+  "Return the sparse tree for `f90-ts-mode-test--toc-long-text'.
+This is a copy of `f90-ts-mode-test--toc-long-text-tree'.  Count the build in
+`f90-ts-mode-test--toc-build-count'."
+  (cl-incf f90-ts-mode-test--toc-build-count)
+  (copy-tree f90-ts-mode-test--toc-long-text-tree))
+
+
+(defmacro f90-ts-mode-test--toc-with-long (var &rest body)
+  "Run BODY with VAR bound to a source buffer with long names.
+The panel is opened with a width of 24 columns."
+  (declare (indent 1))
+  `(let ((f90-ts-mode-test--toc-text f90-ts-mode-test--toc-long-text)
+         (f90-ts-mode-test--toc-tree-function #'f90-ts-mode-test--toc-long-tree))
+     (f90-ts-mode-test--toc-with-sources ((,var "long.f90"))
+       (let ((f90-ts-toc-buffer-width 24))
+         (with-current-buffer ,var (f90-ts-toc-buffer-open)))
+       ,@body)))
+
+
+(defun f90-ts-mode-test--toc-all-lines-fit-p ()
+  "Return non-nil if no toc line is wider than the panel."
+  (let ((width (f90-ts-mode-test--toc-panel-width)))
+    (cl-every (lambda (line) (<= (string-width line) width))
+              (f90-ts-mode-test--toc-lines))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--shortening-truncate-keeps-names ()
+  "With `truncate' names stay whole, so long lines may exceed the panel."
+  (f90-ts-mode-test--toc-with-long src
+    (should (equal (car (f90-ts-mode-test--toc-lines))
+                   "mod: a_rather_long_module_name"))
+    (should-not (f90-ts-mode-test--toc-all-lines-fit-p))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--shortening-left ()
+  "Left shortening cuts the start of long names so all lines fit."
+  (f90-ts-mode-test--toc-with-long src
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-set-shortening 'left))
+    (should (f90-ts-mode-test--toc-all-lines-fit-p))
+    (let ((lines (f90-ts-mode-test--toc-lines)))
+      (should (string-prefix-p "mod: …" (car lines)))
+      (should (string-suffix-p "module_name" (car lines)))
+      ;; the second line is the contains separator
+      (should (string-prefix-p "  subr: …" (nth 2 lines)))
+      (should (string-suffix-p "oes_not_fit" (nth 2 lines))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--shortening-right ()
+  "Right shortening cuts the end of long names so all lines fit."
+  (f90-ts-mode-test--toc-with-long src
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-set-shortening 'right))
+    (should (f90-ts-mode-test--toc-all-lines-fit-p))
+    (let ((lines (f90-ts-mode-test--toc-lines)))
+      (should (string-prefix-p "mod: a_rather" (car lines)))
+      (should (string-suffix-p "…" (car lines)))
+      ;; the second line is the contains separator
+      (should (string-prefix-p "  subr: very_long" (nth 2 lines)))
+      (should (string-suffix-p "…" (nth 2 lines))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--shortening-ellipsis-option ()
+  "`f90-ts-toc-ellipsis' replaces the default ellipsis character."
+  (f90-ts-mode-test--toc-with-long src
+    (let ((f90-ts-toc-ellipsis "*"))
+      (with-current-buffer f90-ts-toc--buffer-name
+        (f90-ts-toc-buffer-set-shortening 'left))
+      (should (string-prefix-p "mod: *" (car (f90-ts-mode-test--toc-lines))))
+      (should-not (string-match-p "…" (car (f90-ts-mode-test--toc-lines)))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--shortening-cycle ()
+  "Cycling the shortening mode goes truncate, left, right, truncate."
+  (f90-ts-mode-test--toc-with-long src
+    (should (eq f90-ts-toc-name-shortening
+                'truncate))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-cycle-shortening))
+    (should (eq f90-ts-toc-name-shortening
+                'left))
+    (should (string-prefix-p "mod: …" (car (f90-ts-mode-test--toc-lines))))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-cycle-shortening))
+    (should (eq f90-ts-toc-name-shortening
+                'right))
+    (should (string-suffix-p "…" (car (f90-ts-mode-test--toc-lines))))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-cycle-shortening))
+    (should (eq f90-ts-toc-name-shortening
+                'truncate))
+    (should (equal (car (f90-ts-mode-test--toc-lines))
+                   "mod: a_rather_long_module_name"))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--shortening-tooltip-and-jump ()
+  "The full name stays available and the entry still points at the source."
+  (f90-ts-mode-test--toc-with-long src
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-set-shortening 'left))
+    (select-window (get-buffer-window f90-ts-toc--buffer-name))
+    (f90-ts-mode-test--toc-goto-line 3)          ; line 2 is the separator
+    (should (string-match-p
+             "very_long_subroutine_name_which_does_not_fit"
+             (get-text-property (line-beginning-position) 'help-echo)))
+    (f90-ts-toc-buffer-jump)
+    (should (eq (window-buffer (selected-window))
+                src))
+    (should (looking-at "very_long_subroutine_name_which_does_not_fit"))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--shortening-sync ()
+  "Point sync still finds an entry whose name is shortened."
+  (f90-ts-mode-test--toc-with-long src
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-set-shortening 'left))
+    (should (string-prefix-p
+             "subr: "
+             (f90-ts-mode-test--toc-sync-at-match src "very_long_subroutine")))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--shortening-follows-resize ()
+  "Shortened names are fitted again after the panel was resized."
+  (f90-ts-mode-test--toc-with-long src
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-set-shortening 'left))
+    (let ((old-width (f90-ts-mode-test--toc-panel-width))
+          (win (get-buffer-window f90-ts-toc--buffer-name 'visible)))
+      (window-resize win 10 t)
+      (should (> (f90-ts-mode-test--toc-panel-width) old-width))
+      (f90-ts-toc--tick)
+      (should (f90-ts-mode-test--toc-all-lines-fit-p))
+      ;; the cut moved: more of the name is visible now
+      (should (> (string-width (car (f90-ts-mode-test--toc-lines)))
+                 old-width)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--shortening-open-fits-immediately ()
+  "Opening with shortening already active fits names without a tick."
+  (let ((f90-ts-mode-test--toc-text f90-ts-mode-test--toc-long-text)
+        (f90-ts-mode-test--toc-tree-function #'f90-ts-mode-test--toc-long-tree))
+    (f90-ts-mode-test--toc-with-sources ((src "long.f90"))
+      (let ((f90-ts-toc-buffer-width 24)
+            (f90-ts-toc-name-shortening 'right))
+        (with-current-buffer src (f90-ts-toc-buffer-open)))
+      (should (f90-ts-mode-test--toc-all-lines-fit-p)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--shortening-invalid-mode ()
+  "An unknown shortening mode is a user error."
+  (should-error (f90-ts-toc-buffer-set-shortening 'middle) :type 'user-error))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--shortening-key ()
+  "The key t is bound to cycling the name shortening."
+  (should (eq (lookup-key f90-ts-toc-mode-map "t")
+              'f90-ts-toc-buffer-cycle-shortening)))
+
+
+;;;-----------------------------------------------------------------------------
+;; display options
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--toggle-variables ()
+  "Toggling variables hides and shows the variable lines.
+While hidden, a position on a variable maps to the enclosing entry."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-toggle-variables))
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m" "  ---contains---" "  subr: s" "  fun: f")))
+    ;; a position on a hidden variable maps to the enclosing entry
+    (should (equal (f90-ts-mode-test--toc-sync-at-match src "real")
+                   "subr: s"))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-toggle-variables))
+    (should (= (length (f90-ts-mode-test--toc-lines)) 7))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--toggle-keeps-entry ()
+  "Toggling variables keeps the cursor on its entry (here the function)."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (select-window (get-buffer-window f90-ts-toc--buffer-name))
+    (f90-ts-mode-test--toc-goto-line 7)
+    (f90-ts-toc-buffer-toggle-variables)
+    (should (equal (f90-ts-mode-test--toc-current-line)
+                   "fun: f"))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--toggle-abbreviations ()
+  "Toggling abbreviations switches between short and long labels."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-toggle-abbreviations))
+    (should (equal (car (f90-ts-mode-test--toc-lines))
+                   (f90-ts-toc--entry-label 'module "m")))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-toggle-abbreviations))
+    (should (equal (car (f90-ts-mode-test--toc-lines))
+                   "mod: m"))))
+
+
+;;;-----------------------------------------------------------------------------
+;; mock trees are the trees of the real grammar
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--real-tree-text ()
+  "Mock tree for the basic text is the tree of the real grammar."
+  (should (equal (f90-ts-mode-test--toc-real-tree f90-ts-mode-test--toc-text)
+                 f90-ts-mode-test--toc-text-tree)))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--real-tree-iface-text ()
+  "Mock tree for the interface text is the tree of the real grammar."
+  (should (equal (f90-ts-mode-test--toc-real-tree f90-ts-mode-test--toc-iface-text)
+                 f90-ts-mode-test--toc-iface-text-tree)))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--real-tree-long-text ()
+  "Mock tree for the text with long names is the tree of the real grammar."
+  (should (equal (f90-ts-mode-test--toc-real-tree f90-ts-mode-test--toc-long-text)
+                 f90-ts-mode-test--toc-long-text-tree)))
+
+
+;;;-----------------------------------------------------------------------------
+;; real grammar: rendering
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--real-grammar ()
+  "Build the toc buffer from a tree-sitter parsed source."
+  (let ((src (generate-new-buffer "real.f90"))
+        (f90-ts-toc-short-labels f90-ts-mode-test--toc-short-labels)
+        (f90-ts-toc-show-variables t)
+        (f90-ts-toc-abbreviate-labels t))
+    (unwind-protect
+        (progn
+          (with-current-buffer src
+            (insert "module m\n  integer :: a\ncontains\n"
+                    "  subroutine s\n    real :: x\n  end subroutine\n"
+                    "end module\n")
+            (f90-ts-mode)
+            (f90-ts-toc--buffer-update src))
+          (let ((lines (f90-ts-mode-test--toc-lines)))
+            (should (cl-some (lambda (l) (string-match-p "contains" l)) lines))
+            (should (cl-some (lambda (l) (string-match-p "\\`mod.*m\\'" l)) lines))
+            (should (cl-some (lambda (l) (string-match-p "\\`\\s-*subr.*s\\'" l)) lines))))
+      (f90-ts-mode-test--toc-cleanup (list src)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--real-grammar-contains-nesting ()
+  "Each `contains' separates only the entries of its own structure."
+  (let ((src (generate-new-buffer "real2.f90"))
+        (f90-ts-toc-short-labels f90-ts-mode-test--toc-short-labels)
+        (f90-ts-toc-show-variables t)
+        (f90-ts-toc-contains-label "---contains---"))
+    (unwind-protect
+        (progn
+          (with-current-buffer src
+            (insert "module m\n  type t\n    integer :: i\n  contains\n"
+                    "    procedure :: p\n  end type\n"
+                    "contains\n  subroutine s\n  contains\n"
+                    "    subroutine inner\n    end subroutine\n"
+                    "  end subroutine\nend module\n")
+            (f90-ts-mode)
+            (f90-ts-toc--buffer-update src))
+          ;; module: before s;  s: before inner;  the type has no entry
+          ;; after its contains and must not add one
+          (should (= 2 (cl-count-if
+                        (lambda (l) (string-match-p "contains" l))
+                        (f90-ts-mode-test--toc-lines)))))
+      (f90-ts-mode-test--toc-cleanup (list src)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--real-grammar-interfaces ()
+  "Interface blocks with real parse trees."
+  (let ((src (generate-new-buffer "real3.f90"))
+        (f90-ts-toc-short-labels f90-ts-mode-test--toc-short-labels)
+        (f90-ts-toc-show-variables t)
+        (f90-ts-toc-show-interface-procedures t)
+        (f90-ts-toc-abbreviate-labels t))
+    (unwind-protect
+        (progn
+          (with-current-buffer src
+            (insert "module m\n"
+                    "  type t\n    integer :: i\n  contains\n"
+                    "    procedure :: p1\n  end type\n"
+                    "  interface gen\n"
+                    "    module procedure sub1\n    module procedure sub2, sub3\n"
+                    "  end interface gen\n"
+                    "  interface\n"
+                    "    module subroutine fs()\n    end subroutine\n"
+                    "  end interface\n"
+                    "  abstract interface\n"
+                    "    subroutine ab()\n    end subroutine\n"
+                    "  end interface\n"
+                    "  interface operator(+)\n    module procedure add\n  end interface\n"
+                    "end module\n")
+            (f90-ts-mode)
+            (f90-ts-toc--buffer-update src))
+          (should (equal (f90-ts-mode-test--toc-lines)
+                         '("mod: m"
+                           "  type: t" "    var: i"
+                           "  ifc: gen"
+                           "    proc: sub1" "    proc: sub2" "    proc: sub3"
+                           "  ifc"
+                           "    subr: fs"
+                           "  ifc: abstract"
+                           "    subr: ab"
+                           "  ifc: operator(+)"
+                           "    proc: add")))
+          ;; type-bound procedure p1 is not listed
+          (should-not (cl-some (lambda (l) (string-match-p "p1" l))
+                               (f90-ts-mode-test--toc-lines)))
+          ;; toggle: no interface lines and no procedure statements
+          (let ((f90-ts-toc-show-interface-procedures nil))
+            (f90-ts-toc--buffer-update src)
+            (should (equal (f90-ts-mode-test--toc-lines)
+                           '("mod: m" "  type: t" "    var: i")))))
+      (f90-ts-mode-test--toc-cleanup (list src)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--real-grammar-interfaces-hidden ()
+  "Generic, unnamed, abstract and nested interfaces all follow the toggle."
+  (let ((src (generate-new-buffer "real4.f90"))
+        (f90-ts-toc-short-labels f90-ts-mode-test--toc-short-labels)
+        (f90-ts-toc-show-variables t)
+        (f90-ts-toc-abbreviate-labels t))
+    (unwind-protect
+        (progn
+          (with-current-buffer src
+            (insert "module m\n"
+                    "  interface gen\n    module procedure sub1\n  end interface gen\n"
+                    "  interface\n    module subroutine fs()\n    end subroutine\n"
+                    "  end interface\n"
+                    "  abstract interface\n    subroutine ab()\n    end subroutine\n"
+                    "  end interface\n"
+                    "  interface operator(+)\n    module procedure add\n  end interface\n"
+                    "contains\n"
+                    "  subroutine s\n"
+                    "    interface\n      subroutine ext()\n      end subroutine\n"
+                    "    end interface\n"
+                    "  end subroutine\n"
+                    "end module\n")
+            (f90-ts-mode))
+          (let ((f90-ts-toc-show-interface-procedures t))
+            (f90-ts-toc--buffer-update src)
+            (should (equal (f90-ts-mode-test--toc-lines)
+                           '("mod: m"
+                             "  ifc: gen" "    proc: sub1"
+                             "  ifc" "    subr: fs"
+                             "  ifc: abstract" "    subr: ab"
+                             "  ifc: operator(+)" "    proc: add"
+                             "  ---contains---"
+                             "  subr: s"
+                             "    ifc" "      subr: ext"))))
+          (let ((f90-ts-toc-show-interface-procedures nil))
+            (f90-ts-toc--buffer-update src)
+            ;; everything inside interface blocks is hidden, also in a procedure
+            (should (equal (f90-ts-mode-test--toc-lines)
+                           '("mod: m"
+                             "  ---contains---"
+                             "  subr: s")))))
+      (f90-ts-mode-test--toc-cleanup (list src)))))
+
+
+(provide 'toc-tests-display)
+
+;;; toc-tests-display.el ends here
