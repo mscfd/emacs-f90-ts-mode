@@ -14,6 +14,9 @@ For a comprehensive overview see [MANUAL.md](MANUAL.md).
 ### Changelog (recent)
 
 **11-2026**
+- Defcustom `f90-ts-toc-show-interface-blocks` renamed to
+  `f90-ts-toc-show-interface-blocks`.
+- Project-aware `xref` provided references added to TOC side panel.
 - Filter option to TOC side panel added.
 - Alignment of rhs-operands in operator expressions added.
 - Support for tree-sitter core 0.22.6 (for example used by Debian) added.

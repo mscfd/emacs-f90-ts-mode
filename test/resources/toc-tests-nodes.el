@@ -87,7 +87,7 @@ Variables have a span, but narrowing uses the structure they belong to, see
                     ("c" . f90-ts-toc-buffer-comment-node)
                     ("w" . f90-ts-toc-buffer-narrow-node)
                     ("d" . f90-ts-toc-buffer-toggle-doc-comments)
-                    ("i" . f90-ts-toc-buffer-toggle-interface-procedures))
+                    ("i" . f90-ts-toc-buffer-toggle-interface-blocks))
    do (should (eq (lookup-key f90-ts-toc-mode-map (car binding))
                   (cdr binding))))
   (cl-loop
@@ -175,7 +175,7 @@ Skip the test if the Fortran grammar is not available."
   (declare (indent 2))
   `(progn
      (let* ((f90-ts-toc-show-variables               t)
-            (f90-ts-toc-show-interface-procedures    t)
+            (f90-ts-toc-show-interface-blocks        t)
             (f90-ts-toc-include-doc-comments         nil)
             (f90-ts-toc-filter-dim                   nil)
             (f90-ts-toc-contains-label               "---contains---")

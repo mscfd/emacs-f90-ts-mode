@@ -145,7 +145,7 @@ default display options, and clean up afterwards."
   ;; Bind all display options to fixed values, so the tests do not depend
   ;; on the user's customization, then create the source buffers.
   `(let* ((f90-ts-toc-show-variables               t)
-          (f90-ts-toc-show-interface-procedures    t)
+          (f90-ts-toc-show-interface-blocks        t)
           (f90-ts-toc-include-doc-comments         nil)
           (f90-ts-toc-filter-dim                   nil)
           (f90-ts-toc-contains-label               "---contains---")

@@ -564,13 +564,13 @@ This is a copy of `f90-ts-mode-test--toc-iface-text-tree'.  Count the build in
   "Toggling interface procedures hides and shows all interface lines."
   (f90-ts-mode-test--toc-with-iface src
     (with-current-buffer f90-ts-toc--buffer-name
-      (f90-ts-toc-buffer-toggle-interface-procedures))
-    (should-not f90-ts-toc-show-interface-procedures)
+      (f90-ts-toc-buffer-toggle-interface-blocks))
+    (should-not f90-ts-toc-show-interface-blocks)
     ;; no interface line at all and none of the contents
     (should (equal (f90-ts-mode-test--toc-lines)
                    '("mod: m")))
     (with-current-buffer f90-ts-toc--buffer-name
-      (f90-ts-toc-buffer-toggle-interface-procedures))
+      (f90-ts-toc-buffer-toggle-interface-blocks))
     (should (= (length (f90-ts-mode-test--toc-lines)) 7))))
 
 
@@ -582,7 +582,7 @@ This is a copy of `f90-ts-mode-test--toc-iface-text-tree'.  Count the build in
     (should (= (length (f90-ts-mode-test--toc-lines)) 7))
     (with-current-buffer f90-ts-toc--buffer-name
       (f90-ts-toc-buffer-toggle-variables)
-      (f90-ts-toc-buffer-toggle-interface-procedures))
+      (f90-ts-toc-buffer-toggle-interface-blocks))
     (should (= (length (f90-ts-mode-test--toc-lines)) 1))))
 
 
@@ -616,7 +616,7 @@ subroutine declared inside an interface."
   "With interfaces hidden, their lines belong to the enclosing entry."
   (f90-ts-mode-test--toc-with-iface src
     (with-current-buffer f90-ts-toc--buffer-name
-      (f90-ts-toc-buffer-toggle-interface-procedures))
+      (f90-ts-toc-buffer-toggle-interface-blocks))
     (should (equal (f90-ts-mode-test--toc-sync-at-match src "sub3")
                    "mod: m"))
     ;; also the subroutine declared in the (hidden) interface block
@@ -639,7 +639,7 @@ subroutine declared inside an interface."
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-key-binding ()
   "The key i is bound to the interface procedures toggle."
   (should (eq (lookup-key f90-ts-toc-mode-map "i")
-              'f90-ts-toc-buffer-toggle-interface-procedures)))
+              'f90-ts-toc-buffer-toggle-interface-blocks)))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--kind-predicates ()
@@ -647,14 +647,14 @@ subroutine declared inside an interface."
 `f90-ts-toc--kind-hidden-p' reports kinds hidden by the toggles,
 `f90-ts-toc--line-kind-p' kinds which are shown as a single line."
   (let ((f90-ts-toc-show-variables nil)
-        (f90-ts-toc-show-interface-procedures t))
+        (f90-ts-toc-show-interface-blocks t))
     (should (f90-ts-toc--kind-hidden-p "variable_declaration"))
     (should-not (f90-ts-toc--kind-hidden-p "procedure_statement"))
     (should-not (f90-ts-toc--kind-hidden-p "subroutine"))
     (should-not (f90-ts-toc--kind-hidden-p nil))
     (should-not (f90-ts-toc--kind-hidden-p "interface")))
   (let ((f90-ts-toc-show-variables t)
-        (f90-ts-toc-show-interface-procedures nil))
+        (f90-ts-toc-show-interface-blocks nil))
     (should (f90-ts-toc--kind-hidden-p "procedure_statement"))
     (should-not (f90-ts-toc--kind-hidden-p "variable_declaration"))
     ;; interface blocks are hidden with their contents
@@ -1121,7 +1121,7 @@ While hidden, a position on a variable maps to the enclosing entry."
   (let ((src (generate-new-buffer "real3.f90"))
         (f90-ts-toc-short-labels f90-ts-mode-test--toc-short-labels)
         (f90-ts-toc-show-variables t)
-        (f90-ts-toc-show-interface-procedures t)
+        (f90-ts-toc-show-interface-blocks t)
         (f90-ts-toc-abbreviate-labels t))
     (unwind-protect
         (progn
@@ -1157,7 +1157,7 @@ While hidden, a position on a variable maps to the enclosing entry."
           (should-not (cl-some (lambda (l) (string-match-p "p1" l))
                                (f90-ts-mode-test--toc-lines)))
           ;; toggle: no interface lines and no procedure statements
-          (let ((f90-ts-toc-show-interface-procedures nil))
+          (let ((f90-ts-toc-show-interface-blocks nil))
             (f90-ts-toc--buffer-update src)
             (should (equal (f90-ts-mode-test--toc-lines)
                            '("mod: m" "  type: t" "    var: i")))))
@@ -1187,7 +1187,7 @@ While hidden, a position on a variable maps to the enclosing entry."
                     "  end subroutine\n"
                     "end module\n")
             (f90-ts-mode))
-          (let ((f90-ts-toc-show-interface-procedures t))
+          (let ((f90-ts-toc-show-interface-blocks t))
             (f90-ts-toc--buffer-update src)
             (should (equal (f90-ts-mode-test--toc-lines)
                            '("mod: m"
@@ -1198,7 +1198,7 @@ While hidden, a position on a variable maps to the enclosing entry."
                              "  ---contains---"
                              "  subr: s"
                              "    ifc" "      subr: ext"))))
-          (let ((f90-ts-toc-show-interface-procedures nil))
+          (let ((f90-ts-toc-show-interface-blocks nil))
             (f90-ts-toc--buffer-update src)
             ;; everything inside interface blocks is hidden, also in a procedure
             (should (equal (f90-ts-mode-test--toc-lines)

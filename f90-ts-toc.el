@@ -306,12 +306,12 @@ Toggle interactively with `f90-ts-toc-buffer-toggle-variables'."
   :group 'f90-ts-toc)
 
 
-(defcustom f90-ts-toc-show-interface-procedures t
+(defcustom f90-ts-toc-show-interface-blocks t
   "If non-nil, show interface blocks in the toc buffer.
 This applies to all interface blocks (generic, general without a name,
 and abstract) together with their contents, like procedure statements and
 interface bodies.
-Toggle interactively with `f90-ts-toc-buffer-toggle-interface-procedures'."
+Toggle interactively with `f90-ts-toc-buffer-toggle-interface-blocks'."
   :type 'boolean
   :safe #'booleanp
   :group 'f90-ts-toc)
@@ -1181,7 +1181,7 @@ Clicking it toggles regexp matching, other clicks do nothing."
   "C"                #'f90-ts-toc-buffer-comment-node-custom
   "w"                #'f90-ts-toc-buffer-narrow-node
   "v"                #'f90-ts-toc-buffer-toggle-variables
-  "i"                #'f90-ts-toc-buffer-toggle-interface-procedures
+  "i"                #'f90-ts-toc-buffer-toggle-interface-blocks
   "d"                #'f90-ts-toc-buffer-toggle-doc-comments
   "a"                #'f90-ts-toc-buffer-toggle-abbreviations
   "s"                #'f90-ts-toc-buffer-toggle-side
@@ -1223,7 +1223,7 @@ CHILDREN is a (possibly empty) list of child nodes."
   (and kind
        (or (and (not f90-ts-toc-show-variables)
                 (string= kind "variable_declaration"))
-           (and (not f90-ts-toc-show-interface-procedures)
+           (and (not f90-ts-toc-show-interface-blocks)
                 (cl-member kind '("interface" "procedure_statement")
                        :test #'string=)))))
 
@@ -1877,7 +1877,7 @@ stored on each rendered line as `f90-ts-toc-key', so that xref expansion
 state can be keyed stably across re-renders.
 Variable entries are skipped unless `f90-ts-toc-show-variables' is non-nil,
 and interface blocks (generic, general, abstract) including their children
-unless `f90-ts-toc-show-interface-procedures' is non-nil.
+unless `f90-ts-toc-show-interface-blocks' is non-nil.
 If `f90-ts-toc--render-dim' is non-nil, the lines of the entries not matching
 `f90-ts-toc--render-regexp' get the text property `f90-ts-toc-nomatch' and the
 face `f90-ts-toc-filter-dimmed-face'."
@@ -3492,16 +3492,16 @@ key typed into the filter."
            (if f90-ts-toc-show-variables "shown" "hidden")))
 
 
-(defun f90-ts-toc-buffer-toggle-interface-procedures ()
+(defun f90-ts-toc-buffer-toggle-interface-blocks ()
   "Toggle display of interface blocks in the toc buffer.
 This applies to all interface blocks: generic, general (without a name), and
 abstract ones, together with their contents."
   (interactive)
-  (setq f90-ts-toc-show-interface-procedures
-        (not f90-ts-toc-show-interface-procedures))
+  (setq f90-ts-toc-show-interface-blocks
+        (not f90-ts-toc-show-interface-blocks))
   (f90-ts-toc--buffer-rerender)
   (message "F90-TS-TOC: interfaces %s"
-           (if f90-ts-toc-show-interface-procedures "shown" "hidden")))
+           (if f90-ts-toc-show-interface-blocks "shown" "hidden")))
 
 
 (defun f90-ts-toc-buffer-toggle-doc-comments ()
@@ -3782,8 +3782,8 @@ The keys are the same as in `f90-ts-toc-mode-map'."
      f90-ts-toc-buffer-toggle-variables :transient t)
     ("i" (lambda ()
            (f90-ts-toc--transient-state
-            "Interfaces" f90-ts-toc-show-interface-procedures))
-     f90-ts-toc-buffer-toggle-interface-procedures :transient t)
+            "Interfaces" f90-ts-toc-show-interface-blocks))
+     f90-ts-toc-buffer-toggle-interface-blocks :transient t)
     ("d" (lambda ()
            (f90-ts-toc--transient-state
             "Preceding doc comments" f90-ts-toc-include-doc-comments))
@@ -4101,8 +4101,8 @@ Reference peek windows opened by previews are closed as well."
     "---"
     ["Show variables"    f90-ts-toc-buffer-toggle-variables
      :style toggle :selected f90-ts-toc-show-variables]
-    ["Show interfaces" f90-ts-toc-buffer-toggle-interface-procedures
-     :style toggle :selected f90-ts-toc-show-interface-procedures]
+    ["Show interfaces" f90-ts-toc-buffer-toggle-interface-blocks
+     :style toggle :selected f90-ts-toc-show-interface-blocks]
     ["Include doc comments" f90-ts-toc-buffer-toggle-doc-comments
      :style toggle :selected f90-ts-toc-include-doc-comments]
     ["Abbreviate labels" f90-ts-toc-buffer-toggle-abbreviations

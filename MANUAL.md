@@ -750,7 +750,7 @@ All options are in the customization group `f90-ts-toc` (`M-x customize-group RE
 | `f90-ts-toc-buffer-auto-sync`          | `t`              | Point in the panel follows point in the source buffer                                |
 | `f90-ts-toc-buffer-idle-delay`         | `0.5`            | Idle time in seconds before the panel is updated                                     |
 | `f90-ts-toc-show-variables`            | `t`              | Show variable declarations; toggle with `v`                                          |
-| `f90-ts-toc-show-interface-procedures` | `t`              | Show interface blocks; toggle with `i`                                               |
+| `f90-ts-toc-show-interface-blocks`     | `t`              | Show interface blocks; toggle with `i`                                               |
 | `f90-ts-toc-include-doc-comments`      | `t`              | Preceding doc comments belong to an entry; toggle with `d`                           |
 | `f90-ts-toc-abbreviate-labels`         | `t`              | Use short labels; toggle with `a`                                                    |
 | `f90-ts-toc-short-labels`              | see above        | Alist from entry kind to short label                                                 |
