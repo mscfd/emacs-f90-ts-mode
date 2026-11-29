@@ -255,6 +255,19 @@ The indicator is the trailing expansion glyph with the cached reference count."
   :group 'f90-ts-toc)
 
 
+(defface f90-ts-toc-jump-register-face
+  '((t :inherit font-lock-constant-face :weight bold))
+  "Face for the register chars shown in the right margin of the toc buffer.
+Each char marks an entry whose own span contains a register position, for
+example one recently jumped to from the toc buffer, see
+`f90-ts-toc-jump-register-chars' and `f90-ts-toc--buffer-record-jump'.
+The chars are shown in the right margin since Emacs can only draw arbitrary
+characters there, not in the strict fringe which takes bitmap symbols only.
+When the feature is on, one column is reserved in the right margin, which
+shortens the available text width of every line by one."
+  :group 'f90-ts-toc)
+
+
 (defcustom f90-ts-toc-contains-label "---contains---"
   "Label of the separator shown in the toc buffer for `contains'.
 It separates the entries before and after the `contains' keyword of a module,
@@ -478,6 +491,95 @@ see `f90-ts-toc--refs-schedule-refresh-if-stale'."
   :safe (lambda (x)
           (and (numberp x)
                (>= x 0)))
+  :group 'f90-ts-toc)
+
+
+(defun f90-ts-toc--register-char-p (char)
+  "Return non-nil if CHAR can be used as a register of the toc jump history.
+Registers are named by characters.  Programmatically any character works, but
+the name is also typed at the prompt of `jump-to-register', which reads one key:
+\\`C-g' and \\`ESC' quit there, and \\`C-h' shows the preview of the registers
+instead of being taken as a name.  The name is also drawn in the one column
+wide right margin of the toc buffer.  So CHAR must be a graphic character of
+width one: no control character, no space or other separator, no private use
+or unassigned code point, and no wide or combining character."
+  (and (characterp char)
+       (not (memq (get-char-code-property char 'general-category)
+                  '(Cc Cf Cs Co Cn Zs Zl Zp)))
+       (eql (char-width char) 1)))
+
+
+(defun f90-ts-toc--validate-register-string (widget)
+  "Validate the value of the string WIDGET as chars for the jump registers.
+Return nil if all of its chars satisfy `f90-ts-toc--register-char-p'.
+Otherwise set the error message of WIDGET and return it, as `:validate'
+functions of widgets do."
+  (let ((bad (cl-remove-if #'f90-ts-toc--register-char-p
+                           (widget-value widget))))
+    (when (> (length bad) 0)
+      (widget-put widget :error
+                  (format "Not usable as register names: %s (graphic chars of width one only, no space)"
+                          (mapconcat (lambda (c) (format "%S" (string c)))
+                                     (cl-remove-duplicates bad) " ")))
+      widget)))
+
+
+(defcustom f90-ts-toc-use-jump-registers t
+  "If non-nil, the toc buffer records and shows registers.
+Registers are saved when jumping to entries, and the chars of the registers
+with a position in the source buffer are drawn in the right margin, see
+`f90-ts-toc-jump-register-chars', which also tells which chars are used.
+If nil, nothing is recorded, nothing is drawn and no margin is reserved, but
+the chars and all registers stay as they are.
+Toggle interactively with `f90-ts-toc-buffer-toggle-registers'."
+  :type 'boolean
+  :safe #'booleanp
+  :set (lambda (sym val)
+         (set-default sym val)
+         (when (fboundp 'f90-ts-toc--jump-chars-changed)
+           (f90-ts-toc--jump-chars-changed)))
+  :group 'f90-ts-toc)
+
+
+
+(defcustom f90-ts-toc-jump-register-chars nil
+  "Register names for the toc jump history, as a string, or nil to disable.
+Example: \"1234iop\" uses the registers 1, 2, 3, 4, i, o and p.
+
+Each time `f90-ts-toc-buffer-jump' lands in the source buffer, the position
+is saved with `point-to-register' under the next char of the string, in
+round-robin order.  When all are in use, the oldest register is overwritten.
+Use `jump-to-register' to jump to recorded positions.
+
+Registers are global, and so is this setting.  Picked chars should not be
+used for anything else.  Every char must satisfy `f90-ts-toc--register-char-p',
+which is graphic, one column wide and not a space.  Customize rejects other
+chars and duplicates are ignored.
+
+See also `f90-ts-toc-use-jump-registers'."
+  :type '(choice (const  :tag "Off" nil)
+                 (string :tag "On"
+                         :validate f90-ts-toc--validate-register-string))
+  :safe (lambda (x)
+          (or (null x)
+              (and (stringp x)
+                   (cl-every #'f90-ts-toc--register-char-p x))))
+  :set (lambda (sym val)
+         (set-default sym val)
+         (when (fboundp 'f90-ts-toc--jump-chars-changed)
+           (f90-ts-toc--jump-chars-changed)))
+  :group 'f90-ts-toc)
+
+
+(defcustom f90-ts-toc-preview-saves-position nil
+  "If non-nil, `f90-ts-toc-buffer-preview' also records the previewed entry.
+The position is saved into the jump history exactly like a jump, using the
+next char of `f90-ts-toc-jump-register-chars'.  This is handy when you scan
+the panel with \\[f90-ts-toc-buffer-preview] and want every previewed entry
+to be reachable afterwards via `jump-to-register'.  Reference previews are
+not recorded, only previews of entries shown in the toc buffer."
+  :type 'boolean
+  :safe #'booleanp
   :group 'f90-ts-toc)
 
 
@@ -1001,11 +1103,15 @@ NAME is the name of the entry, or nil for an anonymous one.
 POS is the start of the name node, or of the struct node if there is no name.
 CONTAINS is the position of the `contains' keyword of the struct, or nil if
 there is none.
-SPAN is the trimmed span (BEG . END) of the struct node.
+SPAN is the span (BEG . END) of the struct node used for the registers, see
+`f90-ts--node-span-line-bounds', for kinds of `f90-ts-toc--non-struct-kinds' it
+is the trimmed span.  TRIMMED is the trimmed span of the struct node, see
+`f90-ts--node-span-trimmed', which the mark operations use.  An entry without
+TRIMMED, for example one made by hand, is treated as if TRIMMED were SPAN.
 DOC-BEG is the start of the doc comments before the struct, see
 `f90-ts-toc--doc-start', or nil.  Only structures have DOC-BEG, not the kinds in
-`f90-ts-toc--line-kinds'."
-  key name pos contains span doc-beg)
+`f90-ts-toc--non-struct-kinds'."
+  key name pos contains span trimmed doc-beg)
 
 
 (defun f90-ts-toc--tree-entity-groups (root)
@@ -1038,17 +1144,21 @@ ROOT must be the root node of the widened buffer, see
 SPECS is the list of specs of STRUCT-NODE in GROUPS, in reverse order, see
 `f90-ts-toc--tree-entity-groups'.  Span, `contains' position and start of doc
 comment only depend on STRUCT-NODE, so they are computed once and not per
-entry.  Only structures, not the kinds in `f90-ts-toc--line-kinds', can have
-a `contains' or doc comments, so those are skipped for line kinds.
+entry.  Only structures, not the kinds in `f90-ts-toc--non-struct-kinds', can
+have a `contains' or doc comments, so those are skipped for non-struct kinds.
 The buffer must be widened, see `f90-ts-toc--tree-node-table'."
   (let* ((structure-p (cl-notevery
-                       (lambda (spec) (f90-ts-toc--line-kind-p (car spec)))
+                       (lambda (spec)
+                         (f90-ts-toc--non-struct-kind-p (car spec)))
                        specs))
          (contains (and structure-p
                         (f90-ts-toc--contains-pos struct-node groups)))
          (doc-beg  (and structure-p
                         (f90-ts-toc--doc-start struct-node)))
-         (span     (f90-ts--node-span-trimmed struct-node)))
+         (trimmed  (f90-ts--node-span-trimmed struct-node))
+         (span     (if structure-p
+                       (f90-ts--node-span-line-bounds struct-node)
+                     trimmed)))
     (cl-loop
      for (key name pos) in (reverse specs)
      collect (make-f90-ts-toc-entry
@@ -1057,7 +1167,8 @@ The buffer must be widened, see `f90-ts-toc--tree-node-table'."
               :pos pos
               :contains contains
               :span span
-              :doc-beg (and (not (f90-ts-toc--line-kind-p key))
+              :trimmed trimmed
+              :doc-beg (and (not (f90-ts-toc--non-struct-kind-p key))
                             doc-beg)))))
 
 
@@ -1226,6 +1337,20 @@ See `f90-ts-toc--buffer-update-position-mark'.")
 This is used to find out whether the filter hides the section of a position.")
 
 
+(defvar f90-ts-toc--jump-register-next 0
+  "Index into `f90-ts-toc-jump-register-chars' for the next jump.
+Advanced modulo the number of chars, in round-robin order, see
+`f90-ts-toc--buffer-record-jump'.  Like the registers it is global.")
+
+
+(defvar-local f90-ts-toc--buffer-drawn-registers nil
+  "The registers drawn in the margin of the toc buffer, or nil.
+This is the value of `f90-ts-toc--jump-registers' at the last redraw, see
+`f90-ts-toc--buffer-update-jump-history-marks'.  Comparing it with the current
+value tells whether the registers changed, see
+`f90-ts-toc--refresh-register-marks'.")
+
+
 (defvar f90-ts-toc--timer nil
   "The idle timer driving switch, refresh and sync of the toc buffer.
 It only exists while the toc buffer is live, see `f90-ts-toc--start'
@@ -1321,6 +1446,8 @@ Clicking it toggles regexp matching, other clicks do nothing."
   "c"                #'f90-ts-toc-buffer-comment-node
   "C"                #'f90-ts-toc-buffer-comment-node-custom
   "w"                #'f90-ts-toc-buffer-narrow-node
+  "D"                #'f90-ts-toc-buffer-delete-registers
+  "j"                #'f90-ts-toc-buffer-toggle-registers
   "v"                #'f90-ts-toc-buffer-toggle-variables
   "i"                #'f90-ts-toc-buffer-toggle-interface-blocks
   "d"                #'f90-ts-toc-buffer-toggle-doc-comments
@@ -1351,12 +1478,13 @@ Clicking it toggles regexp matching, other clicks do nothing."
 KIND is the type key (\"subroutine\", \"module\", etc.), which serves as a key.
 LABEL is the display string, HELP the (long) tooltip string.
 MARKER points into the source buffer.
-SPAN is the trimmed span (BEG . END) of the node in the source buffer, or nil.
-It is valid as long as the source buffer is not modified.
+SPAN is the line based span (BEG . END) of the node in the source buffer, or
+nil, see `f90-ts-toc-entry'.  TRIMMED is its trimmed span, or nil.  Both are
+valid as long as the source buffer is not modified.
 DOC-BEG is the start of the doc comments before the node, or nil.
 NAME is the name part of LABEL, which may be shortened, or nil.
 CHILDREN is a (possibly empty) list of child nodes."
-  kind label marker face children help name span doc-beg)
+  kind label marker face children help name span trimmed doc-beg)
 
 
 (defun f90-ts-toc--kind-hidden-p (kind)
@@ -1368,15 +1496,20 @@ CHILDREN is a (possibly empty) list of child nodes."
                 (member kind '("interface" "procedure_statement"))))))
 
 
-(defconst f90-ts-toc--line-kinds '("variable_declaration" "procedure_statement")
-  "Kinds of leaf entries which are only associated with point on their own line.
-Several of them may be on the same line.")
+(defconst f90-ts-toc--non-struct-kinds
+  '("variable_declaration" "procedure_statement")
+  "Kinds of entries made from a single statement, not from a block structure.
+One statement may yield several entries which share one span, for example
+  integer :: a, b, c       (variable_declaration: entries a, b and c)
+  module procedure f, g    (procedure_statement: entries f and g)
+Such entries have no body, no `contains' and no doc comments, and cannot be
+narrowed to.  They are only associated with point on their own line.")
 
 
-(defun f90-ts-toc--line-kind-p (kind)
-  "Return non-nil if KIND is in `f90-ts-toc--line-kinds'."
+(defun f90-ts-toc--non-struct-kind-p (kind)
+  "Return non-nil if KIND is in `f90-ts-toc--non-struct-kinds'."
   (and kind
-       (cl-member kind f90-ts-toc--line-kinds :test #'string=)
+       (cl-member kind f90-ts-toc--non-struct-kinds :test #'string=)
        t))
 
 
@@ -1394,6 +1527,8 @@ The marker is created in the current buffer, which must be the source buffer."
      :help     (f90-ts-toc--entry-label key name)
      :marker   (set-marker (make-marker) pos)
      :span     (f90-ts-toc-entry-span entry)
+     :trimmed  (or (f90-ts-toc-entry-trimmed entry)
+                   (f90-ts-toc-entry-span entry))
      :doc-beg  (f90-ts-toc-entry-doc-beg entry)
      :face     (f90-ts-toc--entry-face key)
      :children (or children '()))))
@@ -1991,6 +2126,7 @@ reference expansion is available for NODE.  This only builds the string, see
                 'f90-ts-toc-depth   depth
                 'f90-ts-toc-key     node-path
                 'f90-ts-toc-span    (f90-ts-toc-buffer-node-span node)
+                'f90-ts-toc-trimmed (f90-ts-toc-buffer-node-trimmed node)
                 'f90-ts-toc-doc     (f90-ts-toc-buffer-node-doc-beg node)
                 'f90-ts-toc-nomatch dimmed
                 'mouse-face         'highlight
@@ -2122,10 +2258,13 @@ afterwards, so that re-rendering the same source does not scroll the panel."
                   tree-nodes)))
     (setq f90-ts-toc--buffer-rendered-width f90-ts-toc--render-width)
     (f90-ts-toc--buffer-reset-position-marks)
+    (remove-overlays (point-min) (point-max) 'f90-ts-toc-jump-history t)
     (erase-buffer)
     (f90-ts-toc--buffer-render-header)
     (f90-ts-toc--buffer-render-nodes nodes 0)
     (f90-ts-toc--buffer-restore-view view win)
+    (f90-ts-toc--buffer-apply-jump-margin)
+    (f90-ts-toc--buffer-update-jump-history-marks)
     (f90-ts-toc--buffer-show-busy)))
 
 
@@ -2253,6 +2392,7 @@ called with the toc buffer as current buffer."
              t "current buffer must be the f90-ts toc buffer")
   (let ((inhibit-read-only t))
     (f90-ts-toc--buffer-reset-position-marks)
+    (remove-overlays (point-min) (point-max) 'f90-ts-toc-jump-history t)
     (erase-buffer))
   (setq f90-ts-toc--buffer-source             nil
         f90-ts-toc--buffer-source-tick        nil
@@ -2262,7 +2402,8 @@ called with the toc buffer as current buffer."
         f90-ts-toc--buffer-rendered-name      nil
         f90-ts-toc--buffer-restriction        nil
         f90-ts-toc--buffer-confine-cache      nil
-        f90-ts-toc--buffer-last-sync-pos      nil)
+        f90-ts-toc--buffer-last-sync-pos      nil
+        f90-ts-toc--buffer-drawn-registers    nil)
   (f90-ts-toc--buffer-update-dimming))
 
 
@@ -3064,7 +3205,7 @@ current source buffer."
         (recenter)
         (pulse-momentary-highlight-one-line (point)))
       (when same-src
-        ;; point in the source buffer moved to MARKER, so the panel's
+        ;; point in the source buffer moved to POS, so the panel's
         ;; associated mark must follow it
         (let ((pos (marker-position m)))
           (f90-ts-toc--buffer-update-position-mark pos)
@@ -3338,6 +3479,291 @@ If BUFFER is not visible, display it in some window other than the toc panel."
                         (inhibit-same-window . t)))))
 
 
+(defun f90-ts-toc--jump-register-chars ()
+  "Return the validated, de-duplicated list of jump-history register chars.
+The value of `f90-ts-toc-jump-register-chars' as a list of characters, with the
+ones not usable as register names dropped, see `f90-ts-toc--register-char-p',
+and duplicates removed (keeping the first occurrence).  A string or a list is
+accepted.  Return nil if the result is empty, which disables the feature, or
+if `f90-ts-toc-use-jump-registers' is nil.  All the rest of the feature,
+that is recording, drawing and the margin, depends on this function."
+  (when (and f90-ts-toc-use-jump-registers
+             (sequencep f90-ts-toc-jump-register-chars))
+    (cl-remove-duplicates
+     (cl-remove-if-not #'f90-ts-toc--register-char-p
+                       (append f90-ts-toc-jump-register-chars nil))
+     :from-end t)))
+
+(defun f90-ts-toc--jump-chars-changed ()
+  "Update the toc buffer, if there is one, after the register settings changed.
+This is the `:set' function of `f90-ts-toc-jump-register-chars' and
+`f90-ts-toc-use-jump-registers'."
+  (when-let* ((toc (get-buffer f90-ts-toc--buffer-name)))
+    (with-current-buffer toc
+      (f90-ts-toc--buffer-apply-jump-margin)
+      (f90-ts-toc--buffer-rerender t))))
+
+
+(defun f90-ts-toc--span-minus (span subspans)
+  "Return the ranges of SPAN = (BEG . END) not covered by SUBSPANS.
+The result is a list of (BEG . END) in ascending order, with exclusive ends.
+SUBSPANS is a list of spans in any order, which may overlap or reach outside of
+SPAN.  The result is nil if SUBSPANS cover SPAN."
+  (let ((beg (car span))
+        (end (cdr span)))
+    (cl-loop
+     with sorted = (sort (copy-sequence subspans)
+                         (lambda (a b)
+                           (< (car a)
+                              (car b))))
+     for sub in (append sorted (list (cons end end)))
+     ;; pos: end of everything covered before SUB
+     for pos = beg then (max pos (cdr prev))
+     for prev = sub
+     for stop = (min (car sub) end)
+     when (< pos stop)
+     collect (cons pos stop))))
+
+
+(defun f90-ts-toc--span-line-start (marker span)
+  "Return the start of the first source line of SPAN.
+MARKER is the marker of an entry in the source buffer, whose restriction is
+ignored.  Without a live source buffer it is the start of SPAN.  This is the
+counterpart of `f90-ts-toc--span-line-end'."
+  (if (not (and (markerp marker) (marker-buffer marker)))
+      (car span)
+    (with-current-buffer (marker-buffer marker)
+      (save-excursion
+        (save-restriction
+          (widen)
+          (goto-char (car span))
+          (min (car span)
+               (line-beginning-position)))))))
+
+
+(defun f90-ts-toc--span-line-end (marker span)
+  "Return the exclusive end of the last source line of SPAN.
+MARKER is the marker of an entry in the source buffer, whose restriction is
+ignored.  Without a live source buffer it is the end of SPAN.  This is the
+counterpart of `f90-ts-toc--span-line-start'."
+  (if (not (and (markerp marker) (marker-buffer marker)))
+      (cdr span)
+    (with-current-buffer (marker-buffer marker)
+      (save-excursion
+        (save-restriction
+          (widen)
+          (goto-char (max (car span) (1- (cdr span))))
+          (max (cdr span) (1+ (line-end-position))))))))
+
+
+(defun f90-ts-toc--entry-share-span (lines span)
+  "Return the part of SPAN which belongs to the entry on the first of LINES.
+For the kinds in `f90-ts-toc--non-struct-kinds' several entries share the span
+of their statement, for example the variables of `integer :: a, b, c'.  Each
+of them gets the part from its own start to the start of the next entry of the
+statement shown below it.  The first one also gets what is before it, from the
+start of the line of SPAN, so the indentation is not left to the parent, and
+the last one what is after it, up to the end of the line.
+So a register inside the statement shows up on one entry only.  Other entries,
+and entries whose siblings are not in source order, get SPAN as it is.
+LINES is a tail of the list returned by `f90-ts-toc--lines'; the toc buffer must
+be current."
+  (let* ((line   (car lines))
+         (kind   (f90-ts-toc--line-get line 'f90-ts-toc-kind))
+         (marker (f90-ts-toc--line-get line 'f90-ts-toc-marker)))
+    ;; only entries of a kind which shares its statement with others, and
+    ;; which know their position, are split, everything else keeps SPAN
+    (if (not (and (f90-ts-toc--non-struct-kind-p kind)
+                  (markerp marker)
+                  (marker-position marker)))
+        span
+      (cl-flet ((sibling-pos
+                  (props)
+                  ;; source position of the entry with PROPS, if it belongs
+                  ;; to the same statement as this entry: same kind, same
+                  ;; span; otherwise nil, there is no sibling
+                  (and props
+                       (equal (plist-get props 'f90-ts-toc-kind) kind)
+                       (equal (plist-get props 'f90-ts-toc-span) span)
+                       (let ((m (plist-get props 'f90-ts-toc-marker)))
+                         (and (markerp m) (marker-position m))))))
+        (let* ((pos  (marker-position marker))
+               ;; prev is the sibling on the line above, if there is any
+               (prev (sibling-pos
+                      (save-excursion
+                        (goto-char (car line))
+                        (and (zerop (forward-line -1))
+                             (text-properties-at (point))))))
+               ;; next is the sibling on the line below, if there is one
+               (next (sibling-pos (cdr (cadr lines)))))
+          ;; a sibling which is not in source order, or at the same position,
+          ;; makes the split meaningless: give SPAN as it is
+          (if (or (and prev (>= prev pos))
+                  (and next (<= next pos)))
+              span
+            ;; start: the first entry of the statement (no PREV) also owns
+            ;; everything before it on its line, the others start at their
+            ;; own position;
+            ;; end: the start of the next entry, or for the last one the
+            ;; rest of the line including the newline
+            (cons (if prev
+                      pos
+                    (f90-ts-toc--span-line-start marker span))
+                  (or next
+                      (f90-ts-toc--span-line-end marker span)))))))))
+
+
+(defun f90-ts-toc--own-ranges (lines)
+  "Return the own ranges of the first line of LINES, or nil.
+LINES is a tail of the list returned by `f90-ts-toc--lines'.  The own ranges
+are the span of the entry on the first line without the spans of the entries
+below it, that is the lines which follow with a larger depth, see
+`f90-ts-toc--span-minus'.  Return nil for a line without a span, for example
+a reference line or the separator before the contained procedures.  The lines
+shown are what counts: an entry the filter or the display options hide does not
+take its span away from the entry above it.  Entries which share the span of one
+statement, like variables, split it, see `f90-ts-toc--entry-share-span'."
+  (let* ((line  (car lines))
+         (span  (f90-ts-toc--line-get line 'f90-ts-toc-span))
+         (depth (f90-ts-toc--line-get line 'f90-ts-toc-depth)))
+    (when (and span depth)
+      (let ((subs nil)
+            (span (f90-ts-toc--entry-share-span lines span)))
+        (cl-loop
+         for tail on (cdr lines)
+         for next = (car tail)
+         for d = (f90-ts-toc--line-get next 'f90-ts-toc-depth)
+         while (or (null d) (> d depth))
+         do (when-let* ((sub (f90-ts-toc--line-get
+                              next 'f90-ts-toc-span)))
+              ;; a non-struct entry takes its share of the statement away
+              ;; from the parent, not only the statement itself
+              (push (f90-ts-toc--entry-share-span tail sub) subs)))
+        (f90-ts-toc--span-minus span subs)))))
+
+
+(defun f90-ts-toc--buffer-line-ranges ()
+  "Return the own ranges of the toc buffer line at point, or nil.
+See `f90-ts-toc--own-ranges'.  Must be called with the toc buffer as current
+buffer."
+  (let ((bol (line-beginning-position)))
+    (f90-ts-toc--own-ranges (cl-member bol (f90-ts-toc--lines)
+                                       :key #'car :test #'eql))))
+
+
+(defun f90-ts-toc--ranges-contain-p (ranges pos)
+  "Return non-nil if POS is in one of RANGES, a list of (BEG . END).
+The end of a range is exclusive."
+  (cl-some (lambda (r)
+             (and (<= (car r) pos)
+                  (< pos (cdr r))))
+           ranges))
+
+
+(defun f90-ts-toc--register-marker (value)
+  "Return the marker of the register VALUE, or nil if it has none.
+That is VALUE itself for a register of `point-to-register', and the marker of
+the pair (CONFIGURATION MARKER) which window and frame configurations store.
+Other values, such as text or numbers, are no positions."
+  (cond ((markerp value) value)
+        ((and (consp value)
+              (consp (cdr value))
+              (markerp (cadr value)))
+         (cadr value))))
+
+
+(defun f90-ts-toc--jump-registers (buffer)
+  "Return the registers with a position in BUFFER, the best one first.
+The elements are (CHAR POS CLASS).  Only registers with a marker are taken,
+see `f90-ts-toc--register-marker', the others are not positions.  CLASS is 0
+for a char of `f90-ts-toc-jump-register-chars' and 1 for any other register.
+The list is sorted by class, then position, then char, so the first element in
+a range is the one to show.  Return nil if the feature is disabled or BUFFER
+is not live.  The registers are global, so this is the same whichever buffer
+is current."
+  (when-let* ((chars (f90-ts-toc--jump-register-chars))
+              ((buffer-live-p buffer)))
+    (sort (cl-loop
+           for (char . val) in register-alist
+           for marker = (f90-ts-toc--register-marker val)
+           when (and (characterp char)
+                     marker
+                     (eq (marker-buffer marker) buffer))
+           collect (list char (marker-position marker)
+                         (if (memq char chars) 0 1)))
+          ;; TODO: put into helper function
+          (lambda (a b)
+            (or (< (nth 2 a) (nth 2 b))
+                (and (= (nth 2 a) (nth 2 b))
+                     (or (< (nth 1 a) (nth 1 b))
+                         (and (= (nth 1 a) (nth 1 b))
+                              (< (car a) (car b))))))))))
+
+
+(defun f90-ts-toc--register-in-ranges (registers ranges)
+  "Return the first of REGISTERS with its position in RANGES, or nil.
+REGISTERS is sorted as returned by `f90-ts-toc--jump-registers'."
+  (cl-find-if (lambda (reg)
+                (f90-ts-toc--ranges-contain-p ranges (nth 1 reg)))
+              registers))
+
+
+(defun f90-ts-toc--refresh-register-marks (&optional toc)
+  "Redraw the register chars in toc buffer TOC if the registers changed.
+TOC defaults to the toc buffer.  Registers are global and can be set at any
+time, for example with `point-to-register', so this is called from the timer
+and after a jump.  Nothing is done if the registers are as drawn already."
+  (when-let* ((toc (or toc (get-buffer f90-ts-toc--buffer-name)))
+              ((buffer-live-p toc)))
+    (with-current-buffer toc
+      (unless (equal (f90-ts-toc--jump-registers f90-ts-toc--buffer-source)
+                     f90-ts-toc--buffer-drawn-registers)
+        (f90-ts-toc--buffer-update-jump-history-marks)))))
+
+
+(defun f90-ts-toc--buffer-record-jump (marker ranges)
+  "Save the position of MARKER in the next register of the jump history.
+MARKER is a marker into the source buffer pointing at the jumped-to entry and
+RANGES the own ranges of that entry, see `f90-ts-toc--own-ranges'.
+The current buffer must be the source buffer with point at the jumped-to
+position, so `point-to-register' captures the right location for jumping back
+with `jump-to-register'.  The history is the set of registers of
+`f90-ts-toc-jump-register-chars': the next char is used in round-robin order,
+and the register is overwritten.  If RANGES already contain a register, for
+example of the entry itself or one set by hand, nothing happens: no new
+register is consumed, since the entry already shows its char, see
+`f90-ts-toc--buffer-update-jump-history-marks'.  Do nothing when the feature
+is disabled."
+  (when-let* ((chars  (f90-ts-toc--jump-register-chars))
+              (mbuf   (marker-buffer marker))
+              (ranges (or ranges
+                          (list (cons (marker-position marker)
+                                      (1+ (marker-position marker))))))
+              ((not (f90-ts-toc--register-in-ranges
+                     (f90-ts-toc--jump-registers mbuf) ranges)))
+              (idx    (mod f90-ts-toc--jump-register-next (length chars)))
+              (char   (nth idx chars)))
+    (point-to-register char)
+    (setq f90-ts-toc--jump-register-next (mod (1+ idx) (length chars)))
+    (f90-ts-toc--refresh-register-marks)))
+
+
+(defun f90-ts-toc--buffer-target-pos (marker)
+  "Return the position in the source buffer to show for the entry at point.
+MARKER is the marker of the entry, see `f90-ts-toc--buffer-entry-marker'.
+For a structure that is the beginning of its line based span, see
+`f90-ts--node-span-line-bounds'.  Entries of the kinds in
+`f90-ts-toc--non-struct-kinds', for example variables, keep the position of
+MARKER, since several of them can share one span."
+  (let ((span (get-text-property (line-beginning-position) 'f90-ts-toc-span))
+        (kind (get-text-property (line-beginning-position) 'f90-ts-toc-kind)))
+    (if (and span
+             kind
+             (not (f90-ts-toc--non-struct-kind-p kind)))
+        (car span)
+      (marker-position marker))))
+
+
 (defun f90-ts-toc-buffer-jump ()
   "Jump to the entry or reference on the current line in the source buffer.
 On a reference line, jump to the location of the reference; otherwise jump to
@@ -3347,10 +3773,14 @@ panel follow that file on the next tick, which is correct for a real jump."
   (if-let* ((item (get-text-property (line-beginning-position) 'f90-ts-toc-ref)))
       (f90-ts-toc--refs-jump-to-item item)
     (when-let* ((marker (f90-ts-toc--buffer-entry-marker)))
-      (select-window (f90-ts-toc--buffer-source-window (marker-buffer marker)))
-      (push-mark nil t)
-      (goto-char marker)
-      (recenter))))
+      (let ((ranges (f90-ts-toc--buffer-line-ranges))
+            (pos    (f90-ts-toc--buffer-target-pos marker)))
+        (select-window
+         (f90-ts-toc--buffer-source-window (marker-buffer marker)))
+        (push-mark nil t)
+        (goto-char pos)
+        (recenter)
+        (f90-ts-toc--buffer-record-jump marker ranges)))))
 
 
 (defun f90-ts-toc-buffer-preview ()
@@ -3365,25 +3795,37 @@ mark in the panel by `f90-ts-toc-position-face' is moved to that entry too."
   (if-let* ((item (get-text-property (line-beginning-position) 'f90-ts-toc-ref)))
       (f90-ts-toc--refs-preview-item item)
     (when-let* ((marker (f90-ts-toc--buffer-entry-marker)))
-      (with-selected-window (f90-ts-toc--buffer-source-window (marker-buffer marker))
-        (goto-char marker)
-        (recenter)
-        (pulse-momentary-highlight-one-line (point)))
-      ;; point in the source buffer moved to MARKER, so the panel's
-      ;; associated mark must follow it
-      (let ((pos (marker-position marker)))
+      (let ((ranges (f90-ts-toc--buffer-line-ranges))
+            (pos    (f90-ts-toc--buffer-target-pos marker)))
+        (with-selected-window
+            (f90-ts-toc--buffer-source-window (marker-buffer marker))
+          (goto-char pos)
+          (recenter)
+          (pulse-momentary-highlight-one-line (point))
+          (when f90-ts-toc-preview-saves-position
+            (f90-ts-toc--buffer-record-jump marker ranges)))
+        ;; point in the source buffer moved to POS, so the panel's
+        ;; associated mark must follow it
         (f90-ts-toc--buffer-update-position-mark pos)
         (setq f90-ts-toc--buffer-last-sync-pos pos
               f90-ts-toc--buffer-hl-hidden-line nil)
         (hl-line-highlight)))))
 
 
-(defun f90-ts-toc--buffer-entry-span ()
-  "Return the trimmed span (BEG . END) of the entry on the current line.
-The span refers to the source buffer.  Signal a `user-error' if the line has
-no node, or if the source buffer was modified since the toc buffer was rendered,
-since then the span might be wrong."
-  (let ((span (get-text-property (line-beginning-position) 'f90-ts-toc-span)))
+(defun f90-ts-toc--buffer-entry-span (&optional trimmed)
+  "Return the span (BEG . END) of the entry on the current line.
+The span refers to the source buffer.  It is the line based span, see
+`f90-ts--node-span-line-bounds', which is what the registers use.  If TRIMMED
+is non-nil return the trimmed span instead, see `f90-ts--node-span-trimmed',
+which is what the mark, narrow and comment operations use, consistent with
+`f90-ts-mark-region'.
+Signal a `user-error' if the line has no node, or if the source buffer was
+modified since the toc buffer was rendered, since then the span might be
+wrong."
+  (let ((span (get-text-property (line-beginning-position)
+                                 (if trimmed
+                                     'f90-ts-toc-trimmed
+                                   'f90-ts-toc-span))))
     (unless (and span (f90-ts-toc--buffer-entry-marker))
       (user-error "No node on this line"))
     (unless (eql (buffer-chars-modified-tick f90-ts-toc--buffer-source)
@@ -3392,12 +3834,66 @@ since then the span might be wrong."
     span))
 
 
+(defun f90-ts-toc--buffer-delete-ranges ()
+  "Return the source ranges whose registers the entry at point deletes.
+A list of (BEG . END).  For a structure that is its whole line based span, so
+the registers in all of its sub-entries are included, unlike the own span which
+decides what a line shows, see `f90-ts-toc--own-ranges'.  Entries of the kinds
+in `f90-ts-toc--non-struct-kinds' share the span of their statement, for example
+the variables of `integer :: x, y, z'.  They only get their own share of it, so
+deleting at `y' does not touch a register at `x' or `z', see
+`f90-ts-toc--entry-share-span'.  Signal a `user-error' as
+`f90-ts-toc--buffer-entry-span'.  Must be called with the toc buffer current."
+  (let ((span (f90-ts-toc--buffer-entry-span))
+        (kind (get-text-property (line-beginning-position) 'f90-ts-toc-kind)))
+    (or (and (f90-ts-toc--non-struct-kind-p kind)
+             (f90-ts-toc--buffer-line-ranges))
+        (list span))))
+
+
+(defun f90-ts-toc-buffer-delete-registers ()
+  "Delete all registers with a position in the span of the entry at point.
+The span is the whole span of the entry, so the registers in all of its
+sub-entries are deleted as well, unlike the own span which decides what a line
+shows, see `f90-ts-toc--own-ranges'.  The exception are entries which share the
+span of one statement, like the variables of `integer :: x, y, z': they delete
+the registers of their own share of the statement only, which is the part that
+shows a register on their line, see `f90-ts-toc--buffer-delete-ranges'.  Every
+register with a position in the source buffer is deleted, whether its char is in
+`f90-ts-toc-jump-register-chars' or not.  Registers with other contents are
+not touched.  The chars in the margin of the panel are updated.  Signal a
+`user-error' as `f90-ts-toc--buffer-entry-span'."
+  (interactive)
+  (let* ((ranges (f90-ts-toc--buffer-delete-ranges))
+         (src    f90-ts-toc--buffer-source)
+         (chars  (cl-loop
+                  for (char . val) in register-alist
+                  for marker = (f90-ts-toc--register-marker val)
+                  when (and (characterp char)
+                            marker
+                            (eq (marker-buffer marker) src)
+                            (f90-ts-toc--ranges-contain-p
+                             ranges (marker-position marker)))
+                  collect char)))
+    (if (null chars)
+        (message "No registers in this entry")
+      (setq register-alist
+            (cl-remove-if (lambda (elem) (memq (car elem) chars))
+                          register-alist))
+      (f90-ts-toc--refresh-register-marks)
+      (message "Deleted register%s %s"
+               (if (cdr chars) "s" "")
+               (mapconcat #'char-to-string (sort chars #'<) " ")))))
+
+
 (defun f90-ts-toc--buffer-entry-extent (with-doc)
   "Return the span (BEG . END) of the entry at point in the source buffer.
 If WITH-DOC is non-nil and the entry has doc comments before it,
 the span starts at the first of these comments.  Otherwise it is the trimmed
-span of the node.  Signal a `user-error' as `f90-ts-toc--buffer-entry-span'."
-  (let ((span (f90-ts-toc--buffer-entry-span))
+span of the node, which is what the mark, narrow and comment operations use,
+see `f90-ts-toc--buffer-entry-span'.  Signal a `user-error' as
+`f90-ts-toc--buffer-entry-span'."
+  (let ((span (f90-ts-toc--buffer-entry-span t))
         (doc  (get-text-property (line-beginning-position) 'f90-ts-toc-doc)))
     (if (and with-doc doc)
         (cons doc (cdr span))
@@ -3453,13 +3949,13 @@ on `f90-ts-toc-include-doc-comments'."
 
 
 (defun f90-ts-toc--line-structure-p (line)
-  "Return non-nil if LINE of the toc buffer show(forbiddden s) a structure.
+  "Return non-nil if LINE of the toc buffer show(s) a structure.
 LINE is an element of the list returned by `f90-ts-toc--lines', or nil.
 Only structures such as modules, subroutines and types can be narrowed to.
-Variables, interface procedures and the separator before the contained
+Variables, procedure statements and the separator before the contained
 procedures are no structures."
   (and (f90-ts-toc--line-get line 'f90-ts-toc-span)
-       (not (f90-ts-toc--line-kind-p
+       (not (f90-ts-toc--non-struct-kind-p
              (f90-ts-toc--line-get line 'f90-ts-toc-kind)))))
 
 
@@ -3571,7 +4067,7 @@ If PREFIX is nil, use `f90-ts-comment-region-default', otherwise
 `f90-ts-comment-region-with-prefix' with PREFIX.  The panel keeps the focus,
 and point in the source buffer does not move.  This is the common part of
 `f90-ts-toc-buffer-comment-node' and `f90-ts-toc-buffer-comment-node-custom'."
-  (let* ((span (f90-ts-toc--buffer-entry-span))
+  (let* ((span (f90-ts-toc--buffer-entry-span t))
          (src  f90-ts-toc--buffer-source))
     (f90-ts-toc--buffer-check-accessible span)
     (with-selected-window (f90-ts-toc--buffer-source-window src)
@@ -3597,7 +4093,7 @@ See `f90-ts-toc-buffer-comment-node-custom' to choose another prefix."
 These are `f90-ts-extra-comment-prefixes' and `f90-ts-comment-region-prefix'.
 Signal a `user-error' if the entry at point cannot be commented, before the
 user is asked."
-  (f90-ts-toc--buffer-check-accessible (f90-ts-toc--buffer-entry-span))
+  (f90-ts-toc--buffer-check-accessible (f90-ts-toc--buffer-entry-span t))
   (completing-read "choose comment prefix: "
                    (append f90-ts-extra-comment-prefixes
                            (list f90-ts-comment-region-prefix))
@@ -3676,11 +4172,11 @@ Must be called with the toc buffer as current buffer."
                  (pcase-lambda (`(,_ ,mpos ,doc ,_))
                    (<= (or (and f90-ts-toc-include-doc-comments doc) mpos) eol))
                  (seq-filter #'cadr entries)))
-               ;; line-kind entries only count on the line of POS
+               ;; non-struct entries only count on the line of POS
                (on-line
                 (seq-filter
                  (pcase-lambda (`(,_ ,mpos ,_ ,kind))
-                   (and (f90-ts-toc--line-kind-p kind) (>= mpos bol)))
+                   (and (f90-ts-toc--non-struct-kind-p kind) (>= mpos bol)))
                  eligible))
                ;; the first one on the line also captures positions before it
                (winners
@@ -3690,7 +4186,7 @@ Must be called with the toc buffer as current buffer."
     ;; The last eligible entry wins.  Point before the first entry: use it.
     (or (caar (last (seq-filter
                      (pcase-lambda ((and entry `(,_ ,_ ,_ ,kind)))
-                       (or (not (f90-ts-toc--line-kind-p kind))
+                       (or (not (f90-ts-toc--non-struct-kind-p kind))
                            (memq entry winners)))
                      eligible)))
         (caar entries))))
@@ -3703,11 +4199,10 @@ buffer has no entries.
 
 For non-variable entries the associated entry is the closest one whose
 marker position is on or before the line of POS.  Entries of the kinds in
-`f90-ts-toc--line-kinds' (variables, interface procedures) only count if they
-are on the same source line as POS; among those, the entry is selected if POS
-is >= the marker position, except for the first one on the line which also
-captures positions before it on that line.
-If `f90-ts-toc-include-doc-comments' is non-nil, the doc comments
+`f90-ts-toc--non-struct-kinds' only count if they are on the same source line
+as POS.  Among those, the entry is selected if POS is >= the marker position,
+except for the first one on the line which also captures positions before it on
+that line.  If `f90-ts-toc-include-doc-comments' is non-nil, the doc comments
 before a structure belong to its entry, so a position there is associated with
 this entry.  See `f90-ts-toc--associated-entry'."
   (f90-ts-toc--associated-entry
@@ -3770,6 +4265,71 @@ overlays, see `f90-ts-toc--buffer-update-position-mark'."
     (overlay-put ov 'f90-ts-toc-position t)
     (overlay-put ov 'face face)
     ov))
+
+
+(defun f90-ts-toc--buffer-apply-jump-margin ()
+  "Set the right margin of the toc buffer to fit the jump-history chars.
+When `f90-ts-toc-jump-register-chars' is non-nil, reserve one column in the
+right margin for the chars drawn by
+`f90-ts-toc--buffer-update-jump-history-marks'; otherwise use no margin.  The
+left margin is always cleared: a leftover left margin (for example left over
+from an earlier version that used the left margin) would shift the entry text
+right and strand the chars on the left, so it must be reset to zero here
+rather than echoed back.  Since `window-body-width' excludes the margin,
+reserving the right column also shortens the available text width of every
+line by one while any chars are set.  Windows already showing the buffer are
+updated with `set-window-margins' so the change is visible at once.  Must be
+called with the toc buffer as current buffer."
+  (let ((want (if (f90-ts-toc--jump-register-chars) 1 0)))
+    (unless (and (eql left-margin-width 0)
+                 (eql right-margin-width want))
+      (setq-local left-margin-width  0
+                  right-margin-width want)
+      (cl-loop
+       for win in (get-buffer-window-list (current-buffer) nil t)
+       do (set-window-margins win 0 want)))))
+
+
+(defun f90-ts-toc--buffer-make-jump-mark (bol char)
+  "Return a new overlay at BOL showing the register CHAR in the right margin.
+The overlay is removed with the other jump-history marks, see
+`f90-ts-toc--buffer-update-jump-history-marks'.  Must be called with the toc
+buffer as current buffer."
+  (let ((ov (make-overlay bol bol)))
+    (overlay-put ov 'f90-ts-toc-jump-history t)
+    (overlay-put ov 'before-string
+                 (propertize
+                  " "
+                  'display
+                  `((margin right-margin)
+                    ,(propertize (string char)
+                                 'face 'f90-ts-toc-jump-register-face))))
+    ov))
+
+
+(defun f90-ts-toc--buffer-update-jump-history-marks ()
+  "Draw the register chars in the right margin of the toc buffer.
+The registers are the global ones, see `f90-ts-toc--jump-registers'; the toc
+buffer keeps no history of its own.  Each toc line with a span shows the char
+of a register in its own span, which is the span without the spans of the
+lines below it, see `f90-ts-toc--own-ranges'.  A register of
+`f90-ts-toc-jump-register-chars' wins over any other register.  Otherwise the
+line shows the first one in the source buffer, and for the same position the
+smallest char in ascii order, see `f90-ts-toc--jump-registers'.
+The chars have the face `f90-ts-toc-jump-register-face'.  Existing marks are
+removed first.  Nothing is drawn while the feature is disabled.  Must be
+called with the toc buffer as current buffer."
+  (remove-overlays (point-min) (point-max) 'f90-ts-toc-jump-history t)
+  (let ((registers (f90-ts-toc--jump-registers f90-ts-toc--buffer-source)))
+    (setq f90-ts-toc--buffer-drawn-registers registers)
+    (when registers
+      (cl-loop
+       for tail on (f90-ts-toc--lines)
+       for ranges = (f90-ts-toc--own-ranges tail)
+       for reg    = (and ranges
+                         (f90-ts-toc--register-in-ranges registers ranges))
+       when reg
+       do (f90-ts-toc--buffer-make-jump-mark (car (car tail)) (car reg))))))
 
 
 (defun f90-ts-toc--buffer-between-mark-line (pos)
@@ -3934,6 +4494,20 @@ See `f90-ts-toc-include-doc-comments'."
   (f90-ts-toc--buffer-sync-now)
   (message "F90-TS-TOC: doc comments %s"
            (if f90-ts-toc-include-doc-comments "included" "not included")))
+
+
+(defun f90-ts-toc-buffer-toggle-registers ()
+  "Toggle whether the registers are recorded and shown in the margin.
+See `f90-ts-toc-use-jump-registers'.  The registers stay as they are."
+  (interactive)
+  (setq f90-ts-toc-use-jump-registers (not f90-ts-toc-use-jump-registers))
+  (f90-ts-toc--jump-chars-changed)
+  (message "F90-TS-TOC: registers %s%s"
+           (if f90-ts-toc-use-jump-registers "on" "off")
+           (if (and f90-ts-toc-use-jump-registers
+                    (null (f90-ts-toc--jump-register-chars)))
+               ", but `f90-ts-toc-jump-register-chars' has no chars"
+             "")))
 
 
 (defun f90-ts-toc-buffer-toggle-side ()
@@ -4203,7 +4777,9 @@ The keys are the same as in `f90-ts-toc-mode-map'."
     ("c"   "Comment/uncomment" f90-ts-toc-buffer-comment-node)
     ("C"   "Comment/uncomment (custom prefix)"
      f90-ts-toc-buffer-comment-node-custom)
-    ("w"   "Narrow/widen"     f90-ts-toc-buffer-narrow-node)]]
+    ("w"   "Narrow/widen"     f90-ts-toc-buffer-narrow-node)
+    ("D"   "Delete registers in span"
+     f90-ts-toc-buffer-delete-registers :transient t)]]
   [["Display"
     ("v" (lambda ()
            (f90-ts-toc--transient-state "Variables" f90-ts-toc-show-variables))
@@ -4227,7 +4803,11 @@ The keys are the same as in `f90-ts-toc-mode-map'."
      f90-ts-toc-buffer-cycle-shortening :transient t)
     ("R" (lambda ()
            (f90-ts-toc--transient-state "References" f90-ts-toc-show-refs))
-     f90-ts-toc-buffer-toggle-refs-show :transient t)]
+     f90-ts-toc-buffer-toggle-refs-show :transient t)
+    ("j" (lambda ()
+           (f90-ts-toc--transient-state
+            "Registers" f90-ts-toc-use-jump-registers))
+     f90-ts-toc-buffer-toggle-registers :transient t)]
    ["Filter"
     ("/" (lambda ()
            (f90-ts-toc--transient-state
@@ -4464,7 +5044,8 @@ up on its own.  The timer cancels itself once the toc buffer is gone."
         (if (not (buffer-live-p toc-buf))
             (f90-ts-toc--stop)
           (when (get-buffer-window toc-buf 'visible)
-            (f90-ts-toc--update-visible toc-buf))))
+            (f90-ts-toc--update-visible toc-buf)
+            (f90-ts-toc--refresh-register-marks toc-buf))))
     (error
      (f90-ts-toc--stop)
      (message "f90-ts-toc: background update stopped: %s"
@@ -4494,7 +5075,8 @@ up on its own.  The timer cancels itself once the toc buffer is gone."
   ;; dimmed filtered entries are skipped by motion; this must run before
   ;; walking, too
   (add-hook 'pre-command-hook #'f90-ts-toc--buffer-remember-line nil t)
-  (add-hook 'post-command-hook #'f90-ts-toc--buffer-skip-dimmed -40 t))
+  (add-hook 'post-command-hook #'f90-ts-toc--buffer-skip-dimmed -40 t)
+  (f90-ts-toc--buffer-apply-jump-margin))
 
 
 (defun f90-ts-toc--buffer-show (toc-buf)
@@ -4562,6 +5144,7 @@ Reference peek windows opened by previews are closed as well."
     ["Comment/uncomment node (custom prefix)"
      f90-ts-toc-buffer-comment-node-custom :active t]
     ["Narrow/widen to node" f90-ts-toc-buffer-narrow-node :active t]
+    ["Delete registers in node" f90-ts-toc-buffer-delete-registers :active t]
     "---"
     ["Show variables"    f90-ts-toc-buffer-toggle-variables
      :style toggle :selected f90-ts-toc-show-variables]
@@ -4573,6 +5156,8 @@ Reference peek windows opened by previews are closed as well."
      :style toggle :selected f90-ts-toc-abbreviate-labels]
     ["Show reference indicators" f90-ts-toc-buffer-toggle-refs-show
      :style toggle :selected f90-ts-toc-show-refs]
+    ["Record and show registers" f90-ts-toc-buffer-toggle-registers
+     :style toggle :selected f90-ts-toc-use-jump-registers]
     ("Shorten long names"
      ["Truncate at window edge" (f90-ts-toc-buffer-set-shortening 'truncate)
       :style radio :selected (eq f90-ts-toc-name-shortening 'truncate)]

@@ -189,9 +189,11 @@ otherwise the beginning of the line of point."
 
 
 (defun f90-ts--node-span-trimmed (node)
-  "Return the trimmed span of NODE as cons cell (START . END).
+  "Return the trimmed span of NODE as cons cell (BEG . END).
 The trimmed span starts at the first non-blank character
 and ends at the last non-blank character of NODE."
+  ;; do not use node-start-trimmed and node-end-trimmed to
+  ;; avoid an excursion
   (save-excursion
     (cons (progn
             (goto-char (treesit-node-start node))
@@ -200,6 +202,23 @@ and ends at the last non-blank character of NODE."
           (progn
             (goto-char (treesit-node-end node))
             (skip-chars-backward " \t\n\r\f")
+            (point)))))
+
+
+(defun f90-ts--node-span-line-bounds (node)
+  "Return the line based span of NODE as cons cell (BEG . END).
+This is the trimmed span extended to start and end of line of
+BEG and END respectively.  Also see `f90-ts--node-span-trimmed'."
+  (save-excursion
+    (cons (progn
+            (goto-char (treesit-node-start node))
+            (skip-chars-forward " \t\n\r\f")
+            (beginning-of-line)
+            (point))
+          (progn
+            (goto-char (treesit-node-end node))
+            (skip-chars-backward " \t\n\r\f")
+            (end-of-line)
             (point)))))
 
 
