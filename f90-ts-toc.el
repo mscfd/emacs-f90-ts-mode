@@ -33,43 +33,15 @@
 ;; panel itself is selected, it follows the f90-ts window selected last, so
 ;; that a quick switch from one source buffer to another and then to the panel
 ;; does not leave the panel behind.
-;; The first three or four lines of the panel are a header: the name of the
-;; source buffer the panel belongs to, optionally a project identification
-;; if configured, the filter line, and a separator line.
-;; The filter line restricts the entries shown to those whose name match the
-;; filter string (plain or regexp).  The parents of such entries are kept, so
-;; that the tree stays readable.  `/' edits the filter, `r' toggles regexp,
-;; `x' clears the filter, and clicks on the filter line do the same.
-;; `f' toggles the dimming of filtered entries, see `f90-ts-toc-filter-dim':
-;; the entries which do not match are then not removed but shown dimmed, so
-;; the panel looks as without filter.  Moving point with the keyboard jumps
-;; from one matching line to the next one, see
-;; `f90-ts-toc--buffer-skip-dimmed'.  Mouse actions work on every line.
-;; The entry which belongs to point in the source buffer is marked in the panel
-;; with the face `f90-ts-toc-position-face'.  If that entry is not shown due to
-;; the filtering, the position is between two entries of the panel: the line
-;; above it is marked with `f90-ts-toc-position-between-face'.  Default is a
-;; double red underline, which is drawn like being in between.  The `contains'
-;; separator is shown if at least one entry of its parent is.
-;; Several keys in the panel are bound.  To find and discover them, ? can be
-;; pressed to open a transient menu, where all keys and their operations are
-;; listed.  Each key works without pressing ? first (see `f90-ts-toc-transient').
-;; Mouse: click previews, double-click or middle-click jumps, right-click opens
-;; a menu.
-;;
-;; While the source buffer is narrowed, all entries stay visible, but the ones
-;; outside of the narrowed region are dimmed, see `f90-ts-toc-dimmed-face'.
-;; The entries inside are for example a module with its variables, subroutines
-;; and types.  Narrowing to one of them narrows further.  Walking in the panel
-;; works too: moving point (or clicking) to a dimmed line widens the source
-;; buffer and narrows it to the structure of that line, which is the entry
-;; itself or, for a variable, the structure it is declared in.  Narrowing
-;; on a variable does the same.
+;; Besides this core navigation facility, it offers operations like mark and
+;; comment region based on toc entry span, narrowing, filtering, xref and
+;; flymake diagnostic integration etc.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'treesit)
+(require 'flymake)
 
 ;; hl-line is used for highlighting lines in the toc buffer
 (require 'hl-line)
@@ -260,6 +232,40 @@ The star is shown while expanded references are being refetched lazily, see
   '((t :inherit shadow))
   "Face for the reference indicator appended to an entry in the toc buffer.
 The indicator is the trailing expansion glyph with the cached reference count."
+  :group 'f90-ts-toc)
+
+
+(defface f90-ts-toc-diagnostic-error-face
+  '((t :inherit error :weight bold))
+  "Face for error marks in the TOC left fringe.
+Used if `flymake-error-bitmap' does not name a face."
+  :group 'f90-ts-toc)
+
+
+(defface f90-ts-toc-diagnostic-warning-face
+  '((t :inherit warning :weight bold))
+  "Face for warning marks in the TOC left fringe.
+Used if `flymake-warning-bitmap' does not name a face."
+  :group 'f90-ts-toc)
+
+
+(defcustom f90-ts-toc-show-diagnostics t
+  "Whether to show Flymake errors and warnings in the TOC left fringe.
+An entry is marked if a diagnostic overlaps its source span, so a parent entry
+is marked as well if there is a diagnostic in one of its children.  Errors take
+precedence over warnings, notes are ignored.  The marks are the bitmaps of
+Flymake, see `flymake-error-bitmap' and `flymake-warning-bitmap', drawn in the
+left fringe, so they need a graphical display with a left fringe.  This works
+with any Flymake backend, including Eglot's LSP integration.  Flymake has no
+hook for new diagnostics, so the panel picks them up with the idle timer,
+see `f90-ts-toc-buffer-idle-delay'.
+Toggle interactively with `f90-ts-toc-buffer-toggle-diagnostics'."
+  :type 'boolean
+  :safe #'booleanp
+  :set (lambda (sym val)
+         (set-default sym val)
+         (when (fboundp 'f90-ts-toc--diagnostics-changed)
+           (f90-ts-toc--diagnostics-changed)))
   :group 'f90-ts-toc)
 
 
@@ -1359,6 +1365,11 @@ value tells whether the registers changed, see
 `f90-ts-toc--refresh-register-marks'.")
 
 
+(defvar-local f90-ts-toc--buffer-drawn-diagnostics nil
+  "The Flymake diagnostics of the source buffer at the last diagnostic redraw.
+Comparing it with the current diagnostics tells whether the marks are stale, see
+`f90-ts-toc--refresh-diagnostic-marks'.")
+
 (defvar f90-ts-toc--timer nil
   "The idle timer driving switch, refresh and sync of the toc buffer.
 It only exists while the toc buffer is live, see `f90-ts-toc--start'
@@ -2278,6 +2289,7 @@ afterwards, so that re-rendering the same source does not scroll the panel."
     (f90-ts-toc--buffer-restore-view view win)
     (f90-ts-toc--buffer-apply-jump-margin)
     (f90-ts-toc--buffer-update-jump-history-marks)
+    (f90-ts-toc--buffer-update-diagnostic-marks)
     (f90-ts-toc--buffer-show-busy)))
 
 
@@ -4323,6 +4335,164 @@ buffer as current buffer."
     ov))
 
 
+(defun f90-ts-toc--diagnostic-severity (diagnostic)
+  "Return the numeric severity of the Flymake DIAGNOSTIC.
+Higher is worse: 3 or more is an error, 2 a warning and 1 a note, see
+`warning-numeric-level'.  The type is not compared with `:error' directly,
+since backends define their own types, for example Eglot's `eglot-error',
+which only inherit the severity from a `flymake-category'."
+  (let ((type (flymake-diagnostic-type diagnostic)))
+    (if (fboundp 'flymake--severity)
+        (flymake--severity type)
+      (pcase type
+        (:error   (warning-numeric-level :error))
+        (:warning (warning-numeric-level :warning))
+        (_        (warning-numeric-level :debug))))))
+
+
+(defun f90-ts-toc--diagnostic-level (source beg end)
+  "Return the highest Flymake diagnostic severity in SOURCE between BEG and END.
+The result is `error', `warning', or nil.  A diagnostic counts if it has at
+least one char in the span; the overlays of Flymake follow edits, so this is
+right even if the diagnostics were reported before the last edit."
+  (when (and f90-ts-toc-show-diagnostics
+             (buffer-live-p source)
+             (integer-or-marker-p beg)
+             (integer-or-marker-p end)
+             (< beg end))
+    (with-current-buffer source
+      (when (bound-and-true-p flymake-mode)
+        (when-let* ((diagnostics (flymake-diagnostics beg end))
+                    (severity (apply #'max
+                                     (mapcar #'f90-ts-toc--diagnostic-severity
+                                             diagnostics))))
+          (cond
+           ((>= severity (warning-numeric-level :error))   'error)
+           ((>= severity (warning-numeric-level :warning)) 'warning)))))))
+
+
+(defun f90-ts-toc--diagnostics-snapshot (source)
+  "Return the Flymake diagnostics of SOURCE, or nil if they are not shown.
+Used to find out whether the dots in the margin are stale, see
+`f90-ts-toc--refresh-diagnostic-marks'."
+  (and f90-ts-toc-show-diagnostics
+       (buffer-live-p source)
+       (with-current-buffer source
+         (and (bound-and-true-p flymake-mode)
+              (flymake-diagnostics)))))
+
+
+(defun f90-ts-toc--identifier-range (marker)
+  "Return the range (BEG . END) of the identifier at MARKER, or nil.
+MARKER is the marker of an entry in the source buffer, which points to the start
+of its name.  The restriction of the source buffer is ignored."
+  (when (and (markerp marker) (marker-buffer marker))
+    (with-current-buffer (marker-buffer marker)
+      (save-excursion
+        (save-restriction
+          (widen)
+          (goto-char marker)
+          (let ((beg (point)))
+            (skip-chars-forward "[:alnum:]_")
+            (and (> (point) beg)
+                 (cons beg (point)))))))))
+
+
+(defun f90-ts-toc--diagnostic-range (kind marker span)
+  "Return the source range (BEG . END) to look for diagnostics of an entry.
+That is SPAN, except if KIND is in `f90-ts-toc--non-struct-kinds'.  For
+non-struct kinds several entries can share the span of their statement, so a
+diagnostic of one of them would mark all (for example several variables in
+a declaration statement).  For them it is the identifier at MARKER, if there
+is one."
+  (or (and (f90-ts-toc--non-struct-kind-p kind)
+           (f90-ts-toc--identifier-range marker))
+      span))
+
+
+(defun f90-ts-toc--diagnostics-changed ()
+  "Redraw the diagnostic mark(s) of the toc buffer, if there is one.
+This is the `:set' function of `f90-ts-toc-show-diagnostics'."
+  (when-let* ((toc (get-buffer f90-ts-toc--buffer-name)))
+    (with-current-buffer toc
+      (f90-ts-toc--buffer-update-diagnostic-marks))))
+
+
+(defun f90-ts-toc--diagnostic-fringe-spec (level)
+  "Return the display spec for the left fringe mark of LEVEL.
+LEVEL is `error' or `warning'.  The bitmap and its face are the ones of Flymake,
+see `flymake-error-bitmap' and `flymake-warning-bitmap': the value is either a
+bitmap or a list (BITMAP FACE).  Without a face the faces
+`f90-ts-toc-diagnostic-error-face' and `f90-ts-toc-diagnostic-warning-face' are
+used, and without a bitmap `exclamation-mark'."
+  (let* ((error-p (eq level 'error))
+         (value   (if error-p
+                      (bound-and-true-p flymake-error-bitmap)
+                    (bound-and-true-p flymake-warning-bitmap)))
+         (bitmap  (or (if (consp value) (car value) value)
+                      'exclamation-mark))
+         (face    (or (and (consp value) (cadr value))
+                      (if error-p
+                          'f90-ts-toc-diagnostic-error-face
+                        'f90-ts-toc-diagnostic-warning-face))))
+    `(left-fringe ,bitmap ,face)))
+
+
+(defun f90-ts-toc--buffer-make-diagnostic-mark (bol level)
+  "Return a new overlay at BOL showing a mark for LEVEL in the left fringe.
+LEVEL is `error' or `warning', see `f90-ts-toc--diagnostic-level'.  The overlay
+is removed with the other diagnostic marks, see
+`f90-ts-toc--buffer-update-diagnostic-marks'.  Must be called with the toc
+buffer as current buffer."
+  (let ((ov (make-overlay bol bol)))
+    (overlay-put ov 'f90-ts-toc-diagnostic t)
+    (overlay-put ov 'before-string
+                 (propertize "!" 'display
+                             (f90-ts-toc--diagnostic-fringe-spec level)))
+    ov))
+
+
+(defun f90-ts-toc--buffer-update-diagnostic-marks ()
+  "Draw diagnostic mark(s) for TOC entries in the left fringe.
+An error bitmap of Flymake indicates at least one error in the span of the
+entry, a warning bitmap warnings but no errors.  Entries which share the span of
+a statement, like variables, use their identifier instead, see
+`f90-ts-toc--diagnostic-range'.  Existing diagnostic marks are
+removed first.  Must be called with the TOC buffer current."
+  (remove-overlays (point-min) (point-max) 'f90-ts-toc-diagnostic t)
+  (setq f90-ts-toc--buffer-drawn-diagnostics
+        (f90-ts-toc--diagnostics-snapshot f90-ts-toc--buffer-source))
+  (when f90-ts-toc--buffer-drawn-diagnostics
+    (cl-loop
+     for line in (f90-ts-toc--lines (f90-ts-toc--buffer-body-start))
+     for marker = (f90-ts-toc--line-get line 'f90-ts-toc-marker)
+     for span   = (and marker
+                       (f90-ts-toc--diagnostic-range
+                        (f90-ts-toc--line-get line 'f90-ts-toc-kind)
+                        marker
+                        (f90-ts-toc--line-get line 'f90-ts-toc-span)))
+     for level  = (and span
+                       (f90-ts-toc--diagnostic-level
+                        f90-ts-toc--buffer-source (car span) (cdr span)))
+     when level
+     do (f90-ts-toc--buffer-make-diagnostic-mark (car line) level))))
+
+
+(defun f90-ts-toc--refresh-diagnostic-marks (&optional toc)
+  "Redraw the diagnostic mark(s) in toc buffer TOC if the diagnostics changed.
+TOC defaults to the toc buffer.  Flymake offers no hook for new diagnostics, so
+this is called from the timer, like `f90-ts-toc--refresh-register-marks'.
+Nothing is done if the diagnostics are as drawn already."
+  (when-let* ((toc (or toc (get-buffer f90-ts-toc--buffer-name)))
+              ((buffer-live-p toc)))
+    (with-current-buffer toc
+      (let ((now  (f90-ts-toc--diagnostics-snapshot f90-ts-toc--buffer-source))
+            (then f90-ts-toc--buffer-drawn-diagnostics))
+        (unless (and (= (length now) (length then))
+                     (cl-subsetp now then :test #'eq))
+          (f90-ts-toc--buffer-update-diagnostic-marks))))))
+
+
 (defun f90-ts-toc--buffer-update-jump-history-marks ()
   "Draw the register chars in the right margin of the toc buffer.
 The registers are the global ones, see `f90-ts-toc--jump-registers'; the toc
@@ -4524,6 +4694,16 @@ See `f90-ts-toc-use-jump-registers'.  The registers stay as they are."
                     (null (f90-ts-toc--jump-register-chars)))
                ", but `f90-ts-toc-jump-register-chars' has no chars"
              "")))
+
+
+(defun f90-ts-toc-buffer-toggle-diagnostics ()
+  "Toggle whether Flymake diagnostics are shown in the margin.
+See `f90-ts-toc-show-diagnostics'."
+  (interactive)
+  (setq f90-ts-toc-show-diagnostics (not f90-ts-toc-show-diagnostics))
+  (f90-ts-toc--diagnostics-changed)
+  (message "F90-TS-TOC: diagnostics %s"
+           (if f90-ts-toc-show-diagnostics "on" "off")))
 
 
 (defun f90-ts-toc-buffer-toggle-side ()
@@ -4796,7 +4976,7 @@ The keys are the same as in `f90-ts-toc-mode-map'."
     ("w"   "Narrow/widen"     f90-ts-toc-buffer-narrow-node)
     ("D"   "Delete registers in span"
      f90-ts-toc-buffer-delete-registers :transient t)]]
-  [["Display"
+  [["Options"
     ("v" (lambda ()
            (f90-ts-toc--transient-state "Variables" f90-ts-toc-show-variables))
      f90-ts-toc-buffer-toggle-variables :transient t)
@@ -4816,14 +4996,19 @@ The keys are the same as in `f90-ts-toc-mode-map'."
            (f90-ts-toc--transient-state
             "Shorten long names"
             (format "[%s]" f90-ts-toc-name-shortening)))
-     f90-ts-toc-buffer-cycle-shortening :transient t)
+     f90-ts-toc-buffer-cycle-shortening :transient t)]
+   ["Locations"
     ("R" (lambda ()
            (f90-ts-toc--transient-state "References" f90-ts-toc-show-refs))
      f90-ts-toc-buffer-toggle-refs-show :transient t)
     ("j" (lambda ()
            (f90-ts-toc--transient-state
             "Registers" f90-ts-toc-use-jump-registers))
-     f90-ts-toc-buffer-toggle-registers :transient t)]
+     f90-ts-toc-buffer-toggle-registers :transient t)
+    ("F" (lambda ()
+           (f90-ts-toc--transient-state
+            "Diagnostics" f90-ts-toc-show-diagnostics))
+     f90-ts-toc-buffer-toggle-diagnostics :transient t)]
    ["Filter"
     ("/" (lambda ()
            (f90-ts-toc--transient-state
@@ -5061,7 +5246,8 @@ up on its own.  The timer cancels itself once the toc buffer is gone."
             (f90-ts-toc--stop)
           (when (get-buffer-window toc-buf 'visible)
             (f90-ts-toc--update-visible toc-buf)
-            (f90-ts-toc--refresh-register-marks toc-buf))))
+            (f90-ts-toc--refresh-register-marks toc-buf)
+            (f90-ts-toc--refresh-diagnostic-marks toc-buf))))
     (error
      (f90-ts-toc--stop)
      (message "f90-ts-toc: background update stopped: %s"
@@ -5174,6 +5360,8 @@ Reference peek windows opened by previews are closed as well."
      :style toggle :selected f90-ts-toc-show-refs]
     ["Record and show registers" f90-ts-toc-buffer-toggle-registers
      :style toggle :selected f90-ts-toc-use-jump-registers]
+    ["Show diagnostics" f90-ts-toc-buffer-toggle-diagnostics
+     :style toggle :selected f90-ts-toc-show-diagnostics]
     ("Shorten long names"
      ["Truncate at window edge" (f90-ts-toc-buffer-set-shortening 'truncate)
       :style radio :selected (eq f90-ts-toc-name-shortening 'truncate)]

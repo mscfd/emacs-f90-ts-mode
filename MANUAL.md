@@ -46,6 +46,7 @@ for implementation.
     - [Projects within TOC](#projects-within-toc)
     - [References in TOC](#references-in-toc)
     - [Jump registers in TOC](#jump-registers-in-toc)
+    - [Diagnostics in TOC](#diagnostics-in-toc)
     - [Node operations in TOC](#node-operations-in-toc)
     - [Preceding doc comments](#preceding-doc-comments)
     - [Keybindings in the TOC side panel buffer](#keybindings-in-the-toc-side-panel-buffer)
@@ -403,6 +404,8 @@ in the `:bind` section as shown above, or simply by:
 - Imenu and a Fortran menu in the menu bar
 - Navigation (defun, things, Xref)
 - TOC side panel to show interactive table of content for a f90-ts buffer (optional package)
+- LSP server support (tested with: fortls, eglot, flymake, eldoc) and
+  integration with TOC (references and diagnostics)
 - Hideshow, outline and treesit-fold support
 - Abbreviations via abbrev-mode or via a transient menu
 
@@ -700,6 +703,7 @@ default 0.5 s) takes care of a couple of updates:
   `f90-ts-toc-buffer-auto-sync` is non-nil.
 - Redrawing the [register](#jump-registers) marks if the registers changed.
 - Starting the lazy refresh of stale [references](#references) if enabled.
+- Redrawing the [diagnostic](#diagnostics-in-toc) marks if the Flymake diagnostics changed.
 
 The timer only runs while the TOC buffer exists and does nothing unless the panel is visible,
 so the panel is never opened automatically. Because everything is debounced by the idle timer,
@@ -770,9 +774,12 @@ With references enabled, each entry gets an indicator at the end of its line: `�
 collapses its entry and moves point to it.
 
 Expanded references are listed below the entry, indented one level deeper, with `f90-ts-toc-ref-face`.
-A reference in the source buffer is shown as `in NAME :LINE`.
-A reference in another file is shown as `FILE:LINE: summary`.
-The declaration itself and `use` statements are dropped, the rest is sorted by file and line.
+A reference in the source buffer is shown as `→ NAME`, with the innermost enclosing structure. A
+reference in a declaration belongs to the structure, never to one of its variables. A reference in
+another file is shown as `↳ FILE:LINE`. The arrows are set with `f90-ts-toc-ref-internal-prefix` and
+`f90-ts-toc-ref-external-prefix`, the lines use `f90-ts-toc-ref-internal-face` and
+`f90-ts-toc-ref-external-face`.
+he declaration itself and `use` statements are dropped, the rest is sorted by file and line.
 
 `RET` with point on a reference jumps to it, `SPC` previews the reference location. References in the
 source buffer are shown in its window. References in other files are shown in a peek window, which is
@@ -816,8 +823,22 @@ Spaces and control characters are ignored.
 - Registers are global. The panel keeps no history of its own, so registers set by other means, for
   example with `C-x r SPC`, are shown as well. Thus names that are not used otherwise should be reserved
   for the history tracking.
+- Variables declared in one statement, such as `integer :: x, y, z`, share its source region. Each
+  variable gets the part from its own start up to the start of the next one or end of line for the last variable.
+  A register thus shows on one variable only.
 - `D` deletes all registers positioned inside the whole region of the entry at point, sub-entries
   included, whether their name is in `f90-ts-toc-jump-register-chars` or not.
+
+
+#### Diagnostics in TOC
+
+With `f90-ts-toc-show-diagnostics` (default `t`, toggle with `F` in the transient menu) Flymake
+errors and warnings are marked in the left fringe of the panel.
+The marks use the bitmaps and faces of Flymake (`flymake-error-bitmap`, `flymake-warning-bitmap`).
+An entry is marked if a diagnostic overlaps its region, so the parents of a marked entry are marked
+as well. If both errors and warnings are present, the error symbol is shown.
+Notes are ignored currently.
+This works with any Flymake backend, in particular with eglot in Emacs core.
 
 
 #### Node operations in TOC
@@ -879,6 +900,7 @@ without the `?` to open the menu first.
 | `d`              | Toggle doc comments belonging to an entry                                  |
 | `R`              | Toggle display of reference indicators                                     |
 | `j`              | Toggle recording and display of jump registers                             |
+| `F`              | Toggle diagnostic marks                                                    |
 | `a`              | Toggle abbreviated labels                                                  |
 | `t`              | Cycle shortening of long names (`truncate`, `left`, `right`)               |
 | `s`              | Toggle panel between left and right side of the frame                      |
@@ -919,6 +941,9 @@ All options are in the customization group `f90-ts-toc` (`M-x customize-group RE
 | `f90-ts-toc-use-jump-registers`        | `t`              | Record and show jump registers; toggle with `j`                                      |
 | `f90-ts-toc-jump-register-chars`       | `nil`            | String of register names for the jump history, `nil` disables the feature            |
 | `f90-ts-toc-preview-saves-position`    | `nil`            | Also record the entry in the jump history when previewing it with `SPC`              |
+| `f90-ts-toc-show-diagnostics`          | `t`              | Mark Flymake errors and warnings in the left fringe; toggle with `F`                 |
+| `f90-ts-toc-ref-internal-prefix`       | `"→"`            | Prefix of references in the source buffer                                            |
+| `f90-ts-toc-ref-external-prefix`       | `"↳"`            | Prefix of references in other files                                                  |
 
 With `left` or `right`, long names are shortened from that side and the cut is marked by
 `f90-ts-toc-ellipsis`, so that the interesting end of a name stays visible
@@ -945,10 +970,13 @@ The following faces can be customized as usual:
 | `f90-ts-toc-match-face`               | the matching part of a name while typing a filter                     |
 | `f90-ts-toc-position-face`            | entry belonging to point in the source buffer                         |
 | `f90-ts-toc-position-between-face`    | position of point if the filter hides its entry                       |
-| `f90-ts-toc-ref-face`                 | reference lines                                                       |
+| `f90-ts-toc-ref-face`                 | reference lines, used by ref arrows                                   |
+| `f90-ts-toc-ref-internal-face`        | references in the source buffer (inherits `f90-ts-toc-ref-face`)      |
+| `f90-ts-toc-ref-external-face`        | references in other files (inherits `f90-ts-toc-ref-face`)            |
 | `f90-ts-toc-indicator-face`           | reference indicator at the end of an entry                            |
 | `f90-ts-toc-jump-register-face`       | register names in the right margin                                    |
-
+| `f90-ts-toc-diagnostic-error-face`    | error marks, if Flymake's bitmap names no face                        |
+| `f90-ts-toc-diagnostic-warning-face`  | warning marks, if Flymake's bitmap names no face                      |
 
 
 ### Comment prefix
