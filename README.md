@@ -13,11 +13,15 @@ For a comprehensive overview see [MANUAL.md](MANUAL.md).
 
 ### Changelog (recent)
 
-**11-2026**
+**12-2026**
+- Flymake diagnostics markers added to TOC side panel.
+- History tracking via registers (`jump-to-register`) and markers added to TOC side panel.
+- Project-aware `xref` provided references added to TOC side panel.
+- Filter option added to TOC side panel.
 - Defcustom `f90-ts-toc-show-interface-blocks` renamed to
   `f90-ts-toc-show-interface-blocks`.
-- Project-aware `xref` provided references added to TOC side panel.
-- Filter option to TOC side panel added.
+
+**11-2026**
 - Alignment of rhs-operands in operator expressions added.
 - Support for tree-sitter core 0.22.6 (for example used by Debian) added.
   The bugs within the core library and particularly this version are a
@@ -70,37 +74,6 @@ For a comprehensive overview see [MANUAL.md](MANUAL.md).
 - Transient menu restructured and decomposed.
 - Support for hideshow and outline added.
 
-**09-2026**
- - `f90-ts-mode.el` decomposed into several smaller packages. Experimental
-   `f90-ts-nav` (tree in fortran menu and tree view in side panel) has been
-   made optional and requires a separate use-package to load it.
- - `f90-ts-indent-delete-trailing-whitespace` added to automatically delete
-   trailing whitespace after indentation operation.
- - Font locking of interface name in deferred procedure declaration fixed.
- - Handling of trailing whitespace characters in thing-end-of-X navigation added.
- - Support for Emacs 29 + tree-sitter 0.20.x added (tested with 29.1, 29.3 and tree-sitter 0.20.8).
- - Fontification of error nodes fixed if line limitting is enabled.
- - Some issues in comment-region operations fixed (preserve indentation,
-   preserve trailing whitespace where possible, keep existing alignment
-   with keep options, do not operate outside of region boundaries, add
-   missing function `f90-ts-indent-region`).
- - Indentation after uncommenting lines in comment-region operation on
-   commented lines of code containing leading ampersand or statement label fixed.
- - Missing option `keep-or-continued-line` added to
-   `f90-ts--indent-options-alist` for indentation selection options.
- - Syntax highlighting, indentation, break/join/fill etc. for string literals improved.
-   This requires a proposed (but not yet merged) tree-sitter language grammar extension.
-   See issues [Continued strings at grammar repo](https://github.com/stadelmanma/tree-sitter-fortran/issues/193)
-   and [Continued strings at mode repo](https://github.com/mscfd/emacs-f90-ts-mode/issues/127),
-   and PR [Parse parts, continuation and comments in string literals](https://github.com/stadelmanma/tree-sitter-fortran/pull/198)
-   The grammar extension can be enabled by
-   ```elisp
-   (setq treesit-language-source-alist
-     '((fortran "https://github.com/mscfd/tree-sitter-fortran" "string_literal_emacs")))
-   ```
-   It resides in the feature branch `string_literal_emacs`.
- - Testing with emacs 31.1 and tree-sitter 0.26 added.
-
 
 ## Overview
 
@@ -130,6 +103,8 @@ including syntax highlighting, indentation, navigation, and structural editing f
 - Navigation (defun, things, Xref)
 - TOC side panel to show interactive table of content for a f90-ts buffer
   (see [optional package](#4-enable-optional-packages))
+- LSP server support (tested with: fortls, eglot, flymake, eldoc) and
+  integration with TOC (references and diagnostics)
 - Hideshow, outline and treesit-fold support
 - Abbreviations via abbrev-mode or via a transient menu
 
@@ -309,12 +284,9 @@ When reporting a bug, please include a small code snippet, showing the issue or 
 There are a number of features still missing or incomplete.
 The following list provides features planned for implementation (somewhat ordered by priority):
 
-- Avoid line number computation in indentation engine if possible (performance).
 - Add rules for some remaining list contexts for alignment in continued lines.
-- Add new features to TOC side panel buffer.
 - Fill operations with lower column width (before joining).
 - Fill operation similar to `f90-fill-paragraph`. In conjunction with mark operations: determine interesting
   nodes within tree as region (like: statements, structure block, subroutine/function level).
-- Make indentation and alignment aware of fill-column: Do not suggest an indentation if the line exceeds fill-column.
 - Support for (context-aware) `completion-at-point-function` (capf).
 - Electric insert similar to `f90-electric-insert`.

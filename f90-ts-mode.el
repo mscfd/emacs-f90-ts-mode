@@ -32,11 +32,16 @@
 ;; files, based on Emacs's built-in tree-sitter support (requires Emacs 29+)
 ;;
 ;; Changelog (recent):
-;; [11-2026]
+;; [12-2026]
+;;   - Flymake diagnostics markers added to TOC side panel.
+;;   - History tracking via registers (`jump-to-register') and markers added
+;;     to TOC side panel.
+;;   - Project-aware `xref` provided references added to TOC side panel.
+;;   - Filter option added to TOC side panel.
 ;;   - Defcustom `f90-ts-toc-show-interface-blocks' renamed to
 ;;     `f90-ts-toc-show-interface-blocks'.
-;;   - Project-aware `xref' provided references added to TOC side panel.
-;;   - Filter option to TOC side panel added.
+;;
+;; [11-2026]
 ;;   - Alignment of rhs-operands in operator expressions added.
 ;;   - Support for tree-sitter core 0.22.6 (for example used by Debian) added.
 ;;     The bugs within the core library and particularly this version are a
@@ -92,33 +97,6 @@
 ;;   - Transient menu restructured and decomposed.
 ;;   - Support for hideshow and outline added.
 ;;
-;; [09-2026]
-;;   - `f90-ts-mode.el' decomposed into several smaller packages.  Experimental
-;;     `f90-ts-nav' (tree in fortran menu and tree view in side panel) has been
-;;     made optional and requires a separate use-package to load it,
-;;     see `README.md'.
-;;   - `f90-ts-indent-delete-trailing-whitespace' added to automatically delete
-;;     trailing whitespace after indentation operation.
-;;   - Font locking of interface name in deferred procedure declaration fixed.
-;;   - Trimming of trailing whitespace characters in thing-end-of-X navigation
-;;     added.
-;;   - Support for Emacs 29 + tree-sitter 0.20.x added (tested with 29.1, 29.3
-;;     and tree-sitter 0.20.8).
-;;   - Fontification of error nodes fixed if line limitting is enabled.
-;;   - Some issues in comment-region operations fixed (preserve indentation,
-;;     preserve trailing whitespace where possible, keep existing alignment
-;;     with keep options, do not operate outside of region boundaries, add
-;;     missing function `f90-ts-indent-region').
-;;   - Indentation after uncommenting lines in comment-region operation on
-;;     commented lines of code containing leading ampersand or statement label
-;;     fixed.
-;;   - Missing option `keep-or-continued-line' added to
-;;     `f90-ts--indent-options-alist' for indentation selection options.
-;;   - Syntax highlighting, indentation and break/join/fill for string literals
-;;     improved.  This requires a proposed (but not yet merged) tree-sitter
-;;     language grammar extension.  See README.md for more details.
-;;   - Testing with Emacs 31.1 and tree-sitter 0.26 added.
-;;
 ;; Features:
 ;;   - Almost all statements up to F2023
 ;;   - Syntax highlighting, including syntactically incorrect code
@@ -140,6 +118,8 @@
 ;;   - Navigation (defun, things, Xref)
 ;;   - TOC side panel to show interactive table of content for a f90-ts buffer
 ;;     (optional package)
+;;   - LSP server support (tested with: fortls, eglot, flymake, eldoc) and
+;;     integration with TOC (references and diagnostic)
 ;;   - Hideshow and outline support (support for external treesit-fold is
 ;;     pending)
 ;;
@@ -223,11 +203,15 @@ source files, based on Emacs's built-in tree-sitter support
 
 Changelog (recent):
 
-[11-2026]
+[12-2026]
+- Flymake diagnostics markers added to TOC side panel.
+- History tracking via registers (`jump-to-register') and markers added to TOC side panel.
+- Project-aware `xref` provided references added to TOC side panel.
+- Filter option added to TOC side panel.
 - Defcustom `f90-ts-toc-show-interface-blocks' renamed to
   `f90-ts-toc-show-interface-blocks'.
-- Project-aware `xref' provided references added to TOC side panel.
-- Filter option to TOC side panel added.
+
+[11-2026]
 - Alignment of rhs-operands in operator expressions added.
 - Support for tree-sitter core 0.22.6 (for example used by Debian) added.
   The bugs within the core library and particularly this version are a
@@ -279,31 +263,6 @@ Changelog (recent):
   between std and extra anymore).
 - Transient menu restructured and decomposed.
 - Support for hideshow and outline added.
-
-[09-2026]
-- `f90-ts-mode.el' decomposed into several smaller packages. Experimental
-  `f90-ts-nav' (tree in fortran menu and tree view in side panel) has been
-  made optional and requires a separate use-package to load it,
-  see `README.md'.
-- `f90-ts-indent-delete-trailing-whitespace' added to automatically delete
-  trailing whitespace after indentation operation.
-- Font locking of interface name in deferred procedure declaration fixed.
-- Handling of trailing whitespace characters in thing-end-of-X navigation added.
-- Support for Emacs 29 + tree-sitter 0.20.x added (tested with 29.1, 29.3 and
-  tree-sitter 0.20.8).
-- Fontification of error nodes fixed if line limitting is enabled.
-- Some issues in comment-region operations fixed (preserve indentation,
-  preserve trailing whitespace where possible, keep existing alignment
-  with keep options, do not operate outside of region boundaries, add
-  missing function `f90-ts-indent-region').
-- Indentation after uncommenting lines in comment-region operation on
-  commented lines of code containing leading ampersand or statement label fixed.
-- Missing option `keep-or-continued-line' added to
-  `f90-ts--indent-options-alist' for indentation selection options.
-- Improve syntax highlighting, indentation and break/join/fill for string
-  literals.  This requires a proposed (but not yet merged) tree-sitter
-  language grammar extension.  See README.md for more details.
-- Testing with emacs 31.1 and tree-sitter 0.26 added.
 ")
 
 
