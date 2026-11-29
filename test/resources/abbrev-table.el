@@ -110,14 +110,17 @@
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--abbrev--user-abbrevs-survive ()
   "Abbrevs defined by the user are not touched by refreshing."
-  (unwind-protect
-      (progn
-        (define-abbrev f90-ts-mode-abbrev-table "`usr" "user_defined")
-        (f90-ts-mode-test--with-extra-abbrevs '(("my" . "mine"))
-          (setopt f90-ts-extra-abbrevs nil)
-          (should (equal (abbrev-expansion "`usr" f90-ts-mode-abbrev-table)
-                         "user_defined"))))
-    (unintern "`usr" f90-ts-mode-abbrev-table)))
+  ;; defining a user abbrev sets abbrevs-changed abbrevs-changed, make it a
+  ;; local variable to avoid leaking into emacs setup if run interactively
+  (let ((abbrevs-changed abbrevs-changed))
+    (unwind-protect
+        (progn
+          (define-abbrev f90-ts-mode-abbrev-table "`usr" "user_defined")
+          (f90-ts-mode-test--with-extra-abbrevs '(("my" . "mine"))
+            (setopt f90-ts-extra-abbrevs nil)
+            (should (equal (abbrev-expansion "`usr" f90-ts-mode-abbrev-table)
+                           "user_defined"))))
+      (unintern "`usr" f90-ts-mode-abbrev-table))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--abbrev--invalid-values ()
