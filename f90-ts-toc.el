@@ -77,6 +77,9 @@
 ;; pulse is used to flash the previewed entry
 (require 'pulse)
 
+;; eldoc shows the summary of the reference at point in the echo area
+(require 'eldoc)
+
 ;; transient menu of the panel
 (require 'transient)
 
@@ -204,8 +207,44 @@ or a wave in Emacs before 30, which has no double line."
 
 (defface f90-ts-toc-ref-face
   '((t :inherit font-lock-doc-face))
-  "Face for reference lines in the toc buffer.
-Reference lines are shown below an expanded entry, see `f90-ts-toc-show-refs'."
+  "Base face for reference lines in the toc buffer.
+Reference lines are shown below an expanded entry, see `f90-ts-toc-show-refs'.
+The faces `f90-ts-toc-ref-internal-face' and `f90-ts-toc-ref-external-face'
+inherit from it."
+  :group 'f90-ts-toc)
+
+
+(defface f90-ts-toc-ref-internal-face
+  '((t :inherit f90-ts-toc-ref-face))
+  "Face for reference lines in the source buffer of the toc buffer."
+  :group 'f90-ts-toc)
+
+
+(defface f90-ts-toc-ref-external-face
+  '((t :inherit f90-ts-toc-ref-face :slant italic))
+  "Face for reference lines in other files than the source of the toc buffer."
+  :group 'f90-ts-toc)
+
+
+(defcustom f90-ts-toc-ref-internal-prefix "\u2192"
+  "Prefix of reference lines in the source buffer of the toc buffer.
+It is followed by the name of the enclosing entry."
+  :type  'string
+  :group 'f90-ts-toc)
+
+
+(defcustom f90-ts-toc-ref-external-prefix "\u21b3"
+  "Prefix of reference lines in other files than the source of the toc buffer.
+It is followed by the file name and line number."
+  :type  'string
+  :group 'f90-ts-toc)
+
+
+(defface f90-ts-toc-busy-face
+  '((t :inherit warning))
+  "Face for the star after the source buffer name in the header of the toc buffer.
+The star is shown while expanded references are being refetched lazily, see
+`f90-ts-toc--buffer-show-busy', signalling that the TOC is still busy."
   :group 'f90-ts-toc)
 
 
@@ -2086,7 +2125,8 @@ afterwards, so that re-rendering the same source does not scroll the panel."
     (erase-buffer)
     (f90-ts-toc--buffer-render-header)
     (f90-ts-toc--buffer-render-nodes nodes 0)
-    (f90-ts-toc--buffer-restore-view view win)))
+    (f90-ts-toc--buffer-restore-view view win)
+    (f90-ts-toc--buffer-show-busy)))
 
 
 (defun f90-ts-toc--source-restriction (src)
@@ -2277,8 +2317,11 @@ This only fills the buffer, and might adjust point.  It does not display it."
 EXPANDED is non-nil if the references are shown.  ITEMS are the cached xref
 items.  TICK is `buffer-chars-modified-tick' of the source buffer and
 GENERATION the project change generation when ITEMS were fetched, or nil for
-TICK if they were never fetched."
-  expanded tick items generation)
+TICK if they were never fetched.  BACKEND is the xref backend of the source
+buffer that provided ITEMS: if another backend becomes active later on, ITEMS
+are stale.  This particular happens on larger project, where startup of the
+LSP server takes awhile and the TOC starts with using the simple xref backend."
+  expanded tick items generation backend)
 
 
 (defvar-local f90-ts-toc--refs nil
@@ -2338,6 +2381,13 @@ referenceable, since their marker does not sit on an identifier."
                  (equal name "abstract")))))
 
 
+(defun f90-ts-toc--refs-backend (&optional src)
+  "Return the xref backend currently active in SRC (default the source buffer)."
+  (let ((buf (or src f90-ts-toc--buffer-source)))
+    (and (buffer-live-p buf)
+         (with-current-buffer buf (xref-find-backend)))))
+
+
 (defun f90-ts-toc--refs-table ()
   "Return the refs hash table stored in the source buffer, or nil."
   (and (buffer-live-p f90-ts-toc--buffer-source)
@@ -2389,7 +2439,8 @@ toc buffer as current buffer."
                 :items      items
                 :generation (or generation
                                 (f90-ts-toc--project-generation
-                                 (f90-ts-toc--project-key src))))
+                                 (f90-ts-toc--project-key src)))
+                :backend    (xref-find-backend))
                f90-ts-toc--refs))))
 
 
@@ -2407,7 +2458,9 @@ with a tick exists, including the empty-result case) and either the
 source buffer was modified since then (the declaration may have moved),
 or the project change generation advanced since then (an edit in any
 buffer of the same project may have shifted a reference line or added a
-new one), see `f90-ts-toc--project-generation'."
+new one), see `f90-ts-toc--project-generation', or the xref backend of the
+source buffer is another one than the one which provided the items (like if
+eglot connected only after references were fetched from a simpler backend)."
   (and key
        (let ((state (f90-ts-toc--refs-state key)))
          (and state
@@ -2418,7 +2471,9 @@ new one), see `f90-ts-toc--project-generation'."
                   (not (eql (f90-ts-toc-refs-state-generation state)
                             (f90-ts-toc--project-generation
                              (f90-ts-toc--project-key
-                              f90-ts-toc--buffer-source)))))))))
+                              f90-ts-toc--buffer-source))))
+                  (not (eq (f90-ts-toc-refs-state-backend state)
+                           (f90-ts-toc--refs-backend))))))))
 
 
 (defun f90-ts-toc--refs-indicator (key)
@@ -2464,25 +2519,54 @@ references are stale."
     (concat line part)))
 
 
+(defvar f90-ts-toc--loc-info-cache (make-hash-table :test #'eq :weakness 'key)
+  "Maps xref locations to their (FILE LINE COLUMN) via a hash-table.
+See `f90-ts-toc--refs-loc-info'.")
+
+
+(defun f90-ts-toc--refs-loc-info (loc)
+  "Return (FILE LINE COLUMN) of the xref location LOC.
+Any element can be nil.  File locations are read directly.  Other kinds of
+locations, as made by simple backends which refer to buffers, have no file and
+line slots, so they are resolved through their marker, which is cheap for a live
+buffer.  The result is cached, since it is needed several times per item."
+  (or (gethash loc f90-ts-toc--loc-info-cache)
+      (puthash
+       loc
+       (if (cl-typep loc 'xref-file-location)
+           (list (xref-file-location-file loc)
+                 (xref-file-location-line loc)
+                 (xref-file-location-column loc))
+         (let ((m (ignore-errors (xref-location-marker loc))))
+           (if (and (markerp m)
+                    (marker-position m)
+                    (buffer-live-p (marker-buffer m)))
+               (with-current-buffer (marker-buffer m)
+                 (save-restriction
+                   (widen)
+                   (save-excursion
+                     (goto-char m)
+                     (list (buffer-file-name)
+                           (line-number-at-pos)
+                           (current-column)))))
+             (list nil (ignore-errors (xref-location-line loc)) nil))))
+       f90-ts-toc--loc-info-cache)))
+
+
 (defun f90-ts-toc--refs-file (loc)
   "Return the file name of xref location LOC, or nil."
-  (and (fboundp 'xref-file-location-file)
-       (cl-typep loc 'xref-file-location)
-       (xref-file-location-file loc)))
+  (nth 0 (f90-ts-toc--refs-loc-info loc)))
 
 
 (defun f90-ts-toc--refs-line (loc)
   "Return the line number of xref location LOC, or 0 if it has none."
-  (or (and (cl-typep loc 'xref-file-location)
-           (xref-file-location-line loc))
+  (or (nth 1 (f90-ts-toc--refs-loc-info loc))
       0))
 
 
 (defun f90-ts-toc--refs-column (loc)
   "Return the column of xref location LOC, or 0 if it has none."
-  (or (and (fboundp 'xref-file-location-column)
-           (cl-typep loc 'xref-file-location)
-           (xref-file-location-column loc))
+  (or (nth 2 (f90-ts-toc--refs-loc-info loc))
       0))
 
 
@@ -2504,7 +2588,11 @@ A and B are cons cells of the form (NAME . SIZE)."
           (f90-ts-toc-buffer-node-kind n))
          best
        (let* ((span (f90-ts-toc-buffer-node-span n))
+              ;; in the toc context, references should refer to structures,
+              ;; so the structure they are appear in is determined instead
               (size (and span
+                         (not (f90-ts-toc--non-struct-kind-p
+                               (f90-ts-toc-buffer-node-kind n)))
                          (<= (car span) pos)
                          (<= pos (cdr span))
                          (- (cdr span) (car span))))
@@ -2524,7 +2612,9 @@ A and B are cons cells of the form (NAME . SIZE)."
 (defun f90-ts-toc--refs-enclosing-pos (nodes pos)
   "Return the name of the innermost node in NODES whose span encloses POS.
 Return nil if no such node exists.  Nodes hidden by the display options
-are skipped, since the innermost visible structure gives the label we want."
+are skipped, since the innermost visible structure gives the label we want.
+Entries made from a single statement, like variables, are skipped as well: a
+reference in the declaration of a dummy argument belongs to the procedure."
   (car (f90-ts-toc--refs-enclosing-pos-aux nodes pos)))
 
 
@@ -2547,55 +2637,106 @@ Return nil if LINE is zero or no node encloses it."
       (f90-ts-toc--refs-enclosing-pos nodes pos))))
 
 
-(defun f90-ts-toc--refs-render-text (item nodes src depth)
-  "Return the display text for the reference ITEM.
-References in the source buffer SRC are labelled \"in NAME :LINE\" with
-the innermost enclosing entry of NODES and the source line, so several
-references in one procedure are distinguishable; references in other files are
-prefixed with \"FILE:LINE:\" so their origin is visible (instead of only the
-summary line).  The text is truncated to the available width."
+(defun f90-ts-toc--refs-internal-p (item src)
+  "Return non-nil if the xref-item ITEM refers to a position in buffer SRC."
+  (let ((file     (f90-ts-toc--refs-file (xref-item-location item)))
+        (src-file (buffer-file-name src)))
+    (and file src-file (file-equal-p file src-file))))
+
+
+(defun f90-ts-toc--refs-description (item src)
+  "Return a one line description of the xref-item ITEM, relative to SRC.
+It has the form \"FILE:LINE: SUMMARY\" for references in other files and
+\"line LINE: SUMMARY\" for references in the buffer SRC.  This is the
+information which the reference lines leave out, see
+`f90-ts-toc--refs-render-text'.  It is shown as tooltip and by eldoc."
   (let* ((loc      (xref-item-location item))
-         (src-file (buffer-file-name src))
          (file     (f90-ts-toc--refs-file loc))
          (line     (f90-ts-toc--refs-line loc))
-         (avail    (and f90-ts-toc--render-width
-                        (max 10 (- f90-ts-toc--render-width (* depth 2)))))
-         (limit    (or avail 40))
-         (summary  (or (xref-item-summary item) "")))
+         (internal (f90-ts-toc--refs-internal-p item src))
+         (summary  (string-trim (or (xref-item-summary item) "")))
+         (where    (cond (internal    (and (> line 0) (format "line %d" line)))
+                         ((null file) nil)
+                         ((> line 0)  (format "%s:%d"
+                                              (abbreviate-file-name file) line))
+                         (t           (abbreviate-file-name file)))))
+    (mapconcat #'identity
+               (seq-remove #'string-empty-p (list (or where "") summary))
+               ": ")))
+
+
+(defun f90-ts-toc--ref-arrow (prefix)
+  "Return PREFIX marked as the arrow of a reference line.
+The mark is the property `f90-ts-toc-ref-arrow', which `f90-ts-toc--ref-line'
+uses to draw the arrow in `f90-ts-toc-ref-face' only."
+  (propertize prefix 'f90-ts-toc-ref-arrow t))
+
+
+(defun f90-ts-toc--refs-render-text (item nodes src depth)
+  "Return the display text for the reference ITEM.
+References in the source buffer SRC are labelled \"L> NAME\" (see
+`f90-ts-toc-ref-internal-prefix') with the innermost enclosing entry of NODES,
+falling back to the summary if there is none.  References in other files are
+labelled \"L>> FILE:LINE\" (see `f90-ts-toc-ref-external-prefix'), with FILE
+without its directory.  The summary and the line number of internal
+references are not part of the text, see `f90-ts-toc--refs-description'.
+The text is truncated to the available width at DEPTH."
+  (let* ((loc   (xref-item-location item))
+         (file  (f90-ts-toc--refs-file loc))
+         (line  (f90-ts-toc--refs-line loc))
+         (avail (and f90-ts-toc--render-width
+                     (max 10 (- f90-ts-toc--render-width (* depth 2)))))
+         (limit (or avail 40)))
     (truncate-string-to-width
-     (if (and file src-file (file-equal-p file src-file))
+     (if (f90-ts-toc--refs-internal-p item src)
          (let ((enc (f90-ts-toc--refs-enclosing
                      nodes src line (f90-ts-toc--refs-column loc))))
            (if (and enc (not (string-empty-p enc)))
-               (if (> line 0)
-                   (format "in %s :%d" enc line)
-                 (format "in %s" enc))
-             summary))
-       (if (and file (> line 0))
-           (format "%s:%d: %s"
-                   (file-name-nondirectory file) line summary)
-         summary))
+               (concat (f90-ts-toc--ref-arrow f90-ts-toc-ref-internal-prefix)
+                       " " enc)
+             (string-trim (or (xref-item-summary item) ""))))
+       (cond
+        ((and file (> line 0))
+         (format "%s %s:%d"
+                 (f90-ts-toc--ref-arrow f90-ts-toc-ref-external-prefix)
+                 (file-name-nondirectory file) line))
+        (file (format "%s %s"
+                      (f90-ts-toc--ref-arrow f90-ts-toc-ref-external-prefix)
+                      (file-name-nondirectory file)))
+        (t    (string-trim (or (xref-item-summary item) "")))))
      limit)))
 
 
-(defun f90-ts-toc--ref-line (owner-path depth text face dimmed help
-                                        &optional item)
+(defun f90-ts-toc--ref-line (owner-path depth text face dimmed help item)
   "Return a reference line of the entry OWNER-PATH at DEPTH, without newline.
 TEXT is shown indented by DEPTH, in FACE, with the tooltip HELP.  DIMMED is
-non-nil if the filter dims the owner entry.  If the xref-item ITEM is given, the
-line shows that reference, is highlighted by the mouse and carries ITEM as
-`f90-ts-toc-ref'; without ITEM it is a placeholder.  The line has no marker, see
+non-nil if the filter dims the owner entry.  The xref-item ITEM is highlighted
+by the mouse and carries ITEM as `f90-ts-toc-ref'.  The line has no marker, see
 `f90-ts-toc--buffer-render-refs'.  This only builds the string."
-  (apply #'propertize
-         (concat (make-string (* depth 2) ?\s) text)
-         'f90-ts-toc-key     owner-path
-         'f90-ts-toc-depth   depth
-         'f90-ts-toc-nomatch dimmed
-         'face               face
-         'help-echo          help
-         (and item
-              (list 'f90-ts-toc-ref item
-                    'mouse-face     'highlight))))
+  (let ((line (apply #'propertize
+                     (concat (make-string (* depth 2) ?\s) text)
+                     'f90-ts-toc-key     owner-path
+                     'f90-ts-toc-depth   depth
+                     'f90-ts-toc-nomatch dimmed
+                     'face               face
+                     'help-echo          help
+                     (list 'f90-ts-toc-ref item
+                           'mouse-face     'highlight)))
+        ;; the arrow uses the plain ref face, so that for example a slant of
+        ;; the external face does not distort it; dimming faces stay
+        (arrow-face (if (memq face '(f90-ts-toc-ref-internal-face
+                                     f90-ts-toc-ref-external-face))
+                        'f90-ts-toc-ref-face
+                      face))
+        (pos 0))
+    (while-let ((beg (text-property-any pos (length line)
+                                        'f90-ts-toc-ref-arrow t line)))
+      (let ((end (or (next-single-property-change
+                      beg 'f90-ts-toc-ref-arrow line)
+                     (length line))))
+        (put-text-property beg end 'face arrow-face line)
+        (setq pos end)))
+    line))
 
 
 (defun f90-ts-toc--buffer-render-refs (owner-path depth owner-dimmed)
@@ -2607,8 +2748,7 @@ are stale, the lines are dimmed with `f90-ts-toc-dimmed-face'.  Reference lines
 do not carry `f90-ts-toc-marker', so they are not entries: they are not
 associated with a source position, they are not confined on their own (they
 inherit the confinement of the entry above), and the entry commands signal
-\"No node on this line\" on them.  If the entry was expanded but has no
-references, a placeholder line is shown, which is dimmed like the references."
+\"No node on this line\" on them."
   (when-let* ((state (f90-ts-toc--refs-state owner-path))
               ((f90-ts-toc-refs-state-expanded state))
               (src   f90-ts-toc--buffer-source)
@@ -2616,25 +2756,23 @@ references, a placeholder line is shown, which is dimmed like the references."
     (let* ((items (f90-ts-toc-refs-state-items state))
            (stale (f90-ts-toc--refs-stale-p owner-path))
            (nodes f90-ts-toc--buffer-nodes)
-           (face  (cond (stale        'f90-ts-toc-dimmed-face)
-                        (owner-dimmed 'f90-ts-toc-filter-dimmed-face)
-                        (t            'f90-ts-toc-ref-face)))
+           (face-for
+            (lambda (item)
+              (cond (stale        'f90-ts-toc-dimmed-face)
+                    (owner-dimmed 'f90-ts-toc-filter-dimmed-face)
+                    ((f90-ts-toc--refs-internal-p item src)
+                     'f90-ts-toc-ref-internal-face)
+                    (t            'f90-ts-toc-ref-external-face))))
            (lines
-            (if items
-                (mapcar
-                 (lambda (item)
-                   (f90-ts-toc--ref-line
-                    owner-path depth
-                    (f90-ts-toc--refs-render-text item nodes src depth)
-                    face owner-dimmed
-                    (or (xref-item-summary item) "")
-                    item))
-                 items)
-              ;; expanded but no references: a placeholder so the expansion is
-              ;; visible
-              (list (f90-ts-toc--ref-line
-                     owner-path depth "no references"
-                     face owner-dimmed "No references found")))))
+            (mapcar
+             (lambda (item)
+               (f90-ts-toc--ref-line
+                owner-path depth
+                (f90-ts-toc--refs-render-text item nodes src depth)
+                (funcall face-for item) owner-dimmed
+                (f90-ts-toc--refs-description item src)
+                item))
+             items)))
       (insert (mapconcat (lambda (line) (concat line "\n")) lines)))))
 
 
@@ -2695,13 +2833,20 @@ and killed by `f90-ts-toc--call-with-scratch-cache'."
             buf)))))))
 
 
-(defun f90-ts-toc--use-statement-p (item)
-  "Return non-nil if ITEM refers to a use statement import.
-The file of ITEM is not visited: see `f90-ts-toc--parsed-buffer'."
+(defun f90-ts-toc--ref-statement-p (item pred)
+  "Return non-nil if the line of reference ITEM lies in a node satisfying PRED.
+PRED is called with the leaf node at the first non-blank character of the line
+and each of its ancestors.  The first non-blank character is used because
+`treesit-node-at' returns the node before point in leading whitespace, which
+is the previous line.  The file of ITEM is not visited: see
+`f90-ts-toc--parsed-buffer'."
   (let* ((loc (xref-item-location item))
          (file (f90-ts-toc--refs-file loc))
-         (line (and file (xref-file-location-line loc)))
-         (buf  (and line (f90-ts-toc--parsed-buffer file))))
+         (line (and file
+                    (f90-ts-toc--refs-line loc)))
+         (buf  (and line
+                    (> line 0)
+                    (f90-ts-toc--parsed-buffer file))))
     (when buf
       (with-current-buffer buf
         (save-excursion
@@ -2709,13 +2854,27 @@ The file of ITEM is not visited: see `f90-ts-toc--parsed-buffer'."
             (widen)
             (goto-char (point-min))
             (forward-line (1- line))
+            (back-to-indentation)
             (let ((node (treesit-node-at (point))))
               (and node
-                   (treesit-parent-until
-                    node
-                    (lambda (n)
-                      (f90-ts--node-type-p n "use_statement"))
-                    t)))))))))
+                   (treesit-parent-until node pred t)))))))))
+
+
+(defun f90-ts-toc--use-statement-p (item)
+  "Return non-nil if ITEM refers to a use statement import."
+  (f90-ts-toc--ref-statement-p
+   item
+   (lambda (n) (f90-ts--node-type-p n "use_statement"))))
+
+
+(defun f90-ts-toc--end-statement-p (item)
+  "Return non-nil if ITEM lies in an end statement.
+Examples are `end subroutine s' and `end type t', which repeat the name of
+the declaration and are no real references."
+  (f90-ts-toc--ref-statement-p
+   item
+   (lambda (n)
+     (string-match-p "\\`end_.*_statement\\'" (treesit-node-type n)))))
 
 
 (defun f90-ts-toc--ref-valid-p (item entry-line src-file)
@@ -2723,35 +2882,34 @@ The file of ITEM is not visited: see `f90-ts-toc--parsed-buffer'."
 
 ENTRY-LINE and SRC-FILE identify the declaration to exclude."
   (let* ((loc (xref-item-location item))
-         (line (xref-location-line loc))
+         (line (f90-ts-toc--refs-line loc))
          (file (f90-ts-toc--refs-file loc)))
-    (and (not (and line
+    (and (not (and (> line 0)
                    (= line entry-line)
                    (or (null src-file)
                        (null file)
                        (file-equal-p file src-file))))
-         (not (f90-ts-toc--use-statement-p item)))))
+         (not (f90-ts-toc--use-statement-p item))
+         (not (f90-ts-toc--end-statement-p item)))))
 
 
 (defun f90-ts-toc--ref-lessp (ref-a ref-b)
   "Return non-nil if reference REF-A should precede reference REF-B."
   (let* ((loc-a (xref-item-location ref-a))
          (loc-b (xref-item-location ref-b))
-         (group-a (xref-location-group loc-a))
-         (group-b (xref-location-group loc-b))
-         (line-a (xref-location-line loc-a))
-         (line-b (xref-location-line loc-b)))
+         (group-a (or (xref-location-group loc-a) ""))
+         (group-b (or (xref-location-group loc-b) ""))
+         (line-a (f90-ts-toc--refs-line loc-a))
+         (line-b (f90-ts-toc--refs-line loc-b)))
     (or (string-lessp group-a group-b)
         (and (string-equal group-a group-b)
-             line-a
-             line-b
              (< line-a line-b)))))
 
 
 (defun f90-ts-toc--refs-collect (backend id entry-line &optional src-file)
   "Return filtered, sorted xref-items referencing ID under BACKEND.
-Drop the declaration itself and use statement lines.
-Sort by `xref-location-group' and `xref-location-line'."
+Drop the declaration itself, end statement and use statement lines.
+Sort by `xref-location-group' and the line, see `f90-ts-toc--refs-line'."
   (let ((items (xref-backend-references backend id)))
     (seq-sort
      #'f90-ts-toc--ref-lessp
@@ -2766,9 +2924,11 @@ Sort by `xref-location-group' and `xref-location-line'."
 (defun f90-ts-toc--refs-fetch (marker)
   "Return xref-items referencing the identifier at MARKER.
 Widens the source buffer first (the panel may have narrowed it),
-refuses to run under the etags backend, then delegates to
-`f90-ts-toc--refs-collect' for filtering and sorting."
-  (let ((src-buf (marker-buffer marker)))
+refuses to run under the etags backend.
+Reference collecting, filtering and sorting is done by
+`f90-ts-toc--refs-collect'."
+  (let ((src-buf (marker-buffer marker))
+        (inhibit-redisplay t))
     (with-current-buffer src-buf
       (save-restriction
         (widen)
@@ -2776,13 +2936,11 @@ refuses to run under the etags backend, then delegates to
           (goto-char marker)
           (let ((backend (xref-find-backend)))
             (when (eq backend 'etags)
-              (user-error "No xref backend (eglot not running?)"))
-            (with-temp-message "Finding references..."
-              (redisplay)
-              (let ((id (or (xref-backend-identifier-at-point backend)
-                            (user-error "No identifier at entry"))))
-                (f90-ts-toc--refs-collect backend id (line-number-at-pos)
-                                          (buffer-file-name))))))))))
+              (user-error "No xref backend (etags not supported)"))
+            (let ((id (or (xref-backend-identifier-at-point backend)
+                          (user-error "No identifier at entry"))))
+              (f90-ts-toc--refs-collect backend id (line-number-at-pos)
+                                        (buffer-file-name)))))))))
 
 
 (defun f90-ts-toc--refs-find-key (key)
@@ -3032,6 +3190,41 @@ Return (KEY . MARKER), or nil if no such entry exists."
           (f90-ts-toc--line-get line 'f90-ts-toc-marker))))
 
 
+(defvar-local f90-ts-toc--busy-overlay nil
+  "Overlay showing the star of `f90-ts-toc--buffer-show-busy', or nil.")
+
+
+(defun f90-ts-toc--refs-busy-p ()
+  "Return non-nil while the lazy reference refresh cycle is running.
+That is, from the moment stale expanded references are found until the last of
+them is fetched, see `f90-ts-toc--refs-schedule-refresh-if-stale'."
+  (timerp f90-ts-toc--refs-refresh-timer))
+
+
+(defun f90-ts-toc--buffer-show-busy ()
+  "Show or hide the star at the end of the first line of the toc buffer.
+The star is shown if `f90-ts-toc--refs-busy-p' holds, so one sees that the
+references are updated and the lists below may still change.  It is an overlay
+and not buffer text, so it needs no rendering and the layout of the header does
+not depend on it.  It is set again after every render, since erasing the buffer
+collapses it.  If the name of the source buffer fills the whole panel width, the
+star may be clipped.  Must be called with the toc buffer as current buffer."
+  (when (overlayp f90-ts-toc--busy-overlay)
+    (delete-overlay f90-ts-toc--busy-overlay))
+  (setq f90-ts-toc--busy-overlay nil)
+  (when (and (f90-ts-toc--refs-busy-p)
+             (> (point-max) (point-min)))
+    (let* ((eol (save-excursion
+                  (goto-char (point-min))
+                  (line-end-position)))
+           (ov  (make-overlay (point-min) eol nil t)))
+      (overlay-put ov 'after-string
+                   (propertize "*"
+                               'face      'f90-ts-toc-busy-face
+                               'help-echo "References are being updated"))
+      (setq f90-ts-toc--busy-overlay ov))))
+
+
 (defun f90-ts-toc--refs-refresh-finish ()
   "End the lazy ref refresh cycle.
 Clear the timer and the list of the keys refreshed in this cycle, so the panel
@@ -3040,7 +3233,8 @@ see `f90-ts-toc--refs-schedule-refresh-if-stale'.  This does not cancel a
 pending timer.  Must be called with the toc buffer as current buffer, since the
 list is buffer-local."
   (setq f90-ts-toc--refs-refresh-timer nil
-        f90-ts-toc--refs-refresh-seen  nil))
+        f90-ts-toc--refs-refresh-seen  nil)
+  (f90-ts-toc--buffer-show-busy))
 
 
 (defun f90-ts-toc--refs-refresh-step ()
@@ -3108,7 +3302,8 @@ buffer as current buffer."
                   f90-ts-toc--refs-refresh-seen))
         (setq f90-ts-toc--refs-refresh-timer
               (run-with-idle-timer f90-ts-toc-refs-refresh-delay nil
-                                   #'f90-ts-toc--refs-refresh-step))))))
+                                   #'f90-ts-toc--refs-refresh-step))
+        (f90-ts-toc--buffer-show-busy)))))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -3692,7 +3887,8 @@ key typed into the filter."
 
 
 (defun f90-ts-toc-buffer-refresh ()
-  "Rebuild the toc buffer from the source buffer."
+  "Rebuild the toc buffer from the source buffer.
+All cached references become stale, and the expanded ones are fetched again."
   (interactive)
   (let ((src (or f90-ts-toc--buffer-source
                  (user-error "Not linked to a F90-TS source buffer"))))
@@ -3701,7 +3897,11 @@ key typed into the filter."
     ;; invalidate the shared cache
     (with-current-buffer src
       (setq f90-ts-toc--tree-cache-root nil))
-    (f90-ts-toc--buffer-rerender)))
+    ;; stale references are refetched lazily, see
+    ;; `f90-ts-toc--refs-schedule-refresh-if-stale'
+    (f90-ts-toc--project-changed (f90-ts-toc--project-key src))
+    (f90-ts-toc--buffer-rerender)
+    (f90-ts-toc--refs-schedule-refresh-if-stale)))
 
 
 (defun f90-ts-toc-buffer-toggle-variables ()
@@ -4068,6 +4268,9 @@ outlive the panel."
   (when (timerp f90-ts-toc--refs-refresh-timer)
     (cancel-timer f90-ts-toc--refs-refresh-timer))
   (setq f90-ts-toc--refs-refresh-timer nil)
+  (when-let* ((toc-buf (get-buffer f90-ts-toc--buffer-name)))
+    (with-current-buffer toc-buf
+      (f90-ts-toc--buffer-show-busy)))
   (f90-ts-toc--refs-close-peek-window))
 
 
@@ -4219,10 +4422,12 @@ does not move, unless the source buffer was switched or rebuilt."
            (in-panel (eq (window-buffer (selected-window)) toc-buf))
            (changed  (f90-ts-toc--refresh-from-source toc-buf buf)))
       ;; lazily refetch stale expanded reference lists, e.g. after another
-      ;; buffer hosting a reference was edited, or after switching back to a
-      ;; source whose references were fetched earlier
-      (when (and (not in-panel)
-                 (buffer-live-p buf))
+      ;; buffer hosting a reference was edited, after switching back to a
+      ;; source whose references were fetched earlier, or after the xref
+      ;; backend changed (like eglot connected)
+      ;; TODO: do we need in-panel check?
+      ;;(when (and (not in-panel) (buffer-live-p buf))
+      (when (buffer-live-p buf)
         (with-current-buffer toc-buf
           (f90-ts-toc--refs-schedule-refresh-if-stale)))
       (when (f90-ts-toc--sync-needed-p toc-buf pos changed in-panel)
@@ -4234,6 +4439,20 @@ does not move, unless the source buffer was switched or rebuilt."
   (f90-ts-toc--clear-killed-source toc-buf)
   (f90-ts-toc--rerender-if-width-stale toc-buf)
   (f90-ts-toc--follow-window toc-buf))
+
+
+(defun f90-ts-toc--eldoc (callback &rest _)
+  "Eldoc function of the toc buffer: describe the reference on the current line.
+CALLBACK is called with the description of the reference, see
+`f90-ts-toc--refs-description'.  Return nil on lines which are no references,
+so that eldoc stays quiet there."
+  (when-let* ((item (get-text-property (line-beginning-position)
+                                       'f90-ts-toc-ref))
+              (src  f90-ts-toc--buffer-source)
+              ((buffer-live-p src)))
+    (funcall callback (f90-ts-toc--refs-description item src)
+             :thing "reference")
+    t))
 
 
 (defun f90-ts-toc--tick ()
@@ -4258,6 +4477,9 @@ up on its own.  The timer cancels itself once the toc buffer is gone."
 (define-derived-mode f90-ts-toc-mode special-mode "F90-TS-TOC"
   "Major mode for the F90-TS TOC side panel."
   (setq truncate-lines t)
+  ;; summary of the reference at point in the echo area
+  (add-hook 'eldoc-documentation-functions #'f90-ts-toc--eldoc nil t)
+  (eldoc-mode 1)
   ;; keep the highlight in the panel while it is not the selected window
   (setq-local hl-line-sticky-flag t)
   ;; no highlight of an entry while the in between mark stands for point
