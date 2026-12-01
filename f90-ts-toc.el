@@ -226,6 +226,14 @@ inherit from it."
   :group 'f90-ts-toc)
 
 
+(defcustom f90-ts-toc-indent 1
+  "Number of columns the toc buffer indents each level of the tree.
+It applies to entries and to their reference lines.  The panel picks up a new
+value the next time it is rendered, for example by refreshing it."
+  :type  'natnum
+  :group 'f90-ts-toc)
+
+
 (defcustom f90-ts-toc-ref-internal-prefix "\u2192"
   "Prefix of reference lines in the source buffer of the toc buffer.
 It is followed by the name of the enclosing entry."
@@ -1767,6 +1775,11 @@ Bound once per render by `f90-ts-toc--buffer-render' and read by
 `f90-ts-toc--buffer-render-nodes' so that the backend is queried only once.")
 
 
+(defun f90-ts-toc--indent-width (depth)
+  "Return the number of columns of indentation at DEPTH."
+  (* depth f90-ts-toc-indent))
+
+
 (defun f90-ts-toc--tail-to-width (string width)
   "Return the longest tail of STRING with display width at most WIDTH."
   (cl-loop
@@ -2088,7 +2101,7 @@ in the name are highlighted."
                    label name
                    (and f90-ts-toc--render-width
                         (- f90-ts-toc--render-width
-                           (* depth 2)
+                           (f90-ts-toc--indent-width depth)
                            reserve))))
                  (f90-ts-toc-buffer-node-face node))))
     (when (and f90-ts-toc--render-highlight
@@ -2119,7 +2132,7 @@ reference expansion is available for NODE.  This only builds the string, see
                       (1+ (string-width indicator))
                     0))
          (line (propertize
-                (concat (make-string (* depth 2) ?\s)
+                (concat (make-string (f90-ts-toc--indent-width depth) ?\s)
                         (f90-ts-toc--buffer-node-text node depth reserve))
                 'f90-ts-toc-marker  (f90-ts-toc-buffer-node-marker node)
                 'f90-ts-toc-kind    kind
@@ -2826,7 +2839,8 @@ The text is truncated to the available width at DEPTH."
          (file  (f90-ts-toc--refs-file loc))
          (line  (f90-ts-toc--refs-line loc))
          (avail (and f90-ts-toc--render-width
-                     (max 10 (- f90-ts-toc--render-width (* depth 2)))))
+                     (max 10 (- f90-ts-toc--render-width
+                                (f90-ts-toc--indent-width depth)))))
          (limit (or avail 40)))
     (truncate-string-to-width
      (if (f90-ts-toc--refs-internal-p item src)
@@ -2855,7 +2869,9 @@ non-nil if the filter dims the owner entry.  The xref-item ITEM is highlighted
 by the mouse and carries ITEM as `f90-ts-toc-ref'.  The line has no marker, see
 `f90-ts-toc--buffer-render-refs'.  This only builds the string."
   (let ((line (apply #'propertize
-                     (concat (make-string (* depth 2) ?\s) text)
+                     (concat (make-string (f90-ts-toc--indent-width depth)
+                                          ?\s)
+                             text)
                      'f90-ts-toc-key     owner-path
                      'f90-ts-toc-depth   depth
                      'f90-ts-toc-nomatch dimmed
