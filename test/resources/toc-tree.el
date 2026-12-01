@@ -1,4 +1,4 @@
-;;; toc-tests-tree.el --- Tree and query tests for the toc of f90-ts-mode -*- lexical-binding: t; -*-
+;;; toc-tree.el --- Tree and query tests for the toc of f90-ts-mode -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2025-2026 Martin Stein
 
@@ -20,7 +20,7 @@
 ;; the cache of the query specifications, pairing of captures, the key of an
 ;; entity, the `contains' position and the entries of a struct node.  The
 ;; functions do not depend on the display options, so the tests do not use the
-;; toc buffer.  The complete tree is checked in toc-tests-display.el.
+;; toc buffer.  The complete tree is checked in toc-display.el.
 ;;
 ;; The Fortran grammar is assumed to be available.
 
@@ -360,6 +360,6 @@ end module
           (should-not (f90-ts-toc-entry-contains entry)))))))
 
 
-(provide 'toc-tests-tree)
+(provide 'toc-tree)
 
-;;; toc-tests-tree.el ends here
+;;; toc-tree.el ends here

@@ -1,4 +1,4 @@
-;;; toc-tests-common.el --- Shared mocks and helpers for the toc tests of f90-ts-mode -*- lexical-binding: t; -*-
+;;; toc-common.el --- Shared mocks and helpers for the toc tests of f90-ts-mode -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2025-2026 Martin Stein
 
@@ -14,9 +14,9 @@
 ;; The Fortran grammar is assumed to be available: the toc tests only run if the
 ;; parsers are, which is checked separately.
 ;;
-;; Library for the resource files `toc-tests-display.el', `toc-tests-navigation.el',
-;; `toc-tests-nodes.el' and `toc-tests-refs.el'.  It holds the mock tree, the
-;; macros `f90-ts-mode-test--toc-with-options', `-with-sources', `-with-text'
+;; Library for various resource files like `toc-display.el', `toc-nodes.el',
+;; and others prefixed with `toc-'.  It holds the mock tree, the macros
+;; `f90-ts-mode-test--toc-with-options', `-with-sources', `-with-text'
 ;; and `-with-real' and the helpers for reading the toc
 ;; buffer.  It defines no subtests and is not registered itself.
 
@@ -73,21 +73,29 @@ There is a test which checks that the parser tree and the mock tree are equal.")
 
 (defconst f90-ts-mode-test--toc-text-tree
   `(nil ((,(make-f90-ts-toc-entry
-            :key "module" :name "m" :pos 8 :contains 28 :span '(1 . 133)))
+            :key "module" :name "m" :pos 8 :contains 28
+             :span '(1 . 133) :trimmed '(1 . 133)))
          ((,(make-f90-ts-toc-entry
-             :key "variable_declaration" :name "a" :pos 23 :span '(12 . 27))
+             :key "variable_declaration" :name "a" :pos 23
+             :span '(12 . 27) :trimmed '(12 . 27))
            ,(make-f90-ts-toc-entry
-             :key "variable_declaration" :name "b" :pos 26 :span '(12 . 27))))
+             :key "variable_declaration" :name "b" :pos 26
+             :span '(12 . 27) :trimmed '(12 . 27))))
          ((,(make-f90-ts-toc-entry
-             :key "subroutine" :name "s" :pos 50 :span '(39 . 92)))
+             :key "subroutine" :name "s" :pos 50
+             :span '(37 . 92) :trimmed '(39 . 92)))
           ((,(make-f90-ts-toc-entry
-              :key "variable_declaration" :name "x" :pos 64 :span '(56 . 65)))))
+              :key "variable_declaration" :name "x" :pos 64
+              :span '(56 . 65) :trimmed '(56 . 65)))))
          ((,(make-f90-ts-toc-entry
-             :key "function" :name "f" :pos 104 :span '(95 . 122))))))
+             :key "function" :name "f" :pos 104
+             :span '(93 . 122) :trimmed '(95 . 122))))))
   "Sparse toc tree of `f90-ts-mode-test--toc-text', built by the real grammar.
 A sparse node is (ENTRIES . CHILDREN), the root has no entries.  An entry is
 an `f90-ts-toc-entry' struct, see `f90-ts-toc--tree-node-table'.
-Keys are strings, as for the real queries.  The test
+The span of a structure starts and ends at line bounds, its trimmed span does
+not, see `f90-ts--node-span-line-bounds'.  Keys are strings, as for the real
+queries.  The test
 `f90-ts-mode-test--toc--real-tree-text' checks that this is the real tree.")
 
 
@@ -106,7 +114,8 @@ For tests which change the source text before the tree is built."
       ((shift (pos)
          (and pos (+ pos offset)))
        (entry (e)
-         (let ((span (f90-ts-toc-entry-span e)))
+         (let ((span    (f90-ts-toc-entry-span e))
+               (trimmed (f90-ts-toc-entry-trimmed e)))
            (make-f90-ts-toc-entry
             :key (f90-ts-toc-entry-key e)
             :name (f90-ts-toc-entry-name e)
@@ -114,6 +123,8 @@ For tests which change the source text before the tree is built."
             :contains (shift (f90-ts-toc-entry-contains e))
             :span (and span (cons (shift (car span))
                                   (shift (cdr span))))
+            :trimmed (and trimmed (cons (shift (car trimmed))
+                                        (shift (cdr trimmed))))
             :doc-beg (shift (f90-ts-toc-entry-doc-beg e)))))
        (node (n)
          (cons (mapcar #'entry (car n)) (mapcar #'node (cdr n)))))
@@ -164,7 +175,14 @@ user's customization."
           (f90-ts-toc-show-refs                    nil)
           (f90-ts-toc-refs-function                #'f90-ts-toc--refs-fetch)
           (f90-ts-toc-refs-refresh-delay           0.3)
+          (f90-ts-toc-ref-internal-prefix          "\u2192") ; →
+          (f90-ts-toc-ref-external-prefix          "\u21b3") ; ↳
           (f90-ts-toc-project-function             nil)
+          (f90-ts-toc-use-jump-registers           t)
+          (f90-ts-toc-jump-register-chars          nil)
+          (f90-ts-toc-preview-saves-position       nil)
+          (f90-ts-toc--jump-register-next          0)
+          (register-alist                          nil) ; global registers mapping
           (f90-ts-toc-project-description-function #'f90-ts-toc--project-description)
           (f90-ts-toc--project-generations         (make-hash-table :test #'equal))
           (f90-ts-toc--project-buffers             (make-hash-table :test #'equal))
@@ -392,6 +410,6 @@ TEXT is parsed in a temporary `f90-ts-mode' buffer, the tree is the one of
       (f90-ts-toc--tree-build))))
 
 
-(provide 'toc-tests-common)
+(provide 'toc-common)
 
-;;; toc-tests-common.el ends here
+;;; toc-common.el ends here

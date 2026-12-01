@@ -1,4 +1,4 @@
-;;; toc-tests-nodes.el --- Node operation tests for the toc buffer of f90-ts-mode -*- lexical-binding: t; -*-
+;;; toc-nodes.el --- Node operation tests for the toc buffer of f90-ts-mode -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2025-2026 Martin Stein
 
@@ -28,7 +28,7 @@
 (require 'f90-ts-mode)
 (require 'f90-ts-mode-test)
 (require 'f90-ts-toc)
-(require 'toc-tests-common)
+(require 'toc-common)
 
 
 ;;;-----------------------------------------------------------------------------
@@ -151,22 +151,27 @@ end module
 
 (defconst f90-ts-mode-test--toc-doc-text-tree
   `(nil ((,(make-f90-ts-toc-entry :key "module" :name "m"
-                                  :pos 49 :contains 240 :span '(42 . 435) :doc-beg 24))
+                                  :pos 49 :contains 240 :span '(42 . 435) :trimmed '(42 . 435)
+                                  :doc-beg 24))
          ((,(make-f90-ts-toc-entry :key "derived_type_definition" :name "t"
-                                   :pos 76 :span '(71 . 130) :doc-beg 53))
+                                   :pos 76 :span '(69 . 130) :trimmed '(71 . 130)
+                                   :doc-beg 53))
           ((,(make-f90-ts-toc-entry :key "variable_declaration" :name "i"
-                                    :pos 93 :span '(82 . 94)))))
+                                    :pos 93 :span '(82 . 94) :trimmed '(82 . 94)))))
          ((,(make-f90-ts-toc-entry :key "interface" :name "gen"
-                                   :pos 188 :span '(178 . 238) :doc-beg 134))
+                                   :pos 188 :span '(176 . 238) :trimmed '(178 . 238)
+                                   :doc-beg 134))
           ((,(make-f90-ts-toc-entry :key "procedure_statement" :name "sub1"
-                                    :pos 214 :span '(197 . 218)))))
+                                    :pos 214 :span '(197 . 218) :trimmed '(197 . 218)))))
          ((,(make-f90-ts-toc-entry :key "subroutine" :name "s"
-                                   :pos 325 :span '(314 . 345) :doc-beg 294)))
+                                   :pos 325 :span '(312 . 345) :trimmed '(314 . 345)
+                                   :doc-beg 294)))
          ((,(make-f90-ts-toc-entry :key "function" :name "f"
-                                   :pos 406 :span '(397 . 424) :doc-beg 367)))))
+                                   :pos 406 :span '(395 . 424) :trimmed '(397 . 424)
+                                   :doc-beg 367)))))
   "Sparse toc tree of `f90-ts-mode-test--toc-doc-text' from the real grammar.
 See `f90-ts-mode-test--toc-text-tree'.  The entries of structures have the
-start of their doc comments in DOC-BEG.")
+start of their doc comments in DOC-BEG, and their span extends to line bounds.")
 
 
 (defun f90-ts-mode-test--toc-line-of (pos)
@@ -627,19 +632,20 @@ end module
 
 (defconst f90-ts-mode-test--toc-nested-text-tree
   `(nil ((,(make-f90-ts-toc-entry :key "module" :name "m"
-                                  :pos 8 :contains 26 :span '(1 . 180)))
+                                  :pos 8 :contains 26 :span '(1 . 180) :trimmed '(1 . 180)))
          ((,(make-f90-ts-toc-entry :key "variable_declaration" :name "mv"
-                                   :pos 23 :span '(12 . 25))))
+                                   :pos 23 :span '(12 . 25) :trimmed '(12 . 25))))
          ((,(make-f90-ts-toc-entry :key "subroutine" :name "s"
-                                   :pos 48 :contains 72 :span '(37 . 137)))
+                                   :pos 48 :contains 72
+                                   :span '(35 . 137) :trimmed '(37 . 137)))
           ((,(make-f90-ts-toc-entry :key "variable_declaration" :name "a"
-                                    :pos 65 :span '(54 . 69))
+                                    :pos 65 :span '(54 . 69) :trimmed '(54 . 69))
             ,(make-f90-ts-toc-entry :key "variable_declaration" :name "b"
-                                    :pos 68 :span '(54 . 69))))
+                                    :pos 68 :span '(54 . 69) :trimmed '(54 . 69))))
           ((,(make-f90-ts-toc-entry :key "subroutine" :name "inner"
-                                    :pos 96 :span '(85 . 120)))))
+                                    :pos 96 :span '(81 . 120) :trimmed '(85 . 120)))))
          ((,(make-f90-ts-toc-entry :key "subroutine" :name "t"
-                                   :pos 151 :span '(140 . 169))))))
+                                   :pos 151 :span '(138 . 169) :trimmed '(140 . 169))))))
   "Sparse toc tree of `f90-ts-mode-test--toc-nested-text' from the real grammar.
 See `f90-ts-mode-test--toc-text-tree'.")
 
@@ -1000,9 +1006,11 @@ like after other changes of the toc buffer."
        (f90-ts-mode-test--toc-click-event (f90-ts-mode-test--toc-line-number "subr: t")))
       (should (string-prefix-p "subroutine t"
                                (f90-ts-mode-test--toc-narrowed-text src)))
-      ;; previewed the name of the subroutine, the panel keeps the focus
+      ;; previewed the start of the subroutine, the panel keeps the focus;
+      ;; a structure is shown at the start of its line based span, which is
+      ;; before the restriction here, so point is clamped to its start
       (should (= (with-current-buffer src (point))
-                 (+ 11 (with-current-buffer src (point-min)))))
+                 (with-current-buffer src (point-min))))
       (should (eq (window-buffer (selected-window))
                   toc))
       ;; a variable of the module narrows to the module
@@ -1183,6 +1191,6 @@ like after other changes of the toc buffer."
                  f90-ts-mode-test--toc-nested-text-tree)))
 
 
-(provide 'toc-tests-nodes)
+(provide 'toc-nodes)
 
-;;; toc-tests-nodes.el ends here
+;;; toc-nodes.el ends here

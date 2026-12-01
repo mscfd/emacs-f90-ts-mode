@@ -1,4 +1,4 @@
-;;; toc-tests-navigation.el --- Navigation tests for the toc buffer of f90-ts-mode -*- lexical-binding: t; -*-
+;;; toc-navigation.el --- Navigation tests for the toc buffer of f90-ts-mode -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2025-2026 Martin Stein
 
@@ -29,7 +29,7 @@
 (require 'f90-ts-mode)
 (require 'f90-ts-mode-test)
 (require 'f90-ts-toc)
-(require 'toc-tests-common)
+(require 'toc-common)
 
 
 ;;;-----------------------------------------------------------------------------
@@ -736,8 +736,10 @@ The timer must not move point in the selected panel."
     (f90-ts-toc-buffer-preview)
     (should (eq (window-buffer (selected-window))
                 (get-buffer f90-ts-toc--buffer-name)))
+    ;; a structure is previewed at the start of its line
     (should (= (with-current-buffer src (point))
-               (with-current-buffer src (f90-ts-mode-test--toc-pos "f()"))))
+               (with-current-buffer src
+                 (f90-ts-mode-test--toc-pos "^  function f()"))))
     ;; the timer must not yank point in the panel while it is selected
     (f90-ts-toc--tick)
     (should (equal (f90-ts-mode-test--toc-current-line)
@@ -745,7 +747,9 @@ The timer must not move point in the selected panel."
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--jump ()
-  "Jump selects the source window and moves point to the entry name."
+  "Jump selects the source window and moves point to the start of the structure.
+Entries of variables and procedure statements keep point at their name, see
+`f90-ts-mode-test--toc--mouse'."
   (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
     (with-current-buffer src (f90-ts-toc-buffer-open))
     (select-window (get-buffer-window f90-ts-toc--buffer-name))
@@ -754,7 +758,7 @@ The timer must not move point in the selected panel."
     (should (eq (window-buffer (selected-window))
                 src))
     (should (= (point)
-               (f90-ts-mode-test--toc-pos "subroutine \\(s\\)" 1)))))
+               (f90-ts-mode-test--toc-pos "^  subroutine s")))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--jump-displays-hidden-source ()
@@ -1093,6 +1097,6 @@ Uses a fake click event on the toc window."
     (should (null (f90-ts-mode-test--toc-lines)))))
 
 
-(provide 'toc-tests-navigation)
+(provide 'toc-navigation)
 
-;;; toc-tests-navigation.el ends here
+;;; toc-navigation.el ends here

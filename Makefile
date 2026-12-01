@@ -38,6 +38,7 @@ LOAD = \
 	--eval "(unless (treesit-language-available-p 'fortran) \
 	  (princ \"Fortran grammar missing\\n\") \
 	  (kill-emacs 1))" \
+    --eval "(setq debug-on-error t)" \
 	-l ert \
 	-l f90-ts-mode.el \
 	-l test/f90-ts-mode-test.el

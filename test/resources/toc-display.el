@@ -1,4 +1,4 @@
-;;; toc-tests-display.el --- Display tests for the toc buffer of f90-ts-mode -*- lexical-binding: t; -*-
+;;; toc-display.el --- Display tests for the toc buffer of f90-ts-mode -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2025-2026 Martin Stein
 
@@ -29,7 +29,7 @@
 (require 'f90-ts-mode)
 (require 'f90-ts-mode-test)
 (require 'f90-ts-toc)
-(require 'toc-tests-common)
+(require 'toc-common)
 
 
 ;;;-----------------------------------------------------------------------------
@@ -499,19 +499,19 @@ end module
 
 (defconst f90-ts-mode-test--toc-iface-text-tree
   `(nil ((,(make-f90-ts-toc-entry :key "module" :name "m"
-                                  :pos 8 :span '(1 . 192)))
+                                  :pos 8 :span '(1 . 192) :trimmed '(1 . 192)))
          ((,(make-f90-ts-toc-entry :key "interface" :name "gen"
-                                   :pos 22 :span '(12 . 105)))
+                                   :pos 22 :span '(10 . 105) :trimmed '(12 . 105)))
           ((,(make-f90-ts-toc-entry :key "procedure_statement" :name "sub1"
-                                    :pos 48 :span '(31 . 52))))
+                                    :pos 48 :span '(31 . 52) :trimmed '(31 . 52))))
           ((,(make-f90-ts-toc-entry :key "procedure_statement" :name "sub2"
-                                    :pos 75 :span '(58 . 85))
+                                    :pos 75 :span '(58 . 85) :trimmed '(58 . 85))
             ,(make-f90-ts-toc-entry :key "procedure_statement" :name "sub3"
-                                    :pos 81 :span '(58 . 85)))))
+                                    :pos 81 :span '(58 . 85) :trimmed '(58 . 85)))))
          ((,(make-f90-ts-toc-entry :key "interface"
-                                   :pos 108 :span '(108 . 181)))
+                                   :pos 108 :span '(106 . 181) :trimmed '(108 . 181)))
           ((,(make-f90-ts-toc-entry :key "subroutine" :name "fs"
-                                    :pos 141 :span '(123 . 165)))))))
+                                    :pos 141 :span '(118 . 165) :trimmed '(123 . 165)))))))
   "Sparse toc tree of `f90-ts-mode-test--toc-iface-text', from the real grammar.
 See `f90-ts-mode-test--toc-text-tree'.  The unnamed interface has no name and
 its position is the one of the statement.")
@@ -625,7 +625,7 @@ subroutine declared inside an interface."
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-jump-unnamed ()
-  "Jumping to an unnamed interface goes to its statement."
+  "Jumping to an unnamed interface goes to the start of its line."
   (f90-ts-mode-test--toc-with-iface src
     (select-window (get-buffer-window f90-ts-toc--buffer-name))
     (f90-ts-mode-test--toc-goto-line 6)
@@ -633,7 +633,7 @@ subroutine declared inside an interface."
     (should (eq (window-buffer (selected-window))
                 src))
     (should (= (point)
-               (f90-ts-mode-test--toc-pos "interface$")))))
+               (f90-ts-mode-test--toc-pos "^  interface$")))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-key-binding ()
@@ -645,7 +645,7 @@ subroutine declared inside an interface."
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--kind-predicates ()
   "The kind predicates follow the display toggles.
 `f90-ts-toc--kind-hidden-p' reports kinds hidden by the toggles,
-`f90-ts-toc--line-kind-p' kinds which are shown as a single line."
+`f90-ts-toc--non-struct-kind-p' kinds which are shown as a single line."
   (should-not (f90-ts-toc--kind-hidden-p nil))
 
   (let ((f90-ts-toc-show-variables nil)
@@ -663,10 +663,10 @@ subroutine declared inside an interface."
     (should (f90-ts-toc--kind-hidden-p "interface"))
     (should-not (f90-ts-toc--kind-hidden-p "subroutine")))
 
-  (should-not (f90-ts-toc--line-kind-p nil))
-  (should (f90-ts-toc--line-kind-p "variable_declaration"))
-  (should (f90-ts-toc--line-kind-p "procedure_statement"))
-  (should-not (f90-ts-toc--line-kind-p "interface")))
+  (should-not (f90-ts-toc--non-struct-kind-p nil))
+  (should (f90-ts-toc--non-struct-kind-p "variable_declaration"))
+  (should (f90-ts-toc--non-struct-kind-p "procedure_statement"))
+  (should-not (f90-ts-toc--non-struct-kind-p "interface")))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -783,9 +783,10 @@ or if shortening is `truncate'."
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--shorten-name-ellipsis-choices ()
   "Every predefined ellipsis choice works, and the default is among them."
-  (let* ((choices (cl-loop for item in (cdr (get 'f90-ts-toc-ellipsis 'custom-type))
-                           when (eq (car item) 'const)
-                           collect (car (last item))))
+  (let* ((choices (cl-loop
+                   for item in (cdr (get 'f90-ts-toc-ellipsis 'custom-type))
+                   when (eq (car item) 'const)
+                   collect (car (last item))))
          (f90-ts-toc-name-shortening 'left))
     (should (>= (length choices) 8))
     (should (member "…" choices))
@@ -837,9 +838,9 @@ end module
 
 (defconst f90-ts-mode-test--toc-long-text-tree
   `(nil ((,(make-f90-ts-toc-entry :key "module" :name "a_rather_long_module_name"
-                                  :pos 8 :contains 34 :span '(1 . 128)))
+                                  :pos 8 :contains 34 :span '(1 . 128) :trimmed '(1 . 128)))
          ((,(make-f90-ts-toc-entry :key "subroutine" :name "very_long_subroutine_name_which_does_not_fit"
-                                   :pos 56 :span '(45 . 117))))))
+                                   :pos 56 :span '(43 . 117) :trimmed '(45 . 117))))))
   "Sparse toc tree of `f90-ts-mode-test--toc-long-text' from the real grammar.
 See `f90-ts-mode-test--toc-text-tree'.")
 
@@ -953,7 +954,8 @@ The panel is opened with a width of 24 columns."
     (f90-ts-toc-buffer-jump)
     (should (eq (window-buffer (selected-window))
                 src))
-    (should (looking-at "very_long_subroutine_name_which_does_not_fit"))))
+    ;; a structure is shown at the start of its line
+    (should (looking-at "  subroutine very_long_subroutine_name_which_does_not_fit"))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--shortening-sync ()
@@ -1177,6 +1179,6 @@ While hidden, a position on a variable maps to the enclosing entry."
                        "  subr: s"))))))
 
 
-(provide 'toc-tests-display)
+(provide 'toc-display)
 
-;;; toc-tests-display.el ends here
+;;; toc-display.el ends here
