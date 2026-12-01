@@ -82,6 +82,10 @@ from the real parse tree, see `f90-ts-mode-test--toc-with-real'."
            (flymake-warning-bitmap f90-ts-mode-test--toc-diag-warning-bitmap)
            (f90-ts-mode-test--toc-diag-specs nil))
        (with-current-buffer ,var
+         ;; this is required to allow execution of flymake backend in some
+         ;; setups, this might open critical security holes if applied
+         ;; generally, here it is restricted locally to a temporary buffer
+         ;; with prepare fixed content, and a fixed flymake backend (see below)
          (setq-local trusted-content :all)
          (setq-local flymake-diagnostic-functions
                      (list #'f90-ts-mode-test--toc-diag-backend))
