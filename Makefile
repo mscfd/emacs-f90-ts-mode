@@ -61,7 +61,15 @@ SRCS = \
 	f90-ts-thing.el \
 	f90-ts-fold.el \
 	f90-ts-mode.el \
-	f90-ts-toc.el \
+    f90-ts-toc-custom.el \
+    f90-ts-toc-auxiliary.el \
+    f90-ts-toc-core.el \
+    f90-ts-toc-lang.el \
+    f90-ts-toc-render.el \
+    f90-ts-toc-indicators.el \
+    f90-ts-toc-operations.el \
+    f90-ts-toc-references.el \
+    f90-ts-toc.el \
 	test/f90-ts-mode-test.el
 
 
