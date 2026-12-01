@@ -147,7 +147,8 @@ BINDINGS is a list ((VAR NAME) ...).  Each VAR is bound to a fresh source
 buffer NAME, which is cleaned up afterwards.  The tests do not depend on the
 user's customization."
   (declare (indent 1))
-  `(let* ((f90-ts-toc-show-variables               t)
+  `(let* ((f90-ts-toc-indent                       2)
+          (f90-ts-toc-show-variables               t)
           (f90-ts-toc-show-interface-blocks        t)
           (f90-ts-toc-include-doc-comments         nil)
           (f90-ts-toc-filter-dim                   nil)
