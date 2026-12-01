@@ -1,4 +1,4 @@
-;;; toc-tests-refs.el --- Reference and project tests for the toc buffer of f90-ts-mode -*- lexical-binding: t; -*-
+;;; toc-references.el --- Reference and project tests for the toc buffer of f90-ts-mode -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2025-2026 Martin Stein
 
@@ -26,7 +26,7 @@
 (require 'f90-ts-mode)
 (require 'f90-ts-mode-test)
 (require 'f90-ts-toc)
-(require 'toc-tests-common)
+(require 'toc-common)
 
 
 ;;;-----------------------------------------------------------------------------
@@ -263,11 +263,11 @@ expanding again uses the cache, and a prefix argument fetches again."
     (should (equal (f90-ts-mode-test--toc-lines)
                    '("mod: m ▸" "  var: a ▸" "  var: b ▸" "  ---contains---"
                      "  subr: s ▾ 5"
-                     "    in s"
-                     "    in f"
-                     "    alpha.f90:12"
-                     "    other.f90:2"
-                     "    other.f90:3"
+                     "    → s"
+                     "    → f"
+                     "    ↳ alpha.f90:12"
+                     "    ↳ other.f90:2"
+                     "    ↳ other.f90:3"
                      "    var: x ▸" "  fun: f ▸")))
     ;; point stays on the entry
     (should (equal (f90-ts-mode-test--toc-current-line) "subr: s ▾ 5"))
@@ -349,7 +349,7 @@ The `contains' line has no references and no indicator."
     (f90-ts-mode-test--toc-goto-line 5)
     (f90-ts-toc-buffer-toggle-refs)
     ;; within the source
-    (f90-ts-mode-test--toc-goto-match "\\`\\s-*in s\\'")
+    (f90-ts-mode-test--toc-goto-match "\\`\\s-*→ s\\'")
     (f90-ts-toc-buffer-jump)
     (should (eq (window-buffer (selected-window)) src))
     (should (= (line-number-at-pos) 6))
@@ -375,7 +375,7 @@ showing the source, instead of switching to the tree of the other file."
     (f90-ts-toc-buffer-toggle-refs)
     (let ((toc (get-buffer f90-ts-toc--buffer-name)))
       ;; within the source: the normal source window
-      (f90-ts-mode-test--toc-goto-match "\\`\\s-*in f\\'")
+      (f90-ts-mode-test--toc-goto-match "\\`\\s-*→ f\\'")
       (f90-ts-toc-buffer-preview)
       (should (eq (window-buffer (selected-window)) toc))
       (should (= (with-current-buffer src (line-number-at-pos)) 8))
@@ -408,7 +408,7 @@ Stale references are dimmed, the refresh happens lazily, one entry per step."
       (with-current-buffer f90-ts-toc--buffer-name
         (should-not (f90-ts-toc--refs-stale-p key)))
       (should-not (memq 'f90-ts-toc-dimmed-face
-                        (f90-ts-mode-test--toc-line-faces "\\`\\s-*in s\\'")))
+                        (f90-ts-mode-test--toc-line-faces "\\`\\s-*→ s\\'")))
       ;; the edit is behind the entries, so their positions do not change
       (with-current-buffer src
         (goto-char (point-max))
@@ -417,7 +417,7 @@ Stale references are dimmed, the refresh happens lazily, one entry per step."
       (with-current-buffer f90-ts-toc--buffer-name
         (should (f90-ts-toc--refs-stale-p key)))
       (should (memq 'f90-ts-toc-dimmed-face
-                    (f90-ts-mode-test--toc-line-faces "\\`\\s-*in s\\'")))
+                    (f90-ts-mode-test--toc-line-faces "\\`\\s-*→ s\\'")))
       (should (equal f90-ts-mode-test--toc-xref-queries '("s")))
       ;; the lazy refresh starts also while the panel is selected
       (should (timerp f90-ts-toc--refs-refresh-timer))
@@ -429,7 +429,7 @@ Stale references are dimmed, the refresh happens lazily, one entry per step."
         (should-not (f90-ts-toc--refs-stale-p key)))
       (should (equal f90-ts-mode-test--toc-xref-queries '("s" "s")))
       (should-not (memq 'f90-ts-toc-dimmed-face
-                        (f90-ts-mode-test--toc-line-faces "\\`\\s-*in s\\'")))
+                        (f90-ts-mode-test--toc-line-faces "\\`\\s-*→ s\\'")))
       ;; nothing is stale any more: the next step ends the cycle
       (with-current-buffer f90-ts-toc--buffer-name
         (f90-ts-toc--refs-refresh-step))
@@ -617,6 +617,236 @@ the references again."
 
 
 ;;;-----------------------------------------------------------------------------
+;; references: faces
+
+(defconst f90-ts-mode-test--toc-ref-texts
+  '("→ s" "→ f" "↳ alpha.f90:12" "↳ other.f90:2" "↳ other.f90:3")
+  "Texts of the reference lines of s, see `f90-ts-mode-test--toc-xref-fill'.")
+
+
+(defun f90-ts-mode-test--toc-ref-faces (text)
+  "Return the faces (a list) of the reference line which shows exactly TEXT."
+  (f90-ts-mode-test--toc-line-faces
+   (concat "\\`\\s-*" (regexp-quote text) "\\'")))
+
+
+(defun f90-ts-mode-test--toc-nomatch-lines ()
+  "Return the trimmed toc lines which the filter dims, entries and references.
+These are the lines with the text property `f90-ts-toc-nomatch'.  Their face is
+not looked at, since the reference indicator at the end of an entry line has a
+face of its own."
+  (with-current-buffer f90-ts-toc--buffer-name
+    (save-excursion
+      (goto-char (f90-ts-toc--buffer-body-start))
+      (cl-loop
+       until (eobp)
+       when (get-text-property (point) 'f90-ts-toc-nomatch)
+       collect (string-trim
+                (buffer-substring-no-properties
+                 (point) (line-end-position)))
+       do (forward-line 1)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-faces ()
+  "References in the source have the internal face, the others the external one."
+  (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
+    (f90-ts-mode-test--toc-xref-fill)
+    (f90-ts-mode-test--toc-open-selected src)
+    (f90-ts-mode-test--toc-goto-line 5)
+    (f90-ts-toc-buffer-toggle-refs)
+    (cl-loop
+     for text in '("→ s" "→ f")
+     do (let ((faces (f90-ts-mode-test--toc-ref-faces text)))
+          (should (memq 'f90-ts-toc-ref-internal-face faces))
+          (should-not (memq 'f90-ts-toc-ref-external-face faces))))
+    (cl-loop
+     for text in '("↳ alpha.f90:12" "↳ other.f90:2" "↳ other.f90:3")
+     do (let ((faces (f90-ts-mode-test--toc-ref-faces text)))
+          (should (memq 'f90-ts-toc-ref-external-face faces))
+          (should-not (memq 'f90-ts-toc-ref-internal-face faces))))
+    ;; no filter and no narrowing: nothing is dimmed
+    (should-not (f90-ts-mode-test--toc-nomatch-lines))
+    (should-not (f90-ts-mode-test--toc-confine-dimmed-lines))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-faces-filter ()
+  "The filter dims the references of an entry like the entry itself.
+If the entry matches, its references keep their faces.  If it does not, they get
+the face and the property of the dimmed entries, so that walking skips them."
+  (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
+    (f90-ts-mode-test--toc-xref-fill)
+    (setq f90-ts-toc-filter-dim t)
+    (f90-ts-mode-test--toc-open-selected src)
+    (f90-ts-mode-test--toc-goto-line 5)
+    (f90-ts-toc-buffer-toggle-refs)
+    ;; s matches: only the other entries are dimmed
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc--set-filter "s"))
+    (let ((dimmed (f90-ts-mode-test--toc-nomatch-lines)))
+      (should (member "mod: m ▸" dimmed))
+      (should-not (member "subr: s ▾ 5" dimmed))
+      (cl-loop
+       for text in f90-ts-mode-test--toc-ref-texts
+       do (should-not (member text dimmed))))
+    (should (memq 'f90-ts-toc-ref-internal-face
+                  (f90-ts-mode-test--toc-ref-faces "→ s")))
+    (should (memq 'f90-ts-toc-ref-external-face
+                  (f90-ts-mode-test--toc-ref-faces "↳ alpha.f90:12")))
+    ;; s does not match: its references are dimmed, in whatever file they are
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc--set-filter "f"))
+    (let ((dimmed (f90-ts-mode-test--toc-nomatch-lines)))
+      (should (member "subr: s ▾ 5" dimmed))
+      (should-not (member "fun: f ▸" dimmed))
+      (cl-loop
+       for text in f90-ts-mode-test--toc-ref-texts
+       do (progn
+            (should (member text dimmed))
+            (let ((faces (f90-ts-mode-test--toc-ref-faces text)))
+              (should (memq 'f90-ts-toc-filter-dimmed-face faces))
+              (should-not (memq 'f90-ts-toc-ref-internal-face faces))
+              (should-not (memq 'f90-ts-toc-ref-external-face faces))))))
+    ;; without the filter all is as before
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc--set-filter ""))
+    (should-not (f90-ts-mode-test--toc-nomatch-lines))
+    (should (memq 'f90-ts-toc-ref-internal-face
+                  (f90-ts-mode-test--toc-ref-faces "→ s")))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-faces-narrowed ()
+  "The references of an entry are dimmed if the source is narrowed elsewhere.
+They have no marker, they are confined together with the entry above them."
+  (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
+    (f90-ts-mode-test--toc-xref-fill)
+    (f90-ts-mode-test--toc-open-selected src)
+    (f90-ts-mode-test--toc-goto-line 5)
+    (f90-ts-toc-buffer-toggle-refs)
+    ;; narrowed to f: s and its references are outside
+    (f90-ts-mode-test--toc-goto-match "\\`\\s-*fun: f")
+    (f90-ts-toc-buffer-narrow-node)
+    (let ((dimmed (f90-ts-mode-test--toc-confine-dimmed-lines)))
+      (should (member "subr: s ▾ 5" dimmed))
+      (cl-loop
+       for text in f90-ts-mode-test--toc-ref-texts
+       do (should (member text dimmed)))
+      (should-not (member "fun: f ▸" dimmed)))
+    ;; narrowed to s: its references are inside, f is outside
+    (f90-ts-mode-test--toc-goto-match "\\`\\s-*subr: s")
+    (f90-ts-toc-buffer-narrow-node)
+    (let ((dimmed (f90-ts-mode-test--toc-confine-dimmed-lines)))
+      (should-not (member "subr: s ▾ 5" dimmed))
+      (cl-loop
+       for text in f90-ts-mode-test--toc-ref-texts
+       do (should-not (member text dimmed)))
+      (should (member "fun: f ▸" dimmed)))
+    ;; the faces of the references themselves do not change
+    (should (memq 'f90-ts-toc-ref-internal-face
+                  (f90-ts-mode-test--toc-ref-faces "→ s")))
+    (should (memq 'f90-ts-toc-ref-external-face
+                  (f90-ts-mode-test--toc-ref-faces "↳ other.f90:3")))))
+
+
+;;;-----------------------------------------------------------------------------
+;; references: description (tooltip and eldoc)
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-description ()
+  "The description tells what the reference line leaves out.
+In the source it is the line and the summary, in other files the file, the line
+and the summary.  What is not known is left out, the summary is trimmed."
+  (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
+    (let* ((item  #'f90-ts-mode-test--toc-xref-item)
+           (other (abbreviate-file-name
+                   (f90-ts-mode-test--toc-xref-file "other.f90")))
+           (descr (lambda (i) (f90-ts-toc--refs-description i src))))
+      ;; in the source
+      (should (equal (funcall descr (funcall item "a.f90" 6 "x = 1"))
+                     "line 6: x = 1"))
+      (should (equal (funcall descr (funcall item "a.f90" 6 "  x = 1  "))
+                     "line 6: x = 1"))
+      (should (equal (funcall descr (funcall item "a.f90" 6 ""))
+                     "line 6"))
+      (should (equal (funcall descr (funcall item "a.f90" 0 "x = 1"))
+                     "x = 1"))
+      ;; in another file
+      (should (equal (funcall descr (funcall item "other.f90" 3 "call s"))
+                     (concat other ":3: call s")))
+      (should (equal (funcall descr (funcall item "other.f90" 3 ""))
+                     (concat other ":3")))
+      (should (equal (funcall descr (funcall item "other.f90" 0 "call s"))
+                     (concat other ": call s")))
+      (should (equal (funcall descr (funcall item "other.f90" 0 ""))
+                     other))
+      ;; no file at all
+      (should (equal (funcall descr (xref-make "message"
+                                               (xref-make-bogus-location "x")))
+                     "message")))))
+
+
+(defun f90-ts-mode-test--toc-eldoc-here ()
+  "Call the eldoc function of the toc buffer for the line at point.
+Return (VALUE . CALLS), VALUE is what the function returns and CALLS the list of
+the argument lists with which it called its callback."
+  (with-current-buffer f90-ts-toc--buffer-name
+    (let* ((calls nil)
+           (value (f90-ts-toc--eldoc (lambda (&rest args)
+                                       (push args calls)))))
+      (cons value (nreverse calls)))))
+
+
+(defun f90-ts-mode-test--toc-eldoc-at (regexp)
+  "Return what `f90-ts-mode-test--toc-eldoc-here' returns at line matching REGEXP."
+  (f90-ts-mode-test--toc-goto-match regexp)
+  (f90-ts-mode-test--toc-eldoc-here))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-eldoc ()
+  "Eldoc is given the description of the reference at point, and nothing else.
+The tooltip of the line shows the same text.  Only the text is looked at here,
+not how eldoc shows it."
+  (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
+    (f90-ts-mode-test--toc-xref-fill)
+    (f90-ts-mode-test--toc-open-selected src)
+    (f90-ts-mode-test--toc-goto-line 5)
+    (f90-ts-toc-buffer-toggle-refs)
+    (let ((alpha (abbreviate-file-name
+                  (f90-ts-mode-test--toc-xref-file "alpha.f90")))
+          (other (abbreviate-file-name
+                  (f90-ts-mode-test--toc-xref-file "other.f90"))))
+      (cl-flet ((doc (text)
+                  (f90-ts-mode-test--toc-eldoc-at
+                   (concat "\\`\\s-*" (regexp-quote text) "\\'")))
+                (tooltip (text)
+                  (with-current-buffer f90-ts-toc--buffer-name
+                    (f90-ts-mode-test--toc-goto-match
+                     (concat "\\`\\s-*" (regexp-quote text) "\\'"))
+                    (get-text-property (line-beginning-position) 'help-echo))))
+        ;; references in the source
+        (should (equal (doc "→ s")
+                       '(t ("line 6: x = 1" :thing "reference"))))
+        (should (equal (doc "→ f")
+                       '(t ("line 8: function f()" :thing "reference"))))
+        ;; references in other files
+        (should (equal (doc "↳ alpha.f90:12")
+                       `(t (,(concat alpha ":12: call s")
+                            :thing "reference"))))
+        (should (equal (doc "↳ other.f90:2")
+                       `(t (,(concat other ":2: call s")
+                            :thing "reference"))))
+        ;; the tooltip is the same text
+        (should (equal (tooltip "→ s") "line 6: x = 1"))
+        (should (equal (tooltip "↳ other.f90:3")
+                       (concat other ":3: call s")))))
+    ;; entries, the separator and the header are no references
+    (should (equal (f90-ts-mode-test--toc-eldoc-at "\\`\\s-*subr: s") '(nil)))
+    (should (equal (f90-ts-mode-test--toc-eldoc-at "\\`\\s-*fun: f") '(nil)))
+    (should (equal (f90-ts-mode-test--toc-eldoc-at "contains") '(nil)))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (goto-char (point-min)))
+    (should (equal (f90-ts-mode-test--toc-eldoc-here) '(nil)))))
+
+
+;;;-----------------------------------------------------------------------------
 ;; references: real grammar
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-fetch-drops-use-statements ()
@@ -659,6 +889,81 @@ The file of the reference is visited in `f90-ts-mode', for the grammar."
                        '("subroutine s")))))))
 
 
-(provide 'toc-tests-refs)
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-fetch-drops-indented-use ()
+  "Indented USE statements in other files are removed from references.
+The node of a line is looked up at its first non-blank character: in leading
+blanks `treesit-node-at' finds the previous line.  The other file is visited in
+`f90-ts-mode', for the grammar."
+  (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
+    (let ((auto-mode-alist (cons '("\\.f90\\'" . f90-ts-mode) auto-mode-alist))
+          (item #'f90-ts-mode-test--toc-xref-item))
+      (with-temp-file (f90-ts-mode-test--toc-xref-file "other.f90")
+        (insert "module mm\n  use m, only: s\ncontains\n  subroutine caller\n"
+                "    use m, only: s\n    call s\n  end subroutine\n"
+                "end module mm\n"))
+      (setq f90-ts-mode-test--toc-xref-items
+            (list (cons "s" (list (funcall item "other.f90" 2 "use m, only: s")
+                                  (funcall item "other.f90" 5 "use m, only: s")
+                                  (funcall item "other.f90" 6 "call s")))))
+      (let* ((marker (with-current-buffer src
+                       (copy-marker
+                        (f90-ts-mode-test--toc-pos "subroutine \\(s\\)" 1))))
+             (items (f90-ts-toc--refs-fetch marker)))
+        (should (equal (mapcar #'xref-item-summary items) '("call s")))))))
 
-;;; toc-tests-refs.el ends here
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-declaration-other-file ()
+  "Only the declaration in the source file is dropped.
+The same line of another file is a reference.  Without a file of the source,
+which is a buffer not visiting a file, the line number alone decides."
+  (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
+    (let ((item #'f90-ts-mode-test--toc-xref-item)
+          (file (f90-ts-mode-test--toc-xref-file "a.f90")))
+      (setq f90-ts-mode-test--toc-xref-items
+            (list (cons "s" (list (funcall item "a.f90" 4 "subroutine s")
+                                  (funcall item "other.f90" 4 "call f")))))
+      (let* ((marker (with-current-buffer src
+                       (copy-marker
+                        (f90-ts-mode-test--toc-pos "subroutine \\(s\\)" 1))))
+             (items (f90-ts-toc--refs-fetch marker)))
+        (should (equal (mapcar (lambda (i)
+                                 (let ((loc (xref-item-location i)))
+                                   (cons (file-name-nondirectory
+                                          (xref-file-location-file loc))
+                                         (xref-file-location-line loc))))
+                               items)
+                       '(("other.f90" . 4)))))
+      (f90-ts-toc--call-with-scratch-cache
+       (lambda ()
+         (let ((decl  (funcall item "a.f90" 4 "subroutine s"))
+               (other (funcall item "other.f90" 4 "call f")))
+           (should-not (f90-ts-toc--ref-valid-p decl 4 file))
+           (should (f90-ts-toc--ref-valid-p other 4 file))
+           ;; another line is no declaration
+           (should (f90-ts-toc--ref-valid-p decl 5 file))
+           ;; no file of the source
+           (should-not (f90-ts-toc--ref-valid-p other 4 nil))))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-in-declaration ()
+  "A reference in a declaration line belongs to the structure, not a variable.
+The statement `integer :: a, b' yields the entries a and b, which share one
+statement, so neither of them is the enclosing entry of a reference in it,
+wherever in the line the reference is.  The module encloses it."
+  (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
+    (let ((item #'f90-ts-mode-test--toc-xref-item))
+      ;; line 2 is `  integer :: a, b': column 15 is the identifier b
+      (setq f90-ts-mode-test--toc-xref-items
+            (list (cons "s" (list (funcall item "a.f90" 6 "x = 1" 4)
+                                  (funcall item "a.f90" 2 "integer :: a, b" 15))))))
+    (f90-ts-mode-test--toc-open-selected src)
+    (f90-ts-mode-test--toc-goto-line 5)
+    (f90-ts-toc-buffer-toggle-refs)
+    ;; the reference in the declaration is one of the module, not of b
+    (should (equal (seq-subseq (f90-ts-mode-test--toc-lines) 4 7)
+                   '("  subr: s ▾ 2" "    → m" "    → s")))))
+
+
+(provide 'toc-references)
+
+;;; toc-references.el ends here

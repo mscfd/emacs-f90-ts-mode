@@ -44,7 +44,7 @@
 
 ;;; Code:
 
-;; add resources to load path, which is required to load `toc-tests-common'
+;; add resources to load path, which is required to load `toc-common'
 (add-to-list 'load-path
              (expand-file-name "resources"
                                (file-name-directory
@@ -68,10 +68,11 @@ Can be \"kompare\", \"meld\", \"kdiff3\", \"diffuse\", etc."
 (defun f90-ts-mode-test--indent-by-line ()
   "Indent whole current buffer line by line.
 This is intended for testing `f90-ts-indent-and-complete-line'."
-  (cl-loop initially (goto-char (point-min))
-         do (unless (looking-at-p "^[[:space:]]*$")
-              (f90-ts-indent-and-complete-line))
-         while (zerop (forward-line 1))))
+  (cl-loop
+   initially (goto-char (point-min))
+   do (unless (looking-at-p "^[[:space:]]*$")
+        (f90-ts-indent-and-complete-line))
+   while (zerop (forward-line 1))))
 
 
 (defun f90-ts-mode-test--indent-buffer-last-tab ()
@@ -1248,11 +1249,13 @@ Point is placed after the first \"[...]\" replacement."
  "f90-ts-mode-test"
  '("abbrev-table.el"
    "imenu-tests.el"
-   "toc-tests-nodes.el"
-   "toc-tests-tree.el"
-   "toc-tests-display.el"
-   "toc-tests-navigation.el"
-   "toc-tests-refs.el"))
+   "toc-nodes.el"
+   "toc-tree.el"
+   "toc-display.el"
+   "toc-navigation.el"
+   "toc-references.el"
+   "toc-diagnostics.el"
+   "toc-jump-registers.el"))
 
 
 ;; register font lock tests
