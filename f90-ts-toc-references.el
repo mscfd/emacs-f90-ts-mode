@@ -23,9 +23,8 @@
 
 ;;; Commentary:
 
-;; Expansion of entries showing their references based on xref.
-;; Provides lazy refresh a peek window to keep associated source
-;; buffer live.
+;; Expansion of entries to the list of their references, based on xref,
+;; including the lazy refresh and the reference peek windows.
 ;;
 ;; Part of the f90-ts toc panel, see `f90-ts-toc.el'.
 
@@ -110,10 +109,11 @@ staleness starts a fresh cycle.")
   :doc "Keymap of the reference indicator of an entry in the toc buffer.
 Clicks on the indicator toggle the references instead of previewing the entry.
 It inherits from `f90-ts-toc-mode-map' so that other events still work.
+The corresponding :parent slot is set in `f90-ts-toc.el', where the parent mode
+map is defined.
 The double-click is bound to `ignore' on purpose: `<mouse-1>' fires first and
 toggles, and the following `<double-mouse-1>' would toggle back, so the net
 effect of a double-click would be no change."
-  :parent f90-ts-toc-mode-map
   "<mouse-1>"        #'f90-ts-toc-buffer-mouse-toggle-refs
   "<double-mouse-1>" #'ignore
   "<mouse-2>"        #'f90-ts-toc-buffer-mouse-toggle-refs)
@@ -251,22 +251,27 @@ once, the cached count is appended."
       "mouse-1: show references")))
 
 
+(defun f90-ts-toc--refs-indicator-text (indicator key)
+  "Return the text to append to the line of KEY for the reference INDICATOR.
+That is INDICATOR after a space.  It gets its own keymap and face so that
+clicks on it toggle the references instead of previewing the entry.  It is
+dimmed if the cached references are stale."
+  (propertize
+   (concat " " indicator)
+   'keymap               f90-ts-toc--indicator-map
+   'mouse-face           'highlight
+   'face                 (if (f90-ts-toc--refs-stale-p key)
+                             'f90-ts-toc-dimmed-face
+                           'f90-ts-toc-indicator-face)
+   'help-echo            (f90-ts-toc--refs-indicator-help key)
+   'f90-ts-toc-indicator t
+   'f90-ts-toc-key       key))
+
+
 (defun f90-ts-toc--refs-add-indicator (line indicator key)
   "Return LINE with the reference INDICATOR appended for KEY.
-The indicator gets its own keymap and face so that clicks on it toggle the
-references instead of previewing the entry.  It is dimmed if the cached
-references are stale."
-  (let ((part (propertize
-               (concat " " indicator)
-               'keymap               f90-ts-toc--indicator-map
-               'mouse-face           'highlight
-               'face                 (if (f90-ts-toc--refs-stale-p key)
-                                         'f90-ts-toc-dimmed-face
-                                       'f90-ts-toc-indicator-face)
-               'help-echo            (f90-ts-toc--refs-indicator-help key)
-               'f90-ts-toc-indicator t
-               'f90-ts-toc-key       key)))
-    (concat line part)))
+See `f90-ts-toc--refs-indicator-text'."
+  (concat line (f90-ts-toc--refs-indicator-text indicator key)))
 
 
 (defvar f90-ts-toc--loc-info-cache (make-hash-table :test #'eq :weakness 'key)
@@ -1040,6 +1045,46 @@ buffer as current buffer."
               (run-with-idle-timer f90-ts-toc-refs-refresh-delay nil
                                    #'f90-ts-toc--refs-refresh-step))
         (f90-ts-toc--buffer-show-busy)))))
+
+
+;;;-----------------------------------------------------------------------------
+;;; toc buffer: rendering hooks
+
+
+(defun f90-ts-toc--refs-render-start ()
+  "Remember if reference expansion is available for the render in progress.
+This is a function of `f90-ts-toc--render-start-hook'.  The backend is asked
+once per render and not once per entry."
+  (setf (alist-get 'refs f90-ts-toc--render-state)
+        (f90-ts-toc--refs-available-p)))
+
+
+(defun f90-ts-toc--refs-line-suffix (kind name node-path)
+  "Return the reference indicator for the entry NODE-PATH, or nil.
+This is a function of `f90-ts-toc--line-suffix-functions'.  There is an
+indicator if reference expansion is available and an entry of KIND and NAME is
+referenceable.  It starts with a space."
+  (when (and (alist-get 'refs f90-ts-toc--render-state)
+             (f90-ts-toc--referenceable-p kind name))
+    (f90-ts-toc--refs-indicator-text
+     (f90-ts-toc--refs-indicator node-path) node-path)))
+
+
+(defun f90-ts-toc--refs-node-lines (node-path depth dimmed)
+  "Insert the reference lines below the entry NODE-PATH if they are expanded.
+This is a function of `f90-ts-toc--node-lines-functions'.  See
+`f90-ts-toc--buffer-render-refs' for DEPTH and DIMMED."
+  (when (and (alist-get 'refs f90-ts-toc--render-state)
+             (f90-ts-toc--refs-expanded-p node-path))
+    (f90-ts-toc--buffer-render-refs node-path depth dimmed)))
+
+
+(add-hook 'f90-ts-toc--nodes-changed-functions #'f90-ts-toc--buffer-refs-prune)
+(add-hook 'f90-ts-toc--render-start-hook #'f90-ts-toc--refs-render-start)
+(add-hook 'f90-ts-toc--line-suffix-functions #'f90-ts-toc--refs-line-suffix)
+(add-hook 'f90-ts-toc--node-lines-functions #'f90-ts-toc--refs-node-lines)
+;; the busy star is drawn after the indicators
+(add-hook 'f90-ts-toc--render-end-hook #'f90-ts-toc--buffer-show-busy 50)
 
 (provide 'f90-ts-toc-references)
 

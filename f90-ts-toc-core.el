@@ -661,6 +661,15 @@ buffer of the toc buffer.  Each source buffer has its own filter state, see
   "The regexp of the last valid filter, see `f90-ts-toc--filter-pattern'.")
 
 
+(defvar-local f90-ts-toc--source-filter nil
+  "The filter of the toc buffer for this source buffer, or nil if there is none.
+It is the cons (STRING . IS-REGEXP) of `f90-ts-toc--filter' and
+`f90-ts-toc--filter-is-regexp'.  It is stored here whenever the filter changes,
+see `f90-ts-toc--store-filter', and loaded if the toc buffer switches to this
+source buffer, see `f90-ts-toc--load-filter'.  So the filter of a buffer is
+preserved while another buffer is shown in the toc buffer.")
+
+
 ;;;-----------------------------------------------------------------------------
 ;;; toc buffer: map sparse tree to toc buffer tree
 
@@ -755,6 +764,18 @@ Return a tree of `f90-ts-toc-buffer-node' structs."
                (car entries)
                (f90-ts-toc--buffer-add-contains (car entries) child-nodes))
               (mapcar #'f90-ts-toc--buffer-node-from-entry (cdr entries))))))))
+
+
+(defun f90-ts-toc--source-tree-nodes (src)
+  "Return the toc buffer nodes for the whole content of the source buffer SRC.
+That is the sparse tree of SRC mapped to toc buffer nodes, ignoring a
+narrowing of SRC."
+  (with-current-buffer src
+    (save-restriction
+      (widen)
+      (f90-ts-toc--buffer-from-sparse-tree
+       (f90-ts-toc--tree-build)))))
+
 
 
 ;;;-----------------------------------------------------------------------------
@@ -956,6 +977,28 @@ Must be called with the toc buffer as current buffer."
                            (memq entry winners)))
                      eligible)))
         (caar entries))))
+
+
+;;;-----------------------------------------------------------------------------
+;;; toc buffer: filter per source buffer
+
+
+(defun f90-ts-toc--store-filter ()
+  "Store the current filter in the source buffer of the toc buffer.
+Must be called with the toc buffer as current buffer."
+  (when (buffer-live-p f90-ts-toc--buffer-source)
+    (let ((state (cons f90-ts-toc--filter f90-ts-toc--filter-is-regexp)))
+      (with-current-buffer f90-ts-toc--buffer-source
+        (setq f90-ts-toc--source-filter state)))))
+
+
+(defun f90-ts-toc--load-filter (src)
+  "Load the filter stored in the source buffer SRC into the TOC state."
+  (let ((state (buffer-local-value 'f90-ts-toc--source-filter src)))
+    (setq f90-ts-toc--filter               (or (car state) "")
+          f90-ts-toc--filter-is-regexp     (cdr state)
+          f90-ts-toc--filter-valid-pattern nil)))
+
 
 (provide 'f90-ts-toc-core)
 

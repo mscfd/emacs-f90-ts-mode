@@ -483,6 +483,29 @@ called with the toc buffer as current buffer."
        when reg
        do (f90-ts-toc--buffer-make-jump-mark (car (car tail)) (car reg))))))
 
+
+;;;-----------------------------------------------------------------------------
+;;; toc buffer: rendering hooks
+
+
+(defun f90-ts-toc--buffer-update-indicators ()
+  "Draw the indicators of the toc buffer after it was rendered.
+Those are the jump margin, the jump history marks and the diagnostic marks.
+This is a function of `f90-ts-toc--render-end-hook'."
+  (f90-ts-toc--buffer-apply-jump-margin)
+  (f90-ts-toc--buffer-update-jump-history-marks)
+  (f90-ts-toc--buffer-update-diagnostic-marks))
+
+
+(defun f90-ts-toc--buffer-clear-indicators ()
+  "Forget the registers drawn in the toc buffer.
+This is a function of `f90-ts-toc--clear-hook'."
+  (setq f90-ts-toc--buffer-drawn-registers nil))
+
+
+(add-hook 'f90-ts-toc--render-end-hook #'f90-ts-toc--buffer-update-indicators)
+(add-hook 'f90-ts-toc--clear-hook #'f90-ts-toc--buffer-clear-indicators)
+
 (provide 'f90-ts-toc-indicators)
 
 ;;; f90-ts-toc-indicators.el ends here

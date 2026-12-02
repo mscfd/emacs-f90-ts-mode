@@ -35,7 +35,17 @@
 ;; does not leave the panel behind.
 ;; Besides this core navigation facility, it offers operations like mark and
 ;; comment region based on toc entry span, narrowing, filtering, xref and
-;; flymake diagnostic integration etc.
+;;
+;; The package is split into several files, each requiring only those above it:
+;;   f90-ts-toc-custom      group, faces and options
+;;   f90-ts-toc-auxiliary   stateless helpers
+;;   f90-ts-toc-lang        language specific parts (Fortran)
+;;   f90-ts-toc-core        model: project, toc tree, filter
+;;   f90-ts-toc-render      panel buffer state and rendering
+;;   f90-ts-toc-indicators  registers, margin and diagnostic marks
+;;   f90-ts-toc-references  xref reference expansion
+;;   f90-ts-toc-operations  entry commands, toggles, filter commands
+;;   f90-ts-toc             transient menu, timer, mode and entry points
 
 ;;; Code:
 
@@ -59,7 +69,6 @@
 ;;;-----------------------------------------------------------------------------
 ;;; Timer and keymaps
 
-
 ;; There is exactly one toc buffer, with two global timers.
 ;; The idle timer follows the selected window: whenever Emacs is idle and the
 ;; selected window shows an f90-ts buffer, the toc buffer is switched to that
@@ -77,39 +86,121 @@ and `f90-ts-toc--stop'.")
 
 
 ;;;-----------------------------------------------------------------------------
-;;; toc buffer: update
+;;; toc buffer: keymaps and menu
 
+(defvar-keymap f90-ts-toc-mode-map
+  :doc "Keymap for `f90-ts-toc-mode'."
+  "RET"              #'f90-ts-toc-buffer-jump
+  "SPC"              #'f90-ts-toc-buffer-preview
+  "n"                #'next-line
+  "p"                #'previous-line
+  "g"                #'f90-ts-toc-buffer-refresh
+  "m"                #'f90-ts-toc-buffer-mark-node
+  "M"                #'f90-ts-toc-buffer-mark-node-with-doc
+  "c"                #'f90-ts-toc-buffer-comment-node
+  "C"                #'f90-ts-toc-buffer-comment-node-custom
+  "w"                #'f90-ts-toc-buffer-narrow-node
+  "D"                #'f90-ts-toc-buffer-delete-registers
+  "j"                #'f90-ts-toc-buffer-toggle-registers
+  "v"                #'f90-ts-toc-buffer-toggle-variables
+  "i"                #'f90-ts-toc-buffer-toggle-interface-blocks
+  "d"                #'f90-ts-toc-buffer-toggle-doc-comments
+  "a"                #'f90-ts-toc-buffer-toggle-abbreviations
+  "s"                #'f90-ts-toc-buffer-toggle-side
+  "t"                #'f90-ts-toc-buffer-cycle-shortening
+  "/"                #'f90-ts-toc-buffer-filter
+  "r"                #'f90-ts-toc-buffer-toggle-regexp
+  "x"                #'f90-ts-toc-buffer-filter-clear
+  "f"                #'f90-ts-toc-buffer-toggle-filter-dim
+  "TAB"              #'f90-ts-toc-buffer-toggle-refs
+  "<backtab>"        #'f90-ts-toc-buffer-collapse-all-refs
+  "R"                #'f90-ts-toc-buffer-toggle-refs-show
+  "q"                #'f90-ts-toc-buffer-quit
+  "?"                #'f90-ts-toc-transient
+  "C-g"              #'f90-ts-toc-buffer-quit
+  "<mouse-1>"        #'f90-ts-toc-buffer-mouse-preview
+  "<double-mouse-1>" #'f90-ts-toc-buffer-mouse-jump
+  "<mouse-2>"        #'f90-ts-toc-buffer-mouse-jump
+  "<mouse-3>"        #'f90-ts-toc-buffer-context-menu)
+
+
+(easy-menu-define f90-ts-toc-mode-menu f90-ts-toc-mode-map
+  "Menu for the F90-TS TOC side panel."
+  '("f90-ts-toc"
+    ["Jump to entry"     f90-ts-toc-buffer-jump    :active t]
+    ["Preview entry"     f90-ts-toc-buffer-preview :active t]
+    ["Mark/unmark node"  f90-ts-toc-buffer-mark-node :active t]
+    ["Mark/unmark node with doc comments"
+     f90-ts-toc-buffer-mark-node-with-doc :active t]
+    ["Comment/uncomment node" f90-ts-toc-buffer-comment-node :active t]
+    ["Comment/uncomment node (custom prefix)"
+     f90-ts-toc-buffer-comment-node-custom :active t]
+    ["Narrow/widen to node" f90-ts-toc-buffer-narrow-node :active t]
+    ["Delete registers in node" f90-ts-toc-buffer-delete-registers :active t]
+    "---"
+    ["Show variables"    f90-ts-toc-buffer-toggle-variables
+     :style toggle :selected f90-ts-toc-show-variables]
+    ["Show interfaces" f90-ts-toc-buffer-toggle-interface-blocks
+     :style toggle :selected f90-ts-toc-show-interface-blocks]
+    ["Include doc comments" f90-ts-toc-buffer-toggle-doc-comments
+     :style toggle :selected f90-ts-toc-include-doc-comments]
+    ["Abbreviate labels" f90-ts-toc-buffer-toggle-abbreviations
+     :style toggle :selected f90-ts-toc-abbreviate-labels]
+    ["Show reference indicators" f90-ts-toc-buffer-toggle-refs-show
+     :style toggle :selected f90-ts-toc-show-refs]
+    ["Record and show registers" f90-ts-toc-buffer-toggle-registers
+     :style toggle :selected f90-ts-toc-use-jump-registers]
+    ["Show diagnostics" f90-ts-toc-buffer-toggle-diagnostics
+     :style toggle :selected f90-ts-toc-show-diagnostics]
+    ("Shorten long names"
+     ["Truncate at window edge" (f90-ts-toc-buffer-set-shortening 'truncate)
+      :style radio :selected (eq f90-ts-toc-name-shortening 'truncate)]
+     ["Shorten from the left"   (f90-ts-toc-buffer-set-shortening 'left)
+      :style radio :selected (eq f90-ts-toc-name-shortening 'left)]
+     ["Shorten from the right"  (f90-ts-toc-buffer-set-shortening 'right)
+      :style radio :selected (eq f90-ts-toc-name-shortening 'right)]
+     "---"
+     ["Cycle" f90-ts-toc-buffer-cycle-shortening])
+    ["Panel on right side" f90-ts-toc-buffer-toggle-side
+     :style toggle :selected (eq f90-ts-toc-buffer-side 'right)]
+    "---"
+    ["Filter entries..." f90-ts-toc-buffer-filter :active t]
+    ["Filter is regexp" f90-ts-toc-buffer-toggle-regexp
+     :style toggle :selected f90-ts-toc--filter-is-regexp]
+    ["Dim filtered entries" f90-ts-toc-buffer-toggle-filter-dim
+     :style toggle :selected f90-ts-toc-filter-dim]
+    ["Clear filter" f90-ts-toc-buffer-filter-clear
+     :active (not (string-empty-p f90-ts-toc--filter))]
+    "---"
+    ["Refresh"           f90-ts-toc-buffer-refresh :active t]
+    "---"
+    ["Quit"              f90-ts-toc-buffer-quit    :active t]))
+
+
+;; the keymap of the reference indicators is not a keymap of the mode, but it
+;; inherits from it
+(set-keymap-parent f90-ts-toc--indicator-map f90-ts-toc-mode-map)
+
+
+;;;-----------------------------------------------------------------------------
+;;; toc buffer: update
 
 (defun f90-ts-toc--buffer-update (src)
   "Rebuild the toc buffer from the f90-ts source buffer SRC and return it.
 This only fills the buffer, and might adjust point.  It does not display it."
-  (let* ((tree-nodes (with-current-buffer src
-                       (save-restriction
-                         (widen)
-                         (f90-ts-toc--buffer-from-sparse-tree
-                          (f90-ts-toc--tree-build)))))
+  (let* ((tree-nodes (f90-ts-toc--source-tree-nodes src))
          (tick       (buffer-chars-modified-tick src))
          (toc-buf    (get-buffer-create f90-ts-toc--buffer-name)))
     (with-current-buffer toc-buf
       ;; only on first creation, otherwise defvar-local variables are deleted
       (unless (derived-mode-p 'f90-ts-toc-mode)
         (f90-ts-toc-mode))
-      (let ((same-source (eq src f90-ts-toc--buffer-source)))
-        ;; every source buffer has its own filter
-        (unless same-source
-          (f90-ts-toc--load-filter src))
-        (setq f90-ts-toc--buffer-source      src
-              f90-ts-toc--buffer-source-tick tick
-              f90-ts-toc--buffer-nodes       tree-nodes)
-        (f90-ts-toc--buffer-refs-prune tree-nodes)
-        (f90-ts-toc--buffer-render tree-nodes same-source)
-        (f90-ts-toc--buffer-apply-confine)))
+      (f90-ts-toc--buffer-update-nodes src tree-nodes tick))
     toc-buf))
 
 
 ;;;-----------------------------------------------------------------------------
 ;;; toc buffer: transient menu
-
 
 (defun f90-ts-toc--transient-state (label state)
   "Return LABEL followed by the indicator STATE, for a suffix description.
@@ -206,7 +297,6 @@ The keys are the same as in `f90-ts-toc-mode-map'."
 
 ;;;-----------------------------------------------------------------------------
 ;;; toc buffer: background timer
-
 
 (defun f90-ts-toc--cancel-timers ()
   "Cancel the idle timers of the toc buffer.

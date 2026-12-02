@@ -53,15 +53,6 @@
 (defvar f90-ts-toc-mode-menu)
 
 
-(defvar-local f90-ts-toc--source-filter nil
-  "The filter of the toc buffer for this source buffer, or nil if there is none.
-It is the cons (STRING . IS-REGEXP) of `f90-ts-toc--filter' and
-`f90-ts-toc--filter-is-regexp'.  It is stored here whenever the filter changes,
-see `f90-ts-toc--store-filter', and loaded if the toc buffer switches to this
-source buffer, see `f90-ts-toc--load-filter'.  So the filter of a buffer is
-kept while another buffer is shown in the toc buffer.")
-
-
 (defvar f90-ts-toc--filter-history nil
   "Minibuffer history of the filter strings of the toc buffer.")
 
@@ -589,24 +580,6 @@ MODE is one of `truncate', `left' and `right', see
 ;;; toc buffer: filter commands
 
 
-(defun f90-ts-toc--store-filter ()
-  "Store the current filter in the source buffer of the toc buffer.
-Must be called with the toc buffer as current buffer."
-  (when (buffer-live-p f90-ts-toc--buffer-source)
-    (let ((state (cons f90-ts-toc--filter f90-ts-toc--filter-is-regexp)))
-      (with-current-buffer f90-ts-toc--buffer-source
-        (setq f90-ts-toc--source-filter state)))))
-
-
-(defun f90-ts-toc--load-filter (src)
-  "Make the filter stored in the source buffer SRC the current filter.
-A buffer without stored filter has the empty one."
-  (let ((state (buffer-local-value 'f90-ts-toc--source-filter src)))
-    (setq f90-ts-toc--filter               (or (car state) "")
-          f90-ts-toc--filter-is-regexp     (cdr state)
-          f90-ts-toc--filter-valid-pattern nil)))
-
-
 (defun f90-ts-toc--buffer-refilter ()
   "Render the toc buffer again after the filter changed.
 The filter is stored in the source buffer.  The panel is shown from the top, so
@@ -763,60 +736,25 @@ EVENT is the click on the filter line."
 
 
 ;;;-----------------------------------------------------------------------------
-;;; toc buffer: mode and entry points
+;;; toc buffer: refresh
 
+(defun f90-ts-toc-buffer-refresh ()
+  "Rebuild the toc buffer from the source buffer.
+All cached references become stale, and the expanded ones are fetched again."
+  (interactive)
+  (let ((src (or f90-ts-toc--buffer-source
+                 (user-error "Not linked to a F90-TS source buffer"))))
+    (unless (buffer-live-p src)
+      (user-error "Linked source buffer no longer live"))
+    ;; invalidate the shared cache
+    (with-current-buffer src
+      (setq f90-ts-toc--tree-cache-root nil))
+    ;; stale references are refetched lazily, see
+    ;; `f90-ts-toc--refs-schedule-refresh-if-stale'
+    (f90-ts-toc--project-changed (f90-ts-toc--project-key src))
+    (f90-ts-toc--buffer-rerender)
+    (f90-ts-toc--refs-schedule-refresh-if-stale)))
 
-(easy-menu-define f90-ts-toc-mode-menu f90-ts-toc-mode-map
-  "Menu for the F90-TS TOC side panel."
-  '("f90-ts-toc"
-    ["Jump to entry"     f90-ts-toc-buffer-jump    :active t]
-    ["Preview entry"     f90-ts-toc-buffer-preview :active t]
-    ["Mark/unmark node"  f90-ts-toc-buffer-mark-node :active t]
-    ["Mark/unmark node with doc comments"
-     f90-ts-toc-buffer-mark-node-with-doc :active t]
-    ["Comment/uncomment node" f90-ts-toc-buffer-comment-node :active t]
-    ["Comment/uncomment node (custom prefix)"
-     f90-ts-toc-buffer-comment-node-custom :active t]
-    ["Narrow/widen to node" f90-ts-toc-buffer-narrow-node :active t]
-    ["Delete registers in node" f90-ts-toc-buffer-delete-registers :active t]
-    "---"
-    ["Show variables"    f90-ts-toc-buffer-toggle-variables
-     :style toggle :selected f90-ts-toc-show-variables]
-    ["Show interfaces" f90-ts-toc-buffer-toggle-interface-blocks
-     :style toggle :selected f90-ts-toc-show-interface-blocks]
-    ["Include doc comments" f90-ts-toc-buffer-toggle-doc-comments
-     :style toggle :selected f90-ts-toc-include-doc-comments]
-    ["Abbreviate labels" f90-ts-toc-buffer-toggle-abbreviations
-     :style toggle :selected f90-ts-toc-abbreviate-labels]
-    ["Show reference indicators" f90-ts-toc-buffer-toggle-refs-show
-     :style toggle :selected f90-ts-toc-show-refs]
-    ["Record and show registers" f90-ts-toc-buffer-toggle-registers
-     :style toggle :selected f90-ts-toc-use-jump-registers]
-    ["Show diagnostics" f90-ts-toc-buffer-toggle-diagnostics
-     :style toggle :selected f90-ts-toc-show-diagnostics]
-    ("Shorten long names"
-     ["Truncate at window edge" (f90-ts-toc-buffer-set-shortening 'truncate)
-      :style radio :selected (eq f90-ts-toc-name-shortening 'truncate)]
-     ["Shorten from the left"   (f90-ts-toc-buffer-set-shortening 'left)
-      :style radio :selected (eq f90-ts-toc-name-shortening 'left)]
-     ["Shorten from the right"  (f90-ts-toc-buffer-set-shortening 'right)
-      :style radio :selected (eq f90-ts-toc-name-shortening 'right)]
-     "---"
-     ["Cycle" f90-ts-toc-buffer-cycle-shortening])
-    ["Panel on right side" f90-ts-toc-buffer-toggle-side
-     :style toggle :selected (eq f90-ts-toc-buffer-side 'right)]
-    "---"
-    ["Filter entries..." f90-ts-toc-buffer-filter :active t]
-    ["Filter is regexp" f90-ts-toc-buffer-toggle-regexp
-     :style toggle :selected f90-ts-toc--filter-is-regexp]
-    ["Dim filtered entries" f90-ts-toc-buffer-toggle-filter-dim
-     :style toggle :selected f90-ts-toc-filter-dim]
-    ["Clear filter" f90-ts-toc-buffer-filter-clear
-     :active (not (string-empty-p f90-ts-toc--filter))]
-    "---"
-    ["Refresh"           f90-ts-toc-buffer-refresh :active t]
-    "---"
-    ["Quit"              f90-ts-toc-buffer-quit    :active t]))
 
 (provide 'f90-ts-toc-operations)
 

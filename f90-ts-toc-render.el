@@ -36,47 +36,9 @@
 
 ;; Back references to files later in the load order.  These are only used
 ;; at run time, after everything is loaded.
-(declare-function f90-ts-toc--buffer-apply-jump-margin "f90-ts-toc-indicators")
-(declare-function f90-ts-toc--buffer-update-diagnostic-marks "f90-ts-toc-indicators")
-(declare-function f90-ts-toc--buffer-update-jump-history-marks "f90-ts-toc-indicators")
-(defvar f90-ts-toc--buffer-drawn-registers)
-(declare-function f90-ts-toc--buffer-render-refs "f90-ts-toc-references")
-(declare-function f90-ts-toc--buffer-show-busy "f90-ts-toc-references")
-(declare-function f90-ts-toc--refs-add-indicator "f90-ts-toc-references")
-(declare-function f90-ts-toc--refs-available-p "f90-ts-toc-references")
-(declare-function f90-ts-toc--refs-expanded-p "f90-ts-toc-references")
-(declare-function f90-ts-toc--refs-indicator "f90-ts-toc-references")
-(declare-function f90-ts-toc--refs-schedule-refresh-if-stale "f90-ts-toc-references")
-(declare-function f90-ts-toc-buffer-collapse-all-refs "f90-ts-toc-references")
-(declare-function f90-ts-toc-buffer-toggle-refs "f90-ts-toc-references")
-(declare-function f90-ts-toc-buffer-toggle-refs-show "f90-ts-toc-references")
-(declare-function f90-ts-toc-buffer-comment-node "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-comment-node-custom "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-context-menu "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-cycle-shortening "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-delete-registers "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-filter "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-filter-clear "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-jump "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-mark-node "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-mark-node-with-doc "f90-ts-toc-operations")
 (declare-function f90-ts-toc-buffer-mouse-filter "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-mouse-jump "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-mouse-preview "f90-ts-toc-operations")
 (declare-function f90-ts-toc-buffer-mouse-toggle-regexp "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-narrow-node "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-preview "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-toggle-abbreviations "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-toggle-doc-comments "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-toggle-filter-dim "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-toggle-interface-blocks "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-toggle-regexp "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-toggle-registers "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-toggle-side "f90-ts-toc-operations")
-(declare-function f90-ts-toc-buffer-toggle-variables "f90-ts-toc-operations")
-(declare-function f90-ts-toc--buffer-update "f90-ts-toc")
-(declare-function f90-ts-toc-buffer-quit "f90-ts-toc")
-(declare-function f90-ts-toc-transient "f90-ts-toc")
+
 
 
 ;;;-----------------------------------------------------------------------------
@@ -185,42 +147,6 @@ Clicking it toggles regexp matching, other clicks do nothing."
   "<mouse-1>"        #'f90-ts-toc-buffer-mouse-toggle-regexp)
 
 
-(defvar-keymap f90-ts-toc-mode-map
-  :doc "Keymap for `f90-ts-toc-mode'."
-  "RET"              #'f90-ts-toc-buffer-jump
-  "SPC"              #'f90-ts-toc-buffer-preview
-  "n"                #'next-line
-  "p"                #'previous-line
-  "g"                #'f90-ts-toc-buffer-refresh
-  "m"                #'f90-ts-toc-buffer-mark-node
-  "M"                #'f90-ts-toc-buffer-mark-node-with-doc
-  "c"                #'f90-ts-toc-buffer-comment-node
-  "C"                #'f90-ts-toc-buffer-comment-node-custom
-  "w"                #'f90-ts-toc-buffer-narrow-node
-  "D"                #'f90-ts-toc-buffer-delete-registers
-  "j"                #'f90-ts-toc-buffer-toggle-registers
-  "v"                #'f90-ts-toc-buffer-toggle-variables
-  "i"                #'f90-ts-toc-buffer-toggle-interface-blocks
-  "d"                #'f90-ts-toc-buffer-toggle-doc-comments
-  "a"                #'f90-ts-toc-buffer-toggle-abbreviations
-  "s"                #'f90-ts-toc-buffer-toggle-side
-  "t"                #'f90-ts-toc-buffer-cycle-shortening
-  "/"                #'f90-ts-toc-buffer-filter
-  "r"                #'f90-ts-toc-buffer-toggle-regexp
-  "x"                #'f90-ts-toc-buffer-filter-clear
-  "f"                #'f90-ts-toc-buffer-toggle-filter-dim
-  "TAB"              #'f90-ts-toc-buffer-toggle-refs
-  "<backtab>"        #'f90-ts-toc-buffer-collapse-all-refs
-  "R"                #'f90-ts-toc-buffer-toggle-refs-show
-  "q"                #'f90-ts-toc-buffer-quit
-  "?"                #'f90-ts-toc-transient
-  "C-g"              #'f90-ts-toc-buffer-quit
-  "<mouse-1>"        #'f90-ts-toc-buffer-mouse-preview
-  "<double-mouse-1>" #'f90-ts-toc-buffer-mouse-jump
-  "<mouse-2>"        #'f90-ts-toc-buffer-mouse-jump
-  "<mouse-3>"        #'f90-ts-toc-buffer-context-menu)
-
-
 ;;;-----------------------------------------------------------------------------
 ;;; toc buffer: rendering
 
@@ -248,10 +174,53 @@ It is the same as the filter, but only while the filter is typed.")
   "Width available for lines at the last render of the toc buffer.")
 
 
-(defvar f90-ts-toc--render-refs-available nil
-  "Non-nil while rendering if reference expansion is available for the source.
-Bound once per render by `f90-ts-toc--buffer-render' and read by
-`f90-ts-toc--buffer-render-nodes' so that the backend is queried only once.")
+(defvar f90-ts-toc--render-state nil
+  "Alist with the state of the extensions during a render, or nil.
+It is bound by `f90-ts-toc--buffer-render'.  The functions of
+`f90-ts-toc--render-start-hook' fill it, and the ones of
+`f90-ts-toc--line-suffix-functions' and `f90-ts-toc--node-lines-functions' read
+it, so that for example the backend of the references is queried only once per
+render and not once per entry.")
+
+
+;; Extension points.  The files for references and indicators plug into the
+;; rendering with these hooks, so that this file does not depend on them.
+
+(defvar f90-ts-toc--nodes-changed-functions nil
+  "Abnormal hook run with the new toc buffer nodes.
+It is run in the toc buffer by `f90-ts-toc--buffer-update-nodes' after the
+nodes have been replaced by a freshly built tree, and before it is rendered.")
+
+
+(defvar f90-ts-toc--render-start-hook nil
+  "Hook run in the toc buffer at the start of `f90-ts-toc--buffer-render'.
+It is run within the dynamic scope of the render, so its functions can set
+`f90-ts-toc--render-state'.")
+
+
+(defvar f90-ts-toc--line-suffix-functions nil
+  "Abnormal hook to get the text appended to the line of an entry.
+It is run by `f90-ts-toc--node-line' with `run-hook-with-args-until-success'
+and the arguments KIND, NAME and NODE-PATH of the entry.  A function returns a
+string, with its properties and a leading space if wanted, or nil.  The label of
+the entry is shortened to leave room for the string.")
+
+
+(defvar f90-ts-toc--node-lines-functions nil
+  "Abnormal hook to insert lines below the line of an entry.
+It is run by `f90-ts-toc--buffer-render-node' after the line of the entry has
+been inserted, with the arguments NODE-PATH, DEPTH (the one of the lines to
+insert, one more than the one of the entry) and DIMMED.  The functions insert
+their lines at point, each terminated by a newline.  The lines must not carry
+`f90-ts-toc-marker', since they are not entries.")
+
+
+(defvar f90-ts-toc--render-end-hook nil
+  "Hook run in the toc buffer at the end of `f90-ts-toc--buffer-render'.")
+
+
+(defvar f90-ts-toc--clear-hook nil
+  "Hook run in the toc buffer by `f90-ts-toc--buffer-clear' after it was emptied.")
 
 
 (defun f90-ts-toc--buffer-text-width (win)
@@ -530,17 +499,16 @@ in the name are highlighted."
   "Return the line of toc buffer NODE at DEPTH, without newline.
 NODE-PATH is the list of (KIND . NAME) pairs from the root to NODE, DIMMED
 non-nil if the filter dims the entry.  The line carries the properties of an
-entry, among them the marker, so it is one, and the reference indicator if
-reference expansion is available for NODE.  This only builds the string, see
-`f90-ts-toc--buffer-render-node' for inserting it."
+entry, among them the marker, so it is one, and the suffix provided by
+`f90-ts-toc--line-suffix-functions', that is the reference indicator.  This
+only builds the string, see `f90-ts-toc--buffer-render-node' for inserting it."
   (let* ((kind (f90-ts-toc-buffer-node-kind node))
          (name (f90-ts-toc-buffer-node-name node))
-         (indicator (and f90-ts-toc--render-refs-available
-                         (f90-ts-toc--referenceable-p kind name)
-                         (f90-ts-toc--refs-indicator node-path)))
-         ;; the label has to leave room for the indicator
-         (reserve (if indicator
-                      (1+ (string-width indicator))
+         (suffix (run-hook-with-args-until-success
+                  'f90-ts-toc--line-suffix-functions kind name node-path))
+         ;; the label has to leave room for the suffix
+         (reserve (if suffix
+                      (string-width suffix)
                     0))
          (line (propertize
                 (concat (make-string (f90-ts-toc--indent-width depth) ?\s)
@@ -558,15 +526,16 @@ reference expansion is available for NODE.  This only builds the string, see
          (line (if dimmed
                    (f90-ts-toc--add-face line 'f90-ts-toc-filter-dimmed-face)
                  line)))
-    (if indicator
-        (f90-ts-toc--refs-add-indicator line indicator node-path)
+    (if suffix
+        (concat line suffix)
       line)))
 
 
 (defun f90-ts-toc--buffer-render-node (node depth path)
   "Insert NODE at DEPTH into the toc buffer.
-PATH is the list of (KIND . NAME) pairs from the root to NODE.  Its references
-follow if they are expanded, and then its children."
+PATH is the list of (KIND . NAME) pairs from the root to NODE.  The lines of
+`f90-ts-toc--node-lines-functions' follow, that are its references if they are
+expanded, and then its children."
   (let* ((node-path (append path
                             (list (cons (f90-ts-toc-buffer-node-kind node)
                                         (f90-ts-toc-buffer-node-name node)))))
@@ -574,9 +543,8 @@ follow if they are expanded, and then its children."
                       (not (f90-ts-toc--filter-match-p
                             node f90-ts-toc--render-regexp)))))
     (insert (f90-ts-toc--node-line node depth node-path dimmed) "\n")
-    (when (and f90-ts-toc--render-refs-available
-               (f90-ts-toc--refs-expanded-p node-path))
-      (f90-ts-toc--buffer-render-refs node-path (1+ depth) dimmed))
+    (run-hook-with-args 'f90-ts-toc--node-lines-functions
+                        node-path (1+ depth) dimmed)
     (f90-ts-toc--buffer-render-nodes
      (f90-ts-toc-buffer-node-children node) (1+ depth) node-path)))
 
@@ -664,7 +632,10 @@ The entries are restricted by the filter, see `f90-ts-toc--filter-nodes', or,
 if `f90-ts-toc-filter-dim' is non-nil, all are shown and the ones not matching
 the filter are dimmed.
 If KEEP-VIEW is non-nil, restore the line of point and the first visible line
-afterwards, so that re-rendering the same source does not scroll the panel."
+afterwards, so that re-rendering the same source does not scroll the panel.
+The extensions (references, indicators) take part by
+`f90-ts-toc--render-start-hook', `f90-ts-toc--line-suffix-functions',
+`f90-ts-toc--node-lines-functions' and `f90-ts-toc--render-end-hook'."
   (let* ((inhibit-read-only t)
          (win  (get-buffer-window (current-buffer) 'visible))
          (view (and keep-view (f90-ts-toc--buffer-view-state win)))
@@ -674,12 +645,13 @@ afterwards, so that re-rendering the same source does not scroll the panel."
                                          f90-ts-toc--render-regexp))
          (f90-ts-toc--render-highlight (and f90-ts-toc--filter-typing
                                             f90-ts-toc--render-regexp))
-         (f90-ts-toc--render-refs-available (f90-ts-toc--refs-available-p))
+         (f90-ts-toc--render-state nil)
          (nodes (if (and f90-ts-toc--render-regexp
                          (not f90-ts-toc--render-dim))
                     (f90-ts-toc--filter-nodes tree-nodes
                                               f90-ts-toc--render-regexp)
                   tree-nodes)))
+    (run-hooks 'f90-ts-toc--render-start-hook)
     (setq f90-ts-toc--buffer-rendered-width f90-ts-toc--render-width)
     (f90-ts-toc--buffer-reset-position-marks)
     (remove-overlays (point-min) (point-max) 'f90-ts-toc-jump-history t)
@@ -687,10 +659,27 @@ afterwards, so that re-rendering the same source does not scroll the panel."
     (f90-ts-toc--buffer-render-header)
     (f90-ts-toc--buffer-render-nodes nodes 0)
     (f90-ts-toc--buffer-restore-view view win)
-    (f90-ts-toc--buffer-apply-jump-margin)
-    (f90-ts-toc--buffer-update-jump-history-marks)
-    (f90-ts-toc--buffer-update-diagnostic-marks)
-    (f90-ts-toc--buffer-show-busy)))
+    (run-hooks 'f90-ts-toc--render-end-hook)))
+
+
+(defun f90-ts-toc--buffer-update-nodes (src tree-nodes tick)
+  "Make TREE-NODES the content of the toc buffer, which must be current.
+TREE-NODES are the toc buffer nodes of the source buffer SRC, built when its
+modification tick was TICK, see `f90-ts-toc--source-tree-nodes'.  This renders
+them and adjusts the confinement, but does not display the buffer.  If SRC is
+a different source buffer than the one before, its filter is loaded.  The
+functions of `f90-ts-toc--nodes-changed-functions' are run with TREE-NODES
+before the rendering."
+  (let ((same-source (eq src f90-ts-toc--buffer-source)))
+    ;; every source buffer has its own filter
+    (unless same-source
+      (f90-ts-toc--load-filter src))
+    (setq f90-ts-toc--buffer-source      src
+          f90-ts-toc--buffer-source-tick tick
+          f90-ts-toc--buffer-nodes       tree-nodes)
+    (run-hook-with-args 'f90-ts-toc--nodes-changed-functions tree-nodes)
+    (f90-ts-toc--buffer-render tree-nodes same-source)
+    (f90-ts-toc--buffer-apply-confine)))
 
 
 (defun f90-ts-toc--source-restriction (src)
@@ -814,8 +803,8 @@ narrowed, or if the narrowed region contains no entry."
         f90-ts-toc--buffer-rendered-name      nil
         f90-ts-toc--buffer-restriction        nil
         f90-ts-toc--buffer-confine-cache      nil
-        f90-ts-toc--buffer-last-sync-pos      nil
-        f90-ts-toc--buffer-drawn-registers    nil)
+        f90-ts-toc--buffer-last-sync-pos      nil)
+  (run-hooks 'f90-ts-toc--clear-hook)
   (f90-ts-toc--buffer-update-dimming))
 
 
@@ -1041,26 +1030,12 @@ key typed into the filter."
           (progn
             (f90-ts-toc--buffer-render f90-ts-toc--buffer-nodes t)
             (f90-ts-toc--buffer-apply-confine))
-        (f90-ts-toc--buffer-update f90-ts-toc--buffer-source))
+        (let ((src f90-ts-toc--buffer-source))
+          (f90-ts-toc--buffer-update-nodes
+           src (f90-ts-toc--source-tree-nodes src)
+           (buffer-chars-modified-tick src))))
       (f90-ts-toc--buffer-sync-now pos (f90-ts-toc--buffer-source-point)))))
 
-
-(defun f90-ts-toc-buffer-refresh ()
-  "Rebuild the toc buffer from the source buffer.
-All cached references become stale, and the expanded ones are fetched again."
-  (interactive)
-  (let ((src (or f90-ts-toc--buffer-source
-                 (user-error "Not linked to a F90-TS source buffer"))))
-    (unless (buffer-live-p src)
-      (user-error "Linked source buffer no longer live"))
-    ;; invalidate the shared cache
-    (with-current-buffer src
-      (setq f90-ts-toc--tree-cache-root nil))
-    ;; stale references are refetched lazily, see
-    ;; `f90-ts-toc--refs-schedule-refresh-if-stale'
-    (f90-ts-toc--project-changed (f90-ts-toc--project-key src))
-    (f90-ts-toc--buffer-rerender)
-    (f90-ts-toc--refs-schedule-refresh-if-stale)))
 
 (provide 'f90-ts-toc-render)
 
