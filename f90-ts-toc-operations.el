@@ -34,10 +34,8 @@
 (require 'hl-line)
 (require 'pulse)
 
-(require 'f90-ts-auxiliary)
-(require 'f90-ts-mark-region)
-(require 'f90-ts-comment-region)
-
+(require 'f90-ts-toc-auxiliary)
+(require 'f90-ts-toc-lang)
 (require 'f90-ts-toc-indicators)
 (require 'f90-ts-toc-references)
 
@@ -77,8 +75,8 @@
   "Return the position in the source buffer to show for the entry at point.
 MARKER is the marker of the entry, see `f90-ts-toc--buffer-entry-marker'.
 For a structure that is the beginning of its line based span, see
-`f90-ts--node-span-line-bounds'.  Entries of the kinds in
-`f90-ts-toc--non-struct-kinds', for example variables, keep the position of
+`f90-ts-toc--node-span-line-bounds'.  Entries of the kinds in
+non-struct kinds, for example variables, keep the position of
 MARKER, since several of them can share one span."
   (let ((span (get-text-property (line-beginning-position) 'f90-ts-toc-span))
         (kind (get-text-property (line-beginning-position) 'f90-ts-toc-kind)))
@@ -140,10 +138,10 @@ mark in the panel by `f90-ts-toc-position-face' is moved to that entry too."
 (defun f90-ts-toc--buffer-entry-span (&optional trimmed)
   "Return the span (BEG . END) of the entry on the current line.
 The span refers to the source buffer.  It is the line based span, see
-`f90-ts--node-span-line-bounds', which is what the registers use.  If TRIMMED
-is non-nil return the trimmed span instead, see `f90-ts--node-span-trimmed',
-which is what the mark, narrow and comment operations use, consistent with
-`f90-ts-mark-region'.
+`f90-ts-toc--node-span-line-bounds', which is what the registers use.
+If TRIMMED is non-nil return the trimmed span instead, see
+`f90-ts-toc--node-span-trimmed', which is what the mark, narrow and
+comment operations use, consistent with the mark operation of the language.
 Signal a `user-error' if the line has no node, or if the source buffer was
 modified since the toc buffer was rendered, since then the span might be
 wrong."
@@ -164,7 +162,7 @@ wrong."
 A list of (BEG . END).  For a structure that is its whole line based span, so
 the registers in all of its sub-entries are included, unlike the own span which
 decides what a line shows, see `f90-ts-toc--own-ranges'.  Entries of the kinds
-in `f90-ts-toc--non-struct-kinds' share the span of their statement, for example
+in non-struct kinds share the span of their statement, for example
 the variables of `integer :: x, y, z'.  They only get their own share of it, so
 deleting at `y' does not touch a register at `x' or `z', see
 `f90-ts-toc--entry-share-span'.  Signal a `user-error' as
@@ -247,11 +245,12 @@ visible there."
          (win (f90-ts-toc--buffer-source-window src)))
     (if (with-current-buffer src
           (and (use-region-p)
-               (equal (f90-ts--region-trimmed) extent)))
+               (equal (f90-ts-toc--region-trimmed) extent)))
         (with-current-buffer src
           (deactivate-mark))
       (select-window win)
-      (f90-ts--mark-region (car extent) (cdr extent) f90-ts-mark-region-order))))
+      (with-current-buffer src
+        (f90-ts-toc--mark-region (car extent) (cdr extent))))))
 
 
 (defun f90-ts-toc-buffer-mark-node ()
@@ -276,9 +275,8 @@ on `f90-ts-toc-include-doc-comments'."
 (defun f90-ts-toc--line-structure-p (line)
   "Return non-nil if LINE of the toc buffer show(s) a structure.
 LINE is an element of the list returned by `f90-ts-toc--lines', or nil.
-Only structures such as modules, subroutines and types can be narrowed to.
-Variables, procedure statements and the separator before the contained
-procedures are no structures."
+Only structures can be narrowed to, not entries made from a single statement
+and not separators."
   (and (f90-ts-toc--line-get line 'f90-ts-toc-span)
        (not (f90-ts-toc--non-struct-kind-p
              (f90-ts-toc--line-get line 'f90-ts-toc-kind)))))
@@ -288,8 +286,8 @@ procedures are no structures."
   "Return the start of the toc buffer line of the structure at point.
 That is the line at point if it shows a structure, see
 `f90-ts-toc--line-structure-p'.  Otherwise it is the closest line above
-with a smaller depth showing a structure, which is for example the subroutine
-a variable is declared in."
+with a smaller depth showing a structure, which is for example the procedure
+a declaration belongs to."
   (let* ((bol  (line-beginning-position))
          (here (car (f90-ts-toc--lines bol (line-beginning-position 2)))))
     (if (f90-ts-toc--line-structure-p here)
@@ -388,8 +386,8 @@ narrows the source buffer to its structure, see `f90-ts-toc--buffer-walk'."
 
 (defun f90-ts-toc--buffer-comment-node-with (prefix)
   "Comment or uncomment the node of the entry at point using PREFIX.
-If PREFIX is nil, use `f90-ts-comment-region-default', otherwise
-`f90-ts-comment-region-with-prefix' with PREFIX.  The panel keeps the focus,
+If PREFIX is nil, use the default comment prefix of the language, otherwise
+PREFIX.  The panel keeps the focus,
 and point in the source buffer does not move.  This is the common part of
 `f90-ts-toc-buffer-comment-node' and `f90-ts-toc-buffer-comment-node-custom'."
   (let* ((span (f90-ts-toc--buffer-entry-span t))
@@ -398,39 +396,34 @@ and point in the source buffer does not move.  This is the common part of
     (with-selected-window (f90-ts-toc--buffer-source-window src)
       (barf-if-buffer-read-only)
       (save-excursion
-        (if prefix
-            (f90-ts-comment-region-with-prefix (car span) (cdr span) prefix)
-          (f90-ts-comment-region-default (car span) (cdr span)))))))
+        (f90-ts-toc--comment-region (car span) (cdr span) prefix)))))
 
 
 (defun f90-ts-toc-buffer-comment-node ()
   "Comment or uncomment the node of the entry at point in the source buffer.
-Use the trimmed span of the node and `f90-ts-comment-region-default', which
-comments or uncomments each line of the span.  The panel keeps the focus,
-and point in the source buffer does not move.
+Use the trimmed span of the node and the default comment prefix of the
+language, which comments or uncomments each line of the span.  The panel
+keeps the focus, and point in the source buffer does not move.
 See `f90-ts-toc-buffer-comment-node-custom' to choose another prefix."
   (interactive)
   (f90-ts-toc--buffer-comment-node-with nil))
 
 
 (defun f90-ts-toc--buffer-read-comment-prefix ()
-  "Read a comment prefix from the candidates of `f90-ts-comment-region-custom'.
-These are `f90-ts-extra-comment-prefixes' and `f90-ts-comment-region-prefix'.
+  "Read a comment prefix from the candidates of the language backend.
 Signal a `user-error' if the entry at point cannot be commented, before the
 user is asked."
   (f90-ts-toc--buffer-check-accessible (f90-ts-toc--buffer-entry-span t))
-  (completing-read "choose comment prefix: "
-                   (append f90-ts-extra-comment-prefixes
-                           (list f90-ts-comment-region-prefix))
-                   nil t nil nil (car f90-ts-extra-comment-prefixes)))
+  (let ((prefixes (f90-ts-toc--comment-prefixes)))
+    (completing-read "choose comment prefix: "
+                     prefixes nil t nil nil (car prefixes))))
 
 
 (defun f90-ts-toc-buffer-comment-node-custom (prefix)
   "Comment or uncomment the node of the entry at point using comment PREFIX.
 Like `f90-ts-toc-buffer-comment-node', but the prefix is not the default one.
-If called interactively, prompt for a prefix from
-`f90-ts-extra-comment-prefixes' and `f90-ts-comment-region-prefix', as
-`f90-ts-comment-region-custom' does.
+If called interactively, prompt for a prefix from the candidates of the
+language.
 The panel keeps the focus, and point in the source buffer does not move."
   (interactive (list (f90-ts-toc--buffer-read-comment-prefix)))
   (f90-ts-toc--buffer-comment-node-with prefix))
@@ -475,8 +468,8 @@ The panel keeps the focus, and point in the source buffer does not move."
 
 (defun f90-ts-toc-buffer-toggle-interface-blocks ()
   "Toggle display of interface blocks in the toc buffer.
-This applies to all interface blocks: generic, general (without a name), and
-abstract ones, together with their contents."
+This applies to the kinds which depend on `f90-ts-toc-show-interface-blocks',
+for Fortran all interface blocks together with their contents."
   (interactive)
   (setq f90-ts-toc-show-interface-blocks
         (not f90-ts-toc-show-interface-blocks))

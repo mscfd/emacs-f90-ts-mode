@@ -556,8 +556,8 @@ entry, nil at the top level.  It is threaded through the recursion and
 stored on each rendered line as `f90-ts-toc-key', so that xref expansion
 state can be keyed stably across re-renders.
 Variable entries are skipped unless `f90-ts-toc-show-variables' is non-nil,
-and interface blocks (generic, general, abstract) including their children
-unless `f90-ts-toc-show-interface-blocks' is non-nil.
+and interface blocks including their children unless
+`f90-ts-toc-show-interface-blocks' is non-nil.
 If `f90-ts-toc--render-dim' is non-nil, the lines of the entries not matching
 `f90-ts-toc--render-regexp' get the text property `f90-ts-toc-nomatch' and the
 face `f90-ts-toc-filter-dimmed-face'."
@@ -675,6 +675,7 @@ before the rendering."
     (unless same-source
       (f90-ts-toc--load-filter src))
     (setq f90-ts-toc--buffer-source      src
+          f90-ts-toc--buffer-lang        (f90-ts-toc--lang src)
           f90-ts-toc--buffer-source-tick tick
           f90-ts-toc--buffer-nodes       tree-nodes)
     (run-hook-with-args 'f90-ts-toc--nodes-changed-functions tree-nodes)
@@ -770,7 +771,7 @@ The header is not dimmed.  Remove all dimming if there is no confinement."
   "Dim the lines outside of the narrowed source region and keep point inside.
 Must be called with the toc buffer as current buffer.  If the source buffer is
 narrowed, the lines of the entries inside the narrowed region (for example a
-module, its variables, subroutines and types) are the confined ones, see
+module with its declarations, procedures and types) are the confined ones, see
 `f90-ts-toc--buffer-confine'.  All lines stay visible, but the other lines are
 dimmed, and point is moved onto a confined line if it is not on one.  Moving
 point out of the confined lines afterwards is walking, see
@@ -796,6 +797,7 @@ narrowed, or if the narrowed region contains no entry."
     (remove-overlays (point-min) (point-max) 'f90-ts-toc-jump-history t)
     (erase-buffer))
   (setq f90-ts-toc--buffer-source             nil
+        f90-ts-toc--buffer-lang               nil
         f90-ts-toc--buffer-source-tick        nil
         f90-ts-toc--buffer-project-key        nil
         f90-ts-toc--buffer-project-function   nil
@@ -852,12 +854,13 @@ buffer has no entries.
 
 For non-variable entries the associated entry is the closest one whose
 marker position is on or before the line of POS.  Entries of the kinds in
-`f90-ts-toc--non-struct-kinds' only count if they are on the same source line
-as POS.  Among those, the entry is selected if POS is >= the marker position,
-except for the first one on the line which also captures positions before it on
-that line.  If `f90-ts-toc-include-doc-comments' is non-nil, the doc comments
-before a structure belong to its entry, so a position there is associated with
-this entry.  See `f90-ts-toc--associated-entry'."
+non-struct kinds, see `f90-ts-toc--non-struct-kind-p', only count if they are
+on the same source line as POS.  Among those, the entry is selected if POS
+is >= the marker position, except for the first one on the line which also
+captures positions before it on that line.
+If `f90-ts-toc-include-doc-comments' is non-nil, the doc comments before a
+structure belong to its entry, so a position there is associated with this
+entry.  See `f90-ts-toc--associated-entry'."
   (f90-ts-toc--associated-entry
    (cl-loop
     for (bol . props) in (f90-ts-toc--lines (f90-ts-toc--buffer-body-start))

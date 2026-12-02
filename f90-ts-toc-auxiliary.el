@@ -32,6 +32,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'treesit)
 
 (require 'f90-ts-workaround)
 
@@ -173,6 +174,77 @@ The end of a range is exclusive."
              (and (<= (car r) pos)
                   (< pos (cdr r))))
            ranges))
+
+;;;-----------------------------------------------------------------------------
+;;; tree-sitter nodes and positions
+
+
+(defun f90-ts-toc--node-type-p (node type)
+  "Compare the type of NODE with TYPE.
+If TYPE is nil, return non-nil and ignore NODE.  If NODE is nil and TYPE is
+non-nil, return nil.  If TYPE is a string, return non-nil if the type of NODE is
+TYPE.  If TYPE is a list of strings, return non-nil if the type of NODE is
+among them."
+  (or (null type)
+      (and node
+           (let ((type-n (treesit-node-type node)))
+             (if (stringp type)
+                 (string= type-n type)
+               (and (member type-n type) t))))))
+
+
+(defun f90-ts-toc--node-span-trimmed (node)
+  "Return the trimmed span of NODE as cons cell (BEG . END).
+The trimmed span starts at the first non-blank character and ends at the last
+non-blank character of NODE."
+  (save-excursion
+    (cons (progn
+            (goto-char (treesit-node-start node))
+            (skip-chars-forward " \t\n\r\f")
+            (point))
+          (progn
+            (goto-char (treesit-node-end node))
+            (skip-chars-backward " \t\n\r\f")
+            (point)))))
+
+
+(defun f90-ts-toc--node-span-line-bounds (node)
+  "Return the line based span of NODE as cons cell (BEG . END).
+This is the trimmed span extended to the start of the line of BEG and the end
+of the line of END, see `f90-ts-toc--node-span-trimmed'."
+  (save-excursion
+    (cons (progn
+            (goto-char (treesit-node-start node))
+            (skip-chars-forward " \t\n\r\f")
+            (beginning-of-line)
+            (point))
+          (progn
+            (goto-char (treesit-node-end node))
+            (skip-chars-backward " \t\n\r\f")
+            (end-of-line)
+            (point)))))
+
+
+(defun f90-ts-toc--pos-first-nonspace (pos)
+  "Return the position of the first non-blank character of the line at POS."
+  (save-excursion
+    (goto-char pos)
+    (beginning-of-line)
+    (skip-chars-forward " \t")
+    (point)))
+
+
+(defun f90-ts-toc--region-trimmed ()
+  "Return (BEG . END) of the active region without surrounding whitespace."
+  (cons (save-excursion
+          (goto-char (region-beginning))
+          (skip-chars-forward " \t\n")
+          (point))
+        (save-excursion
+          (goto-char (region-end))
+          (skip-chars-backward " \t\n")
+          (point))))
+
 
 (provide 'f90-ts-toc-auxiliary)
 

@@ -77,19 +77,36 @@ TEXT is the text which was inserted into an empty buffer."
   "A query specification which is not part of the toc queries.")
 
 
+(defmacro f90-ts-mode-test--toc-with-fresh-cache (&rest body)
+  "Run BODY in an `f90-ts-mode' buffer with an empty query cache.
+The query cache lives in the toc backend and not in a variable, so it cannot be
+let-bound.  It is emptied for BODY and the original cache is restored
+afterwards, so that redefined queries in BODY do not leak into other tests.
+The backend is looked up through the major mode, hence the mode buffer."
+  (declare (indent 0))
+  `(with-temp-buffer
+     (f90-ts-mode)
+     (let* ((lang  (f90-ts-toc--lang-require))
+            (saved (f90-ts-toc-lang-cache lang)))
+       (setf (f90-ts-toc-lang-cache lang) nil)
+       (unwind-protect
+           (progn ,@body)
+         (setf (f90-ts-toc-lang-cache lang) saved)))))
+
+
 ;;;-----------------------------------------------------------------------------
 ;; cache of the query specifications
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-queries-cache-reused ()
   "Queries, capture keys and compiled query are computed once and shared."
-  (let ((f90-ts-toc--queries-cache nil))
+  (f90-ts-mode-test--toc-with-fresh-cache
     (should (eq (f90-ts-toc--queries-cache-get)
                 (f90-ts-toc--queries-cache-get)))
     (should (eq (f90-ts-toc--queries) (f90-ts-toc--queries)))
     (should (eq (f90-ts-toc--capture-keys) (f90-ts-toc--capture-keys)))
     (should (eq (f90-ts-toc--tree-query) (f90-ts-toc--tree-query)))
     (should (equal (f90-ts-toc--queries)
-                   (append f90-ts--nav-queries f90-ts-toc--extra-queries)))
+                   (append f90-ts--nav-queries f90-ts-toc--fortran-extra-queries)))
     (should (equal (f90-ts-toc--capture-keys)
                    (cl-loop
                     for (key . plist) in (f90-ts-toc--queries)
@@ -97,13 +114,13 @@ TEXT is the text which was inserted into an empty buffer."
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-queries-cache-stale-extra ()
-  "A changed `f90-ts-toc--extra-queries' rebuilds the cache and the query."
-  (let* ((f90-ts-toc--queries-cache nil)
-         (cache (f90-ts-toc--queries-cache-get))
-         (query (f90-ts-toc--tree-query)))
+  "A changed `f90-ts-toc--fortran-extra-queries' rebuilds the cache and the query."
+  (f90-ts-mode-test--toc-with-fresh-cache
+   (let* ((cache (f90-ts-toc--queries-cache-get))
+          (query (f90-ts-toc--tree-query)))
     (should-not (f90-ts-toc--query-plist "module_alias"))
-    (let ((f90-ts-toc--extra-queries
-           (cons f90-ts-mode-test--toc-alias-spec f90-ts-toc--extra-queries)))
+    (let ((f90-ts-toc--fortran-extra-queries
+           (cons f90-ts-mode-test--toc-alias-spec f90-ts-toc--fortran-extra-queries)))
       (should-not (eq cache (f90-ts-toc--queries-cache-get)))
       (should (f90-ts-toc--query-plist "module_alias"))
       (should (equal (alist-get 'name_alias (f90-ts-toc--capture-keys))
@@ -112,28 +129,28 @@ TEXT is the text which was inserted into an empty buffer."
       (should-not (eq query (f90-ts-toc--tree-query))))
     ;; back to the original value: the alias is gone again
     (should-not (f90-ts-toc--query-plist "module_alias"))
-    (should-not (assq 'name_alias (f90-ts-toc--capture-keys)))))
+    (should-not (assq 'name_alias (f90-ts-toc--capture-keys))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-queries-cache-stale-nav ()
   "The cache goes by identity: a new list with equal content is rebuilt."
-  (let* ((f90-ts-toc--queries-cache nil)
-         (cache   (f90-ts-toc--queries-cache-get))
-         (queries (f90-ts-toc--queries)))
+  (f90-ts-mode-test--toc-with-fresh-cache
+   (let* ((cache   (f90-ts-toc--queries-cache-get))
+          (queries (f90-ts-toc--queries)))
     (let ((f90-ts--nav-queries (copy-sequence f90-ts--nav-queries)))
       (should-not (eq cache (f90-ts-toc--queries-cache-get)))
-      (should (equal queries (f90-ts-toc--queries))))))
+      (should (equal queries (f90-ts-toc--queries)))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-query-plist ()
   "The first specification of a key wins, keys are strings."
-  (let* ((f90-ts-toc--queries-cache nil)
-         (duplicate '("module"
+  (f90-ts-mode-test--toc-with-fresh-cache
+   (let* ((duplicate '("module"
                       :label   "duplicate"
                       :capture name_duplicate
                       :query   "(module (module_statement (name) @name_duplicate))"))
-         (f90-ts-toc--extra-queries
-          (cons duplicate f90-ts-toc--extra-queries)))
+         (f90-ts-toc--fortran-extra-queries
+          (cons duplicate f90-ts-toc--fortran-extra-queries)))
     (should (equal (plist-get (f90-ts-toc--query-plist "module") :label)
                    "module"))
     (should (equal (plist-get (f90-ts-toc--query-plist "procedure_statement")
@@ -141,7 +158,7 @@ TEXT is the text which was inserted into an empty buffer."
                    '("interface")))
     (should-not (f90-ts-toc--query-plist "no_such_kind"))
     ;; no conversion of symbols
-    (should-not (f90-ts-toc--query-plist 'module))))
+    (should-not (f90-ts-toc--query-plist 'module)))))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -215,7 +232,7 @@ end module
                      "module"))
       (should (equal (f90-ts-toc--entity-key 'name_interface (nth 0 ifaces) keys)
                      "interface"))
-      ;; no name: only the kinds in `f90-ts-toc--anonymous-kinds' are listed
+      ;; no name: only the kinds in `f90-ts-toc--anonymous-kind-p' are listed
       (should (equal (f90-ts-toc--entity-key nil (nth 1 ifaces) keys)
                      "interface"))
       (should (equal (f90-ts-toc--entity-key nil (nth 2 ifaces) keys)
@@ -231,6 +248,14 @@ end module
 
 ;;;-----------------------------------------------------------------------------
 ;; position of contains
+
+(defun f90-ts-mode-test--toc-contains-pos (node groups)
+  "Return the position of the `contains' of NODE, or nil.
+GROUPS is the table of `f90-ts-toc--tree-entity-groups', which decides which
+nodes are structures, as in `f90-ts-toc--tree-make-entries'.  Needs a buffer
+in `f90-ts-mode', since the backend is found through the major mode."
+  (f90-ts-toc--separator-pos node (lambda (n) (gethash n groups))))
+
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-contains-pos-nesting ()
   "Each structure has the `contains' of its own, not of nested procedures."
@@ -248,11 +273,11 @@ end module
            (subs   (f90-ts-mode-test--toc-nodes root "subroutine")))
       (should (= (length subs) 2))
       ;; the outer subroutine comes first
-      (should (= (f90-ts-toc--contains-pos module groups)
+      (should (= (f90-ts-mode-test--toc-contains-pos module groups)
                  (f90-ts-mode-test--toc-nth-pos "contains" 0)))
-      (should (= (f90-ts-toc--contains-pos (nth 0 subs) groups)
+      (should (= (f90-ts-mode-test--toc-contains-pos (nth 0 subs) groups)
                  (f90-ts-mode-test--toc-nth-pos "contains" 1)))
-      (should-not (f90-ts-toc--contains-pos (nth 1 subs) groups)))))
+      (should-not (f90-ts-mode-test--toc-contains-pos (nth 1 subs) groups)))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-contains-pos-type ()
@@ -267,7 +292,7 @@ end module
               "end module\n")
     (let ((groups (f90-ts-toc--tree-entity-groups root))
           (module (car (f90-ts-mode-test--toc-nodes root "module"))))
-      (should-not (f90-ts-toc--contains-pos module groups)))))
+      (should-not (f90-ts-mode-test--toc-contains-pos module groups)))))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -307,7 +332,7 @@ end module
         (should (= (f90-ts-toc-entry-pos (car module))
                    (+ (f90-ts-mode-test--toc-text-pos text "module m")
                       (length "module "))))
-        (should (= (f90-ts-toc-entry-contains (car module))
+        (should (= (f90-ts-toc-entry-separator (car module))
                    (f90-ts-mode-test--toc-nth-pos "contains" 1)))
         (should-not (f90-ts-toc-entry-doc-beg (car module)))
         ;; one struct node with two names: one entry each, in source order
@@ -319,10 +344,10 @@ end module
         (should (equal (f90-ts-toc-entry-span (nth 0 (car decls)))
                        (f90-ts-toc-entry-span (nth 1 (car decls)))))
         (should (equal (f90-ts-toc-entry-span (car (car decls)))
-                       (f90-ts--node-span-trimmed decl-node)))
+                       (f90-ts-toc--node-span-trimmed decl-node)))
         ;; lines have neither contains nor doc comments, even if there is one
         (should (f90-ts-toc--doc-start decl-node))
-        (should-not (cl-some #'f90-ts-toc-entry-contains (car decls)))
+        (should-not (cl-some #'f90-ts-toc-entry-separator (car decls)))
         (should-not (cl-some #'f90-ts-toc-entry-doc-beg (car decls)))
         ;; structures have the doc comments
         (should (equal (mapcar #'f90-ts-toc-entry-name type) '("t")))
@@ -331,7 +356,7 @@ end module
         ;; subroutine
         (should (equal (mapcar #'f90-ts-toc-entry-name sub) '("s")))
         (should-not (f90-ts-toc-entry-doc-beg (car sub)))
-        (should-not (f90-ts-toc-entry-contains (car sub)))))))
+        (should-not (f90-ts-toc-entry-separator (car sub)))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-node-table-interfaces ()
@@ -357,7 +382,7 @@ end module
         (let ((entry (car (gethash (car listed) table))))
           (should (equal (f90-ts-toc-entry-key entry) "procedure_statement"))
           (should-not (f90-ts-toc-entry-doc-beg entry))
-          (should-not (f90-ts-toc-entry-contains entry)))))))
+          (should-not (f90-ts-toc-entry-separator entry)))))))
 
 
 (provide 'toc-tree)

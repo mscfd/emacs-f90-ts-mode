@@ -51,7 +51,7 @@ This is part of `f90-ts-mode'."
 
 (defface f90-ts-toc-procedure-face
   '((t :inherit font-lock-function-name-face :weight bold))
-  "Face for subroutine, function, and interface entries in toc buffer."
+  "Face for procedure-like entries in toc buffer."
   :group 'f90-ts-toc)
 
 
@@ -63,19 +63,19 @@ This is part of `f90-ts-mode'."
 
 (defface f90-ts-toc-module-face
   '((t :inherit font-lock-function-name-face :weight bold))
-  "Face for module, submodule, program entries in toc buffer."
+  "Face for module-like entries in toc buffer."
   :group 'f90-ts-toc)
 
 
 (defface f90-ts-toc-variable-face
   '((t :inherit default))
-  "Face for variable entries in toc buffer."
+  "Face for variable and other single statement entries in toc buffer."
   :group 'f90-ts-toc)
 
 
 (defface f90-ts-toc-separator-face
   '((t :inherit shadow))
-  "Face for the `contains' separator in toc buffer."
+  "Face for the separator in toc buffer."
   :group 'f90-ts-toc)
 
 
@@ -248,10 +248,10 @@ shortens the available text width of every line by one."
 
 
 (defcustom f90-ts-toc-contains-label "---contains---"
-  "Label of the separator shown in the toc buffer for `contains'.
-It separates the entries before and after the `contains' keyword of a module,
-submodule, program, procedure or type, if there are entries after it.
-If nil, no separator is shown."
+  "Label of the separator shown in the toc buffer.
+It separates the entries before and after the separator keyword of a
+structure (in Fortran there is a `contains' statement), if there are entries
+after it.  If nil, no separator is shown."
   :type '(choice (const :tag "No separator" nil) string)
   :safe (lambda (x) (or (null x) (stringp x)))
   :group 'f90-ts-toc)
@@ -339,9 +339,8 @@ Toggle interactively with `f90-ts-toc-buffer-toggle-variables'."
 
 (defcustom f90-ts-toc-show-interface-blocks t
   "If non-nil, show interface blocks in the toc buffer.
-This applies to all interface blocks (generic, general without a name,
-and abstract) together with their contents, like procedure statements and
-interface bodies.
+This applies to the kinds of the language backend which are marked :shown-if
+this option (for Fortran all interface blocks, together with their contents).
 Toggle interactively with `f90-ts-toc-buffer-toggle-interface-blocks'."
   :type 'boolean
   :safe #'booleanp
@@ -350,15 +349,15 @@ Toggle interactively with `f90-ts-toc-buffer-toggle-interface-blocks'."
 
 (defcustom f90-ts-toc-include-doc-comments t
   "If non-nil, comments before a structure belong to its entry.
-This aims at documentation comments with special comment prefix, such as \"!>\"
-recognised by doxygen or ford.
-It applies to entries like subroutines, functions, types, and interfaces, but
-not to variables.  If the previous sibling of the structure in the syntax tree
-is a comment, it is a doc comment, even if separated from the structure by an
-empty line.  Further comments before it only count if there is no empty line
-between them.  Point in such a comment line is then synced to the entry of the
-structure, and narrowing the source buffer to the entry also includes the doc
-comments.  Marking with and without doc comments is always available.
+This aims at documentation comments with a special comment prefix recognised
+by documentation tools.
+It applies to structures, but not to entries made from a single statement.
+If the previous sibling of the structure in the syntax tree is a comment,
+it is a doc comment, even if separated from the structure by an empty line.
+Further comments before it only count if there is no empty line between them.
+Point in such a comment line is then synced to the entry of the structure,
+and narrowing the source buffer to the entry also includes the doc comments.
+Marking with and without doc comments is always available.
 Toggle interactively with `f90-ts-toc-buffer-toggle-doc-comments'."
   :type 'boolean
   :safe #'booleanp
@@ -383,19 +382,13 @@ Toggle interactively with `f90-ts-toc-buffer-toggle-abbreviations'."
   :group 'f90-ts-toc)
 
 
-(defcustom f90-ts-toc-short-labels
-  '(("program"                 . "prog")
-    ("module"                  . "mod")
-    ("submodule"               . "smod")
-    ("subroutine"              . "sub")
-    ("function"                . "fun")
-    ("module_procedure"        . "proc")
-    ("procedure_statement"     . "proc")
-    ("derived_type_definition" . "type")
-    ("interface"               . "ifc")
-    ("variable_declaration"    . "var"))
+(defcustom f90-ts-toc-short-labels nil
   "Alist mapping entry kinds to short labels in the toc buffer.
-Entries of a kind without an element here use their long label.
+The labels of the language backend are used for kinds without an element here,
+see `f90-ts-toc-lang', so this only needs the kinds to override.  Kinds
+without any short label use their long label.  For example, to abbreviate the
+kind \"function\" as \"fn\", use
+  ((\"function\" . \"fn\"))
 Only used if `f90-ts-toc-abbreviate-labels' is non-nil."
   :type '(alist :key-type string :value-type string)
   :safe (lambda (x)
@@ -422,7 +415,7 @@ Toggle interactively with `f90-ts-toc-buffer-toggle-refs-show'."
   "Function called to fetch the references of an entry marker.
 It receives one argument, a marker pointing at the entry identifier in the
 source buffer, and returns a list of `xref-item' objects, sorted by file and
-line with the declaration and use statements dropped.  The default,
+line with the declaration and the skipped references dropped.  The default,
 `f90-ts-toc--refs-fetch', uses the xref backend of the source buffer.
 Bind this to a stub returning `xref-item' objects made with `xref-make'
 to exercise the reference display without an LSP server."
@@ -431,7 +424,7 @@ to exercise the reference display without an LSP server."
 
 
 (defcustom f90-ts-toc-project-function nil
-  "How to identify the project of a Fortran source buffer.
+  "How to identify the project of a source buffer.
 Identifying projects is necessary to handle and update references in other
 files of the same project.
 Nil means that no projects are recognised and files do not interact with

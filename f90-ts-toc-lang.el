@@ -1,4 +1,4 @@
-;;; f90-ts-toc-lang.el --- Language specific parts (Fortran) of the f90-ts toc panel -*- lexical-binding: t; -*-
+;;; f90-ts-toc-lang.el --- Language backend interface of the f90-ts toc panel -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2025-2026 Martin Stein
 
@@ -23,183 +23,305 @@
 
 ;;; Commentary:
 
-;; Everything which is specific to the language of the source buffers (currently
-;; Fortran): entry kinds, faces, hidden and anonymous kinds, node tests used by
-;; the tree builder and the reference filter.
+;; The interface between the toc panel and the language of the source buffers.
+;; Everything which depends on the grammar is described by one
+;; `f90-ts-toc-lang' struct per major mode family, which is registered with
+;; `f90-ts-toc-register-lang'.  The Fortran backend is in `f90-ts-toc-fortran'.
+;;
+;; The panel code (core, render, references, indicators, operations) never
+;; names a grammar, a node type or a mode of the language.  It uses the
+;; functions of this file, which find the backend of the current context and
+;; call its slots.  The context is the source buffer associated with the toc,
+;; or the current buffer if that is a source buffer.
 ;;
 ;; Part of the f90-ts toc panel, see `f90-ts-toc.el'.
 
 ;;; Code:
 
 (require 'cl-lib)
-(require 'treesit)
-
-(require 'f90-ts-auxiliary)
-
-(require 'f90-ts-toc-custom)
-(require 'f90-ts-toc-auxiliary)
-
-;; Back references to files later in the load order.  These are only used
-;; at run time, after everything is loaded.
-(declare-function f90-ts-toc--ref-statement-p "f90-ts-toc-references")
+(require 'subr-x)
 
 
 ;;;-----------------------------------------------------------------------------
-;;; Entry kinds and faces
+;;; Backend struct and registry
 
 
-(defconst f90-ts-toc--faces
-  '(("program"                  :face f90-ts-toc-module-face)
-    ("module"                   :face f90-ts-toc-module-face)
-    ("submodule"                :face f90-ts-toc-module-face)
-    ("subroutine"               :face f90-ts-toc-procedure-face)
-    ("function"                 :face f90-ts-toc-procedure-face)
-    ("module_procedure"         :face f90-ts-toc-procedure-face)
-    ("derived_type_definition"  :face f90-ts-toc-type-face)
-    ("interface"                :face f90-ts-toc-procedure-face)
-    ("procedure_statement"      :face f90-ts-toc-procedure-face)
-    ("variable_declaration"     :face f90-ts-toc-variable-face))
-  "Face lookup by type key.
-This complements `f90-ts-toc--queries'.")
+(cl-defstruct f90-ts-toc-lang
+  "Description of the language of the source buffers of the toc panel.
+NAME is a symbol which identifies the backend, MODES the list of major modes
+it serves (derived modes are served too), LANGUAGE the tree-sitter language.
+
+QUERIES are the query specifications, a list of elements (KEY . PLIST).  KEY is
+the string which names the kind.  PLIST has the :query (tree-sitter query
+string with the struct captured by the outer pattern and the name captured as
+:capture), the :label of the kind, and optionally :leaf and :parent.  :parent
+is a list of node types, if present an entry is only made if the parent of its
+struct node is of one of these types.
+QUERIES is a list or a function without arguments which returns a list.  The
+list must satisfy `eq' as long as the specifications did not change.
+
+KINDS is an alist mapping a kind (the key of a query specification) to a plist
+with the properties
+  :face      face of the entry, default `f90-ts-toc-variable-face'.
+  :short     short label, used if `f90-ts-toc-abbreviate-labels' is non-nil.
+  :struct-p  nil for kinds of entries made from a single statement, which
+             may yield several entries sharing one span, for example a
+             declaration of several names.  Such entries have no body, no
+             separator and no doc comments, and are only associated with a
+             position on their own line.  Default t.
+  :anonymous non-nil if the structure is listed even if no name was captured.
+  :shown-if  variable symbol: entries of the kind are hidden if its value is
+             nil.
+
+SEPARATOR-NAME is the name of the separator shown in tooltips, for example
+\"contains\", default \"separator\".
+
+IDENTIFIER-CHARS is the argument of `skip-chars-forward' which matches the
+characters of an identifier.  If nil, which is the default, the identifier is
+what the syntax table of the source buffer treats as a symbol, the same as
+`forward-symbol' and the `symbol' thing of `thing-at-point'.  Only set it for
+a language whose syntax table does not classify the identifier characters as
+word or symbol constituents.
+
+The function slots are:
+  SEPARATOR-POS (STRUCT-NODE STRUCT-P): position of the keyword which
+    separates the declarations of STRUCT-NODE from its procedures, or nil.
+  STRUCT-P is a predicate: it is non-nil for the nodes
+    which are structures themselves, whose own separator must be ignored.
+  ANONYMOUS-NAME (STRUCT-NODE): name for a structure without captured name, or
+    nil.
+  COMMENT-P (NODE): non-nil if NODE is a comment.
+  REF-SKIP-P (NODE): non-nil if a reference inside NODE is no real reference.
+    It is called for the leaf node of a reference and its ancestors.
+  REFERENCEABLE-P (KIND NAME): non-nil if an entry can have references.
+  MARK-REGION (BEG END): mark the region.
+  COMMENT-REGION (BEG END PREFIX): comment or uncomment the region, with the
+    default prefix if PREFIX is nil.
+  COMMENT-PREFIXES (): list of the comment prefixes to choose from.
+Missing function slots disable the feature, or use a neutral default.
+
+CACHE is used by the panel for data derived from QUERIES."
+  name modes language queries kinds separator-name identifier-chars
+  separator-pos anonymous-name comment-p ref-skip-p referenceable-p
+  mark-region comment-region comment-prefixes
+  cache)
 
 
-(defconst f90-ts-toc--extra-queries
-  '(("procedure_statement"
-     :label   "procedure"
-     :capture name_iface_proc
-     :parent  ("interface")
-     :query   "(procedure_statement (procedure_kind) declarator: (method_name) @name_iface_proc)"
-     :leaf    t))
-  "Query specifications for the toc buffer in addition to `f90-ts--nav-queries'.
-Format as in `f90-ts--nav-queries'.  The additional property :parent is a
-list of node types.  If present, an entry is only created if the parent of its
-struct node is of one of these types.  For example, `procedure_statement' also
-occurs for type-bound procedures, which are not listed.")
+(defvar f90-ts-toc--langs nil
+  "List of the registered `f90-ts-toc-lang' backends.")
 
 
-(defconst f90-ts-toc--anonymous-kinds '("interface")
-  "Kinds whose structure is listed even if no name was captured.
-This applies to interface blocks without a generic name.")
+(defun f90-ts-toc-register-lang (lang)
+  "Register the backend LANG, replacing the one with the same name."
+  (setq f90-ts-toc--langs
+        (cons lang (cl-remove (f90-ts-toc-lang-name lang)
+                              f90-ts-toc--langs
+                              :key #'f90-ts-toc-lang-name)))
+  lang)
+
+
+(defvar-local f90-ts-toc--buffer-lang nil
+  "The backend of the source buffer shown in the toc buffer, or nil.
+This is only set in the toc buffer, see `f90-ts-toc--buffer-update-nodes'.")
+
+
+(defun f90-ts-toc--lang-for-buffer (buffer)
+  "Return the backend which serves the major mode of BUFFER, or nil."
+  (when (buffer-live-p buffer)
+    (let ((mode (buffer-local-value 'major-mode buffer)))
+      (cl-find-if (lambda (lang)
+                    (apply #'provided-mode-derived-p
+                           mode (f90-ts-toc-lang-modes lang)))
+                  f90-ts-toc--langs))))
+
+
+(defun f90-ts-toc--lang (&optional buffer)
+  "Return the backend for BUFFER, or nil if there is none.
+Without BUFFER use the backend of the toc buffer's source buffer if the current
+buffer is the toc buffer, otherwise the one of the current buffer."
+  (if buffer
+      (f90-ts-toc--lang-for-buffer buffer)
+    (or f90-ts-toc--buffer-lang
+        (f90-ts-toc--lang-for-buffer (current-buffer)))))
+
+
+(defun f90-ts-toc--lang-supported-p (&optional buffer)
+  "Return non-nil if BUFFER, default the current buffer, has a backend."
+  (and (f90-ts-toc--lang-for-buffer (or buffer (current-buffer))) t))
+
+
+(defun f90-ts-toc--lang-mode-hooks ()
+  "Return the mode hooks of all modes served by the registered backends."
+  (delete-dups
+   (cl-loop
+    for lang in f90-ts-toc--langs
+    append (mapcar (lambda (mode)
+                     (intern (format "%s-hook" mode)))
+                   (f90-ts-toc-lang-modes lang)))))
+
+
+(defun f90-ts-toc--lang-require ()
+  "Return the current backend, or signal a `user-error' if there is none."
+  (or (f90-ts-toc--lang)
+      (user-error "No toc backend for major mode %s" major-mode)))
+
+
+(defun f90-ts-toc--lang-queries (lang)
+  "Return the query specifications of LANG."
+  (let ((queries (f90-ts-toc-lang-queries lang)))
+    (if (functionp queries)
+        (funcall queries)
+      queries)))
+
+
+;;;-----------------------------------------------------------------------------
+;;; Kinds
+
+(defun f90-ts-toc--kind-prop (kind prop)
+  "Return property PROP of KIND in the kind table of the current backend."
+  (when-let* ((kind)
+              (lang (f90-ts-toc--lang)))
+    (plist-get (cdr (assoc kind (f90-ts-toc-lang-kinds lang)))
+               prop)))
 
 
 (defun f90-ts-toc--entry-face (key)
-  "Return the face for KEY stored in `f90-ts-toc--faces'.
-If no :face property is present, return `f90-ts-toc-variable-face' as default."
-  (or (plist-get (alist-get key f90-ts-toc--faces nil nil #'string=) :face)
+  "Return the face of the entries of kind KEY.
+Default is `f90-ts-toc-variable-face'."
+  (or (f90-ts-toc--kind-prop key :face)
       'f90-ts-toc-variable-face))
 
 
 (defun f90-ts-toc--kind-hidden-p (kind)
   "Return non-nil if entries of KIND are hidden by the display options."
-  (and kind
-       (or (and (not f90-ts-toc-show-variables)
-                (string= kind "variable_declaration"))
-           (and (not f90-ts-toc-show-interface-blocks)
-                (member kind '("interface" "procedure_statement"))))))
-
-
-(defconst f90-ts-toc--non-struct-kinds
-  '("variable_declaration" "procedure_statement")
-  "Kinds of entries made from a single statement, not from a block structure.
-One statement may yield several entries which share one span, for example
-  integer :: a, b, c       (variable_declaration: entries a, b and c)
-  module procedure f, g    (procedure_statement: entries f and g)
-Such entries have no body, no `contains' and no doc comments, and cannot be
-narrowed to.  They are only associated with point on their own line.")
+  (when-let* ((var (f90-ts-toc--kind-prop kind :shown-if)))
+    (not (symbol-value var))))
 
 
 (defun f90-ts-toc--non-struct-kind-p (kind)
-  "Return non-nil if KIND is in `f90-ts-toc--non-struct-kinds'."
-  (and kind
-       (cl-member kind f90-ts-toc--non-struct-kinds :test #'string=)
-       t))
+  "Return non-nil if entries of KIND are made from a single statement.
+One statement may yield several entries which share one span, for example
+in fortran
+  integer :: a, b, c       (variable_declaration: entries a, b and c)
+  module procedure f, g    (procedure_statement: entries f and g)
+Such entries have no body, no separator and no doc comments, and cannot be
+narrowed to.  They are only associated with point on their own line."
+  (when-let* ((kind)
+              (lang (f90-ts-toc--lang))
+              (props (cdr (assoc kind (f90-ts-toc-lang-kinds lang)))))
+    (and (plist-member props :struct-p)
+         (not (plist-get props :struct-p)))))
+
+
+(defun f90-ts-toc--anonymous-kind-p (kind)
+  "Return non-nil if the structure of KIND is listed without a name."
+  (and (f90-ts-toc--kind-prop kind :anonymous) t))
 
 
 ;;;-----------------------------------------------------------------------------
-;;; Tree-sitter node tests
+;;; Backend functions
 
 
-(defun f90-ts-toc--contains-pos (struct-node groups)
-  "Return the position of the keyword separating procedures in STRUCT-NODE.
-This is the start of the \"contains\" statement of STRUCT-NODE, or nil.
-The statement is either a child of STRUCT-NODE or a child of a wrapper node
-which is a child of STRUCT-NODE (like the list of internal procedures).
-Children which are struct nodes in GROUPS themselves, see
-`f90-ts-toc--tree-entity-groups', are not searched, so that a nested procedure
-or type does not contribute its own `contains'."
-  (cl-flet ((contains-p (n)
-              (f90-ts--node-type-p n "contains_statement")))
-    (cl-loop
-     for child in (treesit-node-children struct-node)
-     for found = (cond
-                  ((contains-p child)
-                   child)
-                  ((gethash child groups)
-                   nil)
-                  (t
-                   (cl-find-if #'contains-p (treesit-node-children child))))
-     when found
-     return (treesit-node-start found))))
+(defmacro f90-ts-toc--lang-call (slot default &rest args)
+  "Call function slot SLOT of the current backend with ARGS.
+If there is no backend or SLOT is nil, return DEFAULT."
+  (declare (indent 2))
+  `(let* ((lang (f90-ts-toc--lang))
+          (fn   (and lang (,(intern (format "f90-ts-toc-lang-%s" slot)) lang))))
+     (if fn
+         (funcall fn ,@args)
+       ,default)))
+
+
+(defun f90-ts-toc--separator-pos (struct-node struct-p)
+  "Return the position of the separator keyword of STRUCT-NODE, or nil.
+STRUCT-P is a predicate for nodes which are structures, see
+`f90-ts-toc-lang'."
+  (f90-ts-toc--lang-call separator-pos nil struct-node struct-p))
 
 
 (defun f90-ts-toc--anonymous-name (struct-node)
-  "Return a name for STRUCT-NODE, which has no captured name, or nil.
-Currently, this is \"abstract\" for an abstract interface."
-  (let ((statement (treesit-node-child struct-node 0)))
-    (and statement
-         (cl-some
-          (lambda (child)
-            (f90-ts--node-type-p child "abstract_specifier"))
-          (treesit-node-children statement))
-         "abstract")))
+  "Return a name for STRUCT-NODE, which has no captured name, or nil."
+  (f90-ts-toc--lang-call anonymous-name nil struct-node))
+
+
+(defun f90-ts-toc--separator-name ()
+  "Return the name of the separator of the current backend, for tooltips."
+  (or (and-let* ((lang (f90-ts-toc--lang)))
+        (f90-ts-toc-lang-separator-name lang))
+      "separator"))
+
+
+(defun f90-ts-toc--comment-node-p (node)
+  "Return non-nil if NODE is a comment."
+  (and node
+       (f90-ts-toc--lang-call comment-p nil node)))
+
+
+(defun f90-ts-toc--referenceable-p (kind name)
+  "Return non-nil if an entry of KIND with NAME can have references.
+A separator is never referenceable."
+  (and (not (equal kind "separator"))
+       (f90-ts-toc--lang-call referenceable-p
+           (and name
+                (not (string-empty-p name)))
+         kind name)))
+
+
+(defun f90-ts-toc--ref-skip-predicate ()
+  "Return the predicate deciding which references to skip.
+See `f90-ts-toc-lang'.  It takes a node, and is called for the leaf node
+of a reference and its ancestors.  The backend is looked up now, not when
+the predicate is called, as that may happen in another buffer, for example
+a scratch buffer."
+  (or (and-let* ((lang (f90-ts-toc--lang)))
+        (f90-ts-toc-lang-ref-skip-p lang))
+      #'ignore))
 
 
 (defun f90-ts-toc--identifier-range (marker)
   "Return the range (BEG . END) of the identifier at MARKER, or nil.
 MARKER is the marker of an entry in the source buffer, which points to the start
-of its name.  The restriction of the source buffer is ignored."
-  (when (and (markerp marker) (marker-buffer marker))
+of its name.  The restriction of the source buffer is ignored.
+The extent of the identifier is given by the `identifier-chars' of the backend
+if it has any, otherwise by the syntax table of the source buffer, using word
+and symbol constituents."
+  (when (and (markerp marker)
+             (marker-buffer marker))
     (with-current-buffer (marker-buffer marker)
-      (save-excursion
-        (save-restriction
-          (widen)
-          (goto-char marker)
-          (let ((beg (point)))
-            (skip-chars-forward "[:alnum:]_")
-            (and (> (point) beg)
-                 (cons beg (point)))))))))
+      (let ((chars (and-let* ((lang (f90-ts-toc--lang)))
+                     (f90-ts-toc-lang-identifier-chars lang))))
+        (save-excursion
+          (save-restriction
+            (widen)
+            (goto-char marker)
+            (let ((beg (point)))
+              (if chars
+                  (skip-chars-forward chars)
+                (skip-syntax-forward "w_"))
+              (and (> (point) beg)
+                   (cons beg (point))))))))))
 
 
-;;;-----------------------------------------------------------------------------
-;;; Reference filtering
+(defun f90-ts-toc--mark-region (beg end)
+  "Mark the region BEG to END in the current (source) buffer."
+  (f90-ts-toc--lang-call mark-region
+      (user-error "Marking is not supported for %s" major-mode)
+    beg end))
 
 
-(defun f90-ts-toc--referenceable-p (kind name)
-  "Return non-nil if an entry of KIND with NAME can have references.
-The `contains' separator and unnamed (abstract) interfaces are not
-referenceable, since their marker does not sit on an identifier."
-  (and name
-       (not (string-empty-p name))
-       (not (equal kind "contains"))
-       (not (and (equal kind "interface")
-                 (equal name "abstract")))))
+(defun f90-ts-toc--comment-region (beg end prefix)
+  "Comment or uncomment BEG to END in the current (source) buffer.
+Use the default prefix of the language if PREFIX is nil."
+  (f90-ts-toc--lang-call comment-region
+      (user-error "Commenting is not supported for %s" major-mode)
+    beg end prefix))
 
 
-(defun f90-ts-toc--use-statement-p (item)
-  "Return non-nil if ITEM refers to a use statement import."
-  (f90-ts-toc--ref-statement-p
-   item
-   (lambda (n) (f90-ts--node-type-p n "use_statement"))))
+(defun f90-ts-toc--comment-prefixes ()
+  "Return the list of comment prefixes to choose from."
+  (f90-ts-toc--lang-call comment-prefixes nil))
 
-
-(defun f90-ts-toc--end-statement-p (item)
-  "Return non-nil if ITEM lies in an end statement.
-Examples are `end subroutine s' and `end type t', which repeat the name of
-the declaration and are no real references."
-  (f90-ts-toc--ref-statement-p
-   item
-   (lambda (n)
-     (string-match-p "\\`end_.*_statement\\'" (treesit-node-type n)))))
 
 (provide 'f90-ts-toc-lang)
 
