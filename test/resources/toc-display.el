@@ -35,6 +35,17 @@
 ;;;-----------------------------------------------------------------------------
 ;; rendering and labels
 
+(defmacro f90-ts-mode-test--toc-in-mode-buffer (&rest body)
+  "Run BODY in a temporary `f90-ts-mode' buffer.
+Labels, faces and kinds belong to the toc backend, which is found through the
+major mode of the current buffer."
+  (declare (indent 0))
+  `(with-temp-buffer
+     (f90-ts-mode)
+     ,@body))
+
+
+
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--render-abbreviated ()
   "Abbreviated labels render the whole tree with the contains separator."
   (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
@@ -54,25 +65,46 @@
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--short-label-fallback ()
-  "Kinds without short label use the long label."
-  (let ((f90-ts-toc-abbreviate-labels t)
-        (f90-ts-toc-short-labels '(("module" . "mod"))))
-    (should (equal (f90-ts-toc--entry-short-label "module" "m")
-                   "mod: m"))
-    (should (equal (f90-ts-toc--entry-short-label "function" "f")
-                   (f90-ts-toc--entry-label "function" "f")))
-    (should (equal (f90-ts-toc--entry-short-label "module" "")
-                   "mod"))))
+  "Short labels: user option first, then the backend, then the long label.
+The labels and queries belong to the backend, which is found through the major
+mode, so this needs an `f90-ts-mode' buffer."
+  (with-temp-buffer
+    (f90-ts-mode)
+    (let ((f90-ts-toc-abbreviate-labels t)
+          (f90-ts-toc-short-labels '(("module" . "mm"))))
+      ;; the user option overrides the short label of the backend
+      (should (equal (f90-ts-toc--entry-short-label "module" "m")
+                     "mm: m"))
+      (should (equal (f90-ts-toc--entry-short-label "module" "")
+                     "mm"))
+      ;; kinds without an entry in the option use the one of the backend
+      (should (equal (f90-ts-toc--entry-short-label "function" "f")
+                     "fun: f"))
+      ;; kinds without any short label use the long label
+      (cl-letf (((symbol-function 'f90-ts-toc--kind-prop)
+                 (lambda (_kind _prop) nil)))
+        (should (equal (f90-ts-toc--entry-short-label "function" "f")
+                       (f90-ts-toc--entry-label "function" "f")))))
+    ;; without abbreviation the user option is ignored as well
+    (let ((f90-ts-toc-abbreviate-labels nil)
+          (f90-ts-toc-short-labels '(("module" . "mm"))))
+      (should (equal (f90-ts-toc--entry-short-label "module" "m")
+                     (f90-ts-toc--entry-label "module" "m"))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--face-lookup-key-types ()
-  "Face lookup works for symbol and string keys."
-  (should (eq (f90-ts-toc--entry-face 'subroutine)
-              'f90-ts-toc-procedure-face))
-  (should (eq (f90-ts-toc--entry-face "subroutine")
-              'f90-ts-toc-procedure-face))
-  (should (eq (f90-ts-toc--entry-face 'nonexistent)
-              'f90-ts-toc-variable-face)))
+  "Face lookup uses the kind strings of the backend, default for unknown ones.
+The keys are strings, as in the queries and the kind table of the backend.
+Symbols are not kinds and get the default face."
+  (f90-ts-mode-test--toc-in-mode-buffer
+    (should (eq (f90-ts-toc--entry-face "subroutine")
+                'f90-ts-toc-procedure-face))
+    (should (eq (f90-ts-toc--entry-face "module")
+                'f90-ts-toc-module-face))
+    (should (eq (f90-ts-toc--entry-face "nonexistent")
+                'f90-ts-toc-variable-face))
+    (should (eq (f90-ts-toc--entry-face 'subroutine)
+                'f90-ts-toc-variable-face))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--text-properties ()
@@ -381,7 +413,7 @@ below the header."
       (forward-line 3)
       (let ((pos (line-beginning-position)))
         (should (equal (get-text-property pos 'f90-ts-toc-kind)
-                       "contains"))
+                       "separator"))
         (should (eq (get-text-property (+ pos 3) 'face)
                     'f90-ts-toc-separator-face))))))
 
@@ -430,29 +462,29 @@ below the header."
              (after-all (point-max)))
         ;; contains behind every child
         (should (eq nodes
-                    (f90-ts-toc--buffer-add-contains
+                    (f90-ts-toc--buffer-add-separator
                      (make-f90-ts-toc-entry :key 'module
                                             :name "m"
                                             :pos 1
-                                            :contains after-all)
+                                            :separator after-all)
                      nodes)))
         ;; no contains at all
         (should (eq nodes
-                    (f90-ts-toc--buffer-add-contains
+                    (f90-ts-toc--buffer-add-separator
                      (make-f90-ts-toc-entry :key 'module
                                             :name "m"
                                             :pos 1)
                      nodes)))
         ;; contains before the child: separator in front of it
-        (let ((result (f90-ts-toc--buffer-add-contains
+        (let ((result (f90-ts-toc--buffer-add-separator
                        (make-f90-ts-toc-entry :key 'module
                                               :name "m"
                                               :pos 1
-                                              :contains 2)
+                                              :separator 2)
                        nodes)))
           (should (= (length result) 2))
           (should (equal (f90-ts-toc-buffer-node-kind (car result))
-                         "contains"))
+                         "separator"))
           (should (eq (cadr result)
                       a)))))))
 
@@ -469,14 +501,14 @@ below the header."
                  (make-f90-ts-toc-entry :key 'function
                                         :name "f"
                                         :pos (f90-ts-mode-test--toc-pos "f()"))))
-             (result (f90-ts-toc--buffer-add-contains
+             (result (f90-ts-toc--buffer-add-separator
                       (make-f90-ts-toc-entry :key 'module
                                              :name "m"
                                              :pos 1
-                                             :contains (f90-ts-mode-test--toc-pos "contains"))
+                                             :separator (f90-ts-mode-test--toc-pos "contains"))
                       (list a f))))
         (should (equal (mapcar #'f90-ts-toc-buffer-node-kind result)
-                       (list 'variable_declaration "contains" 'function)))))))
+                       (list 'variable_declaration "separator" 'function)))))))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -646,6 +678,7 @@ subroutine declared inside an interface."
   "The kind predicates follow the display toggles.
 `f90-ts-toc--kind-hidden-p' reports kinds hidden by the toggles,
 `f90-ts-toc--non-struct-kind-p' kinds which are shown as a single line."
+  (f90-ts-mode-test--toc-in-mode-buffer
   (should-not (f90-ts-toc--kind-hidden-p nil))
 
   (let ((f90-ts-toc-show-variables nil)
@@ -666,11 +699,11 @@ subroutine declared inside an interface."
   (should-not (f90-ts-toc--non-struct-kind-p nil))
   (should (f90-ts-toc--non-struct-kind-p "variable_declaration"))
   (should (f90-ts-toc--non-struct-kind-p "procedure_statement"))
-  (should-not (f90-ts-toc--non-struct-kind-p "interface")))
+  (should-not (f90-ts-toc--non-struct-kind-p "interface"))))
 
 
 ;;;-----------------------------------------------------------------------------
-;; side of the panel
+;; side of the pane))
 
 (defun f90-ts-mode-test--toc-panel-side ()
   "Return the side (left or right) of the visible toc panel window."
@@ -838,7 +871,7 @@ end module
 
 (defconst f90-ts-mode-test--toc-long-text-tree
   `(nil ((,(make-f90-ts-toc-entry :key "module" :name "a_rather_long_module_name"
-                                  :pos 8 :contains 34 :span '(1 . 128) :trimmed '(1 . 128)))
+                                  :pos 8 :separator 34 :span '(1 . 128) :trimmed '(1 . 128)))
          ((,(make-f90-ts-toc-entry :key "subroutine" :name "very_long_subroutine_name_which_does_not_fit"
                                    :pos 56 :span '(43 . 117) :trimmed '(45 . 117))))))
   "Sparse toc tree of `f90-ts-mode-test--toc-long-text' from the real grammar.

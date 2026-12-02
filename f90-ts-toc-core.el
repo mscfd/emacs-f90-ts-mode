@@ -36,8 +36,6 @@
 (require 'treesit)
 (require 'project)
 
-(require 'f90-ts-auxiliary)
-
 (require 'f90-ts-toc-custom)
 (require 'f90-ts-toc-auxiliary)
 (require 'f90-ts-toc-lang)
@@ -48,37 +46,27 @@
 
 
 (cl-defstruct f90-ts-toc-queries-cache
-  "Data derived from the toc query specifications, see `f90-ts-toc--queries'.
-NAV and EXTRA are the values of `f90-ts--nav-queries' and
-`f90-ts-toc--extra-queries' which the data was derived from.  The cache is
-stale as soon as one of them is no longer `eq' to the current value, for
-example after the constant was redefined by evaluating it again.
+  "Data derived from the toc query specifications of a backend.
+SOURCE is the list of specifications, see `f90-ts-toc-lang', which the data was
+derived from.  The cache is stale as soon as the backend returns another list,
+for example after a constant was redefined by evaluating it again.
 ALL is the list of all specifications, PLISTS a hash table mapping a key to its
 plist (the first specification of a key wins), and CAPTURE-KEYS an alist
 mapping capture symbols to keys.  COMPILED is the compiled tree query, built on
-first use by `f90-ts-toc--tree-query'."
-  nav extra all plists capture-keys compiled)
+first use by `f90-ts-toc--tree-query'.  The cache is kept in the backend."
+  source all plists capture-keys compiled)
 
 
-(defvar f90-ts-toc--queries-cache nil
-  "The current `f90-ts-toc-queries-cache', or nil if none was built yet.
-Use `f90-ts-toc--queries-cache-get', which rebuilds a stale cache.")
-
-
-(defun f90-ts-toc--queries-cache-build ()
-  "Build a `f90-ts-toc-queries-cache' from the current query specifications."
-  (let* ((nav   f90-ts--nav-queries)
-         (extra f90-ts-toc--extra-queries)
-         (all   (append nav extra))
-         (plists (make-hash-table :test 'equal)))
+(defun f90-ts-toc--queries-cache-build (all)
+  "Build a `f90-ts-toc-queries-cache' from the query specifications ALL."
+  (let ((plists (make-hash-table :test 'equal)))
     ;; the first specification of a key wins, as with `alist-get'
     (cl-loop
      for (key . plist) in all
      unless (gethash key plists)
      do (puthash key plist plists))
     (make-f90-ts-toc-queries-cache
-     :nav          nav
-     :extra        extra
+     :source       all
      :all          all
      :plists       plists
      :capture-keys (cl-loop
@@ -87,19 +75,21 @@ Use `f90-ts-toc--queries-cache-get', which rebuilds a stale cache.")
 
 
 (defun f90-ts-toc--queries-cache-get ()
-  "Return the current `f90-ts-toc-queries-cache', rebuild it if it is stale."
-  (let ((cache f90-ts-toc--queries-cache))
+  "Return the `f90-ts-toc-queries-cache' of the current backend.
+Rebuild it if it is stale."
+  (let* ((lang  (f90-ts-toc--lang-require))
+         (all   (f90-ts-toc--lang-queries lang))
+         (cache (f90-ts-toc-lang-cache lang)))
     (if (and cache
-             (eq (f90-ts-toc-queries-cache-nav cache) f90-ts--nav-queries)
-             (eq (f90-ts-toc-queries-cache-extra cache)
-                 f90-ts-toc--extra-queries))
+             (eq (f90-ts-toc-queries-cache-source cache) all))
         cache
-      (setq f90-ts-toc--queries-cache (f90-ts-toc--queries-cache-build)))))
+      (setf (f90-ts-toc-lang-cache lang)
+            (f90-ts-toc--queries-cache-build all)))))
 
 
 (defun f90-ts-toc--queries ()
-  "Return `f90-ts--nav-queries' followed by `f90-ts-toc--extra-queries'.
-The list is computed once and shared, so it must not be modified."
+  "Return the query specifications of the current backend.
+The list is shared, so it must not be modified."
   (f90-ts-toc-queries-cache-all (f90-ts-toc--queries-cache-get)))
 
 
@@ -131,11 +121,12 @@ non-nil and non-empty it is appended as \"LABEL: NAME\"."
 
 (defun f90-ts-toc--entry-short-label (key name)
   "Return the label for KEY and NAME as used in the toc buffer.
-This is the short label from `f90-ts-toc-short-labels' if
-`f90-ts-toc-abbreviate-labels' is non-nil and KEY has one, otherwise the same
-as `f90-ts-toc--entry-label'."
+This is the short label from `f90-ts-toc-short-labels' or else the one of the
+backend if `f90-ts-toc-abbreviate-labels' is non-nil and KEY has one,
+otherwise the same as `f90-ts-toc--entry-label'."
   (let ((short (and f90-ts-toc-abbreviate-labels
-                    (alist-get key f90-ts-toc-short-labels nil nil #'string=))))
+                    (or (alist-get key f90-ts-toc-short-labels nil nil #'string=)
+                        (f90-ts-toc--kind-prop key :short)))))
     (cond
      ((null short)
       (f90-ts-toc--entry-label key name))
@@ -276,7 +267,7 @@ which includes the fallback keys of buffers without a project."
 
 
 (defun f90-ts-toc--after-change (&rest _)
-  "Increment the project generation after a Fortran source edit.
+  "Increment the project generation after a source edit.
 The buffer is registered under its project key, see
 `f90-ts-toc--register-project-buffer'."
   (let ((key (f90-ts-toc--project-key (current-buffer))))
@@ -303,27 +294,32 @@ The project is resolved lazily, on the first edit or render."
   (setq f90-ts-toc--project-cache nil))
 
 
-(defun f90-ts-toc--call-in-f90-ts-buffers (fn)
-  "Call FN without arguments in every f90-ts buffer, with it as current buffer."
+(defun f90-ts-toc--call-in-source-buffers (fn)
+  "Call FN without arguments in every source buffer, with it as current buffer.
+Source buffers are the ones with a toc backend, see `f90-ts-toc-lang'."
   (cl-loop
    for buf in (buffer-list)
    do (with-current-buffer buf
-        (when (derived-mode-p 'f90-ts-mode)
+        (when (f90-ts-toc--lang-supported-p)
           (funcall fn)))))
 
 
 (defun f90-ts-toc--tracking-enable ()
-  "Track edits in all f90-ts buffers, existing and future ones.
+  "Track edits in all source buffers, existing and future ones.
 This is internal and driven by the panel, see `f90-ts-toc--start'.
 It is undone by `f90-ts-toc--tracking-disable'."
-  (add-hook 'f90-ts-mode-hook #'f90-ts-toc--project-setup)
-  (f90-ts-toc--call-in-f90-ts-buffers #'f90-ts-toc--project-setup))
+  (cl-loop
+   for hook in (f90-ts-toc--lang-mode-hooks)
+   do (add-hook hook #'f90-ts-toc--project-setup))
+  (f90-ts-toc--call-in-source-buffers #'f90-ts-toc--project-setup))
 
 
 (defun f90-ts-toc--tracking-disable ()
-  "Stop tracking edits in all f90-ts buffers, see `f90-ts-toc--stop'."
-  (remove-hook 'f90-ts-mode-hook #'f90-ts-toc--project-setup)
-  (f90-ts-toc--call-in-f90-ts-buffers #'f90-ts-toc--project-dispose))
+  "Stop tracking edits in all source buffers, see `f90-ts-toc--stop'."
+  (cl-loop
+   for hook in (f90-ts-toc--lang-mode-hooks)
+   do (remove-hook hook #'f90-ts-toc--project-setup))
+  (f90-ts-toc--call-in-source-buffers #'f90-ts-toc--project-dispose))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -347,15 +343,15 @@ compiled again when the query specifications were redefined."
     (or (f90-ts-toc-queries-cache-compiled cache)
         (setf (f90-ts-toc-queries-cache-compiled cache)
               (treesit-query-compile
-               'fortran
+               (f90-ts-toc-lang-language (f90-ts-toc--lang-require))
                (mapconcat
                 (lambda (entry)
                   (let ((query (plist-get (cdr entry) :query)))
                     ;; wrap each original query with @struct on the outer form
-                    ;; Example:
-                    ;;   (subroutine (...) @name_subroutine)
+                    ;; Example (in fortran kind is something like subroutine):
+                    ;;   (kind (...) @name_kind)
                     ;; becomes:
-                    ;;   ((subroutine (...) @name_subroutine) @struct)
+                    ;;   ((kind (...) @name_kind) @struct)
                     (concat "(" query " @struct)")))
                 (f90-ts-toc-queries-cache-all cache)
                 "\n"))))))
@@ -370,7 +366,7 @@ In general the captures have exactly one name for a struct.  But in some cases,
 it might be possible that there is zero, one or more name captures in the list.
 Return a triple for each (struct name_i) pair with name_i being one of the name
 nodes after struct.  For a struct without name, return the triple
-\(nil struct-node nil), see `f90-ts-toc--anonymous-kinds'."
+\(nil struct-node nil), see `f90-ts-toc--anonymous-kind-p'."
   (cl-loop
    for (cap . rest) on captures
    when (eq (car cap) 'struct)
@@ -399,8 +395,8 @@ nodes after struct.  For a struct without name, return the triple
   "Return the query key for an entity, or nil if it should not be listed.
 CAP-SYM is the capture symbol of the name, or nil if the struct has no name.
 STRUCT-NODE is the struct node.  CAPTURE-KEYS maps capture symbols to keys.
-A struct without name is only listed for a type in
-`f90-ts-toc--anonymous-kinds'.  The :parent property of the query is taken
+A struct without name is only listed for an anonymous kind, see
+`f90-ts-toc--anonymous-kind-p'.  The :parent property of the query is taken
 into account: if present, the parent of STRUCT-NODE must be of one of these
 types.  A capture symbol without key is an error, as the queries and
 CAPTURE-KEYS are built from the same specifications."
@@ -409,14 +405,14 @@ CAPTURE-KEYS are built from the same specifications."
                      (or (alist-get cap-sym capture-keys)
                          (error "No toc key for capture symbol %s, struct %s"
                                 cap-sym struct-node))
-                   (and (member type f90-ts-toc--anonymous-kinds)
+                   (and (f90-ts-toc--anonymous-kind-p type)
                         type)))
          (parent (plist-get (and key
                                  (f90-ts-toc--query-plist key))
                             :parent)))
     (and key
          (or (null parent)
-             (f90-ts--node-type-p (treesit-node-parent struct-node) parent))
+             (f90-ts-toc--node-type-p (treesit-node-parent struct-node) parent))
          key)))
 
 
@@ -424,7 +420,7 @@ CAPTURE-KEYS are built from the same specifications."
   "Return the previous sibling of NODE, or nil.
 If NODE is the first child of a parent which starts at the same position, use
 the previous sibling of the parent instead.  Tree-sitter may attach comments
-before the first entry of a wrapper node (like a list of procedures) to the
+before the first entry of a wrapper node (like a list of declarations) to the
 wrapper's parent."
   (cl-loop
    for cur = node then parent
@@ -441,7 +437,7 @@ wrapper's parent."
   "Return non-nil if comment NODE is the first thing on its line.
 This excludes trailing comments of a statement."
   (let ((pos (treesit-node-start node)))
-    (= pos (f90-ts--pos-first-nonspace pos))))
+    (= pos (f90-ts-toc--pos-first-nonspace pos))))
 
 
 (defun f90-ts-toc--comments-adjacent-p (first second)
@@ -475,7 +471,7 @@ buffer is ignored."
        and last = nil
        then cur
        while (and cur
-                  (f90-ts--node-type-p cur "comment")
+                  (f90-ts-toc--comment-node-p cur)
                   (f90-ts-toc--comment-starts-line-p cur)
                   (or (null last)
                       (f90-ts-toc--comments-adjacent-p cur last)))
@@ -485,27 +481,29 @@ buffer is ignored."
 
 (cl-defstruct f90-ts-toc-entry
   "An entry of the sparse toc tree, see `f90-ts-toc--tree-node-table'.
-KEY is a type name from `f90-ts-toc--queries' or `f90-ts-toc--extra-queries'.
+KEY is a type name from `f90-ts-toc--queries'.
 NAME is the name of the entry, or nil for an anonymous one.
 POS is the start of the name node, or of the struct node if there is no name.
-CONTAINS is the position of the `contains' keyword of the struct, or nil if
-there is none.
+SEPARATOR is the position of the keyword of the struct which separates its
+declarations from its procedures, or nil if there is none, see
+`f90-ts-toc--separator-pos'.
 SPAN is the span (BEG . END) of the struct node used for the registers, see
-`f90-ts--node-span-line-bounds', for kinds of `f90-ts-toc--non-struct-kinds' it
-is the trimmed span.  TRIMMED is the trimmed span of the struct node, see
-`f90-ts--node-span-trimmed', which the mark operations use.  An entry without
-TRIMMED, for example one made by hand, is treated as if TRIMMED were SPAN.
-DOC-BEG is the start of the doc comments before the struct, see
-`f90-ts-toc--doc-start', or nil.  Only structures have DOC-BEG, not the kinds in
-`f90-ts-toc--non-struct-kinds'."
-  key name pos contains span trimmed doc-beg)
+`f90-ts-toc--node-span-line-bounds'.  For non-struct kinds, see
+`f90-ts-toc--non-struct-kind-p', it is the trimmed span.
+TRIMMED is the trimmed span of the struct node, see
+`f90-ts-toc--node-span-trimmed', which the mark operations use.  An entry
+without TRIMMED, for example one made by hand, is treated as if TRIMMED
+were SPAN.  DOC-BEG is the start of the doc comments before the struct, see
+`f90-ts-toc--doc-start', or nil.  Only structures have DOC-BEG, not the
+non-struct kinds."
+  key name pos separator span trimmed doc-beg)
 
 
 (defun f90-ts-toc--tree-entity-groups (root)
   "Group the toc entities under ROOT per struct node.
 Return a hash table mapping each struct node to its specs, a list
 of (KEY NAME POS) without duplicates, in reverse capture order.  The grouping
-is done first, as `f90-ts-toc--contains-pos' needs to know all struct nodes.
+is done first, as `f90-ts-toc--separator-pos' needs to know all struct nodes.
 ROOT must be the root node of the widened buffer, see
 `f90-ts-toc--tree-node-table'."
   (let ((capture-keys (f90-ts-toc--capture-keys))
@@ -529,22 +527,24 @@ ROOT must be the root node of the widened buffer, see
 (defun f90-ts-toc--tree-make-entries (struct-node specs groups)
   "Return the list of `f90-ts-toc-entry' structs for STRUCT-NODE.
 SPECS is the list of specs of STRUCT-NODE in GROUPS, in reverse order, see
-`f90-ts-toc--tree-entity-groups'.  Span, `contains' position and start of doc
+`f90-ts-toc--tree-entity-groups'.  Span, separator position and start of doc
 comment only depend on STRUCT-NODE, so they are computed once and not per
-entry.  Only structures, not the kinds in `f90-ts-toc--non-struct-kinds', can
-have a `contains' or doc comments, so those are skipped for non-struct kinds.
+entry.  Only structures, not non-struct kinds, can have a separator or doc
+comments, so those are skipped for non-struct kinds.
 The buffer must be widened, see `f90-ts-toc--tree-node-table'."
   (let* ((structure-p (cl-notevery
                        (lambda (spec)
                          (f90-ts-toc--non-struct-kind-p (car spec)))
                        specs))
-         (contains (and structure-p
-                        (f90-ts-toc--contains-pos struct-node groups)))
+         (separator (and structure-p
+                        (f90-ts-toc--separator-pos
+                           struct-node
+                           (lambda (node) (gethash node groups)))))
          (doc-beg  (and structure-p
                         (f90-ts-toc--doc-start struct-node)))
-         (trimmed  (f90-ts--node-span-trimmed struct-node))
+         (trimmed  (f90-ts-toc--node-span-trimmed struct-node))
          (span     (if structure-p
-                       (f90-ts--node-span-line-bounds struct-node)
+                       (f90-ts-toc--node-span-line-bounds struct-node)
                      trimmed)))
     (cl-loop
      for (key name pos) in (reverse specs)
@@ -552,7 +552,7 @@ The buffer must be widened, see `f90-ts-toc--tree-node-table'."
               :key key
               :name name
               :pos pos
-              :contains contains
+              :separator separator
               :span span
               :trimmed trimmed
               :doc-beg (and (not (f90-ts-toc--non-struct-kind-p key))
@@ -562,7 +562,7 @@ The buffer must be widened, see `f90-ts-toc--tree-node-table'."
 (defun f90-ts-toc--tree-node-table (root)
   "Capture all toc nodes under ROOT using name-struct pairing.
 Return a hash table mapping each struct node to a list of `f90-ts-toc-entry'
-structs in capture order.  Each entry is constructed once, with its `contains'
+structs in capture order.  Each entry is constructed once, with its separator
 position already set, see `f90-ts-toc--tree-make-entries'.
 
 The buffer must be widened and ROOT must be its root node, as returned by
@@ -636,7 +636,7 @@ children, so ENTRIES=nil but CHILDREN is non-empty."
 
 
 (defvar-local f90-ts-toc--buffer-source nil
-  "The Fortran source buffer this toc panel was spawned from.")
+  "The source buffer this toc panel was spawned from.")
 
 
 (defvar-local f90-ts-toc--buffer-nodes nil
@@ -676,7 +676,8 @@ preserved while another buffer is shown in the toc buffer.")
 
 (cl-defstruct f90-ts-toc-buffer-node
   "A node in the toc buffer tree.
-KIND is the type key (\"subroutine\", \"module\", etc.), which serves as a key.
+KIND is the type key of the query specification, see `f90-ts-toc--queries',
+or \"separator\", which serves as a key.
 LABEL is the display string, HELP the (long) tooltip string.
 MARKER points into the source buffer.
 SPAN is the line based span (BEG . END) of the node in the source buffer, or
@@ -709,27 +710,27 @@ The marker is created in the current buffer, which must be the source buffer."
      :children (or children '()))))
 
 
-(defun f90-ts-toc--buffer-add-contains (entry child-nodes)
+(defun f90-ts-toc--buffer-add-separator (entry child-nodes)
   "Return CHILD-NODES of ENTRY, with a separator inserted at the keyword.
-The separator is placed before the first child located after the `contains'
-keyword of ENTRY.  Without `contains', without a child after it, or if
+The separator is placed before the first child located after the separator
+keyword of ENTRY.  Without separator, without a child after it, or if
 `f90-ts-toc-contains-label' is nil, return CHILD-NODES unchanged.
 The marker is created in the current buffer, which must be the source buffer."
-  (let* ((contains (f90-ts-toc-entry-contains entry))
-         (index    (and contains f90-ts-toc-contains-label
+  (let* ((separator (f90-ts-toc-entry-separator entry))
+         (index    (and separator f90-ts-toc-contains-label
                         (cl-position-if
                          (lambda (node)
                            (> (marker-position (f90-ts-toc-buffer-node-marker node))
-                              contains))
+                              separator))
                          child-nodes))))
     (if (null index)
         child-nodes
       (append (cl-subseq child-nodes 0 index)
               (list (make-f90-ts-toc-buffer-node
-                     :kind     "contains"
+                     :kind     "separator"
                      :label    f90-ts-toc-contains-label
-                     :help     "contains"
-                     :marker   (set-marker (make-marker) contains)
+                     :help     (f90-ts-toc--separator-name)
+                     :marker   (set-marker (make-marker) separator)
                      :face     'f90-ts-toc-separator-face
                      :children '()))
               (nthcdr index child-nodes)))))
@@ -762,7 +763,7 @@ Return a tree of `f90-ts-toc-buffer-node' structs."
         ;; be defensive: only the first gets the children
         (cons (f90-ts-toc--buffer-node-from-entry
                (car entries)
-               (f90-ts-toc--buffer-add-contains (car entries) child-nodes))
+               (f90-ts-toc--buffer-add-separator (car entries) child-nodes))
               (mapcar #'f90-ts-toc--buffer-node-from-entry (cdr entries))))))))
 
 
@@ -785,7 +786,7 @@ narrowing of SRC."
 ;; The filter restricts the nodes before they are rendered.  An entry is shown
 ;; if its name matches the filter, or if one of its descendants is shown, so
 ;; that the parents of a match give the context.  Entries hidden by the display
-;; options (variables, interfaces) stay hidden.  The `contains' separator is
+;; options, see `:shown-if' in `f90-ts-toc-lang', stay hidden.  The separator is
 ;; shown if at least one other entry of its parent is shown, before or after it.
 (defun f90-ts-toc--regexp-error (text)
   "Return the error message if TEXT is an invalid regexp, otherwise nil.
@@ -834,7 +835,7 @@ This is a pure getter, the pattern is updated by
 
 (defun f90-ts-toc--filter-match-p (node regexp)
   "Return non-nil if the name of toc buffer NODE matches REGEXP.
-Case is ignored, like in Fortran.  A node without name does not match."
+Case is ignored.  A node without name does not match."
   (let ((name (f90-ts-toc-buffer-node-name node))
         (case-fold-search t))
     (and name
@@ -848,7 +849,7 @@ Case is ignored, like in Fortran.  A node without name does not match."
   "Return the list NODES of toc buffer nodes restricted to matches of REGEXP.
 A node is kept if its name matches or if it has a kept child.  Kept nodes are
 copies, with their children restricted in the same way, and the nodes of NODES
-are not changed.  The `contains' separator is kept if there is at least one
+are not changed.  The separator is kept if there is at least one
 other kept node in NODES, before or after it, and dropped otherwise.  The
 copies share the markers of the original nodes."
   (let ((kept
@@ -861,14 +862,14 @@ copies share the markers of the original nodes."
                                (f90-ts-toc-buffer-node-children node) regexp))
           when (and (not hidden)
                     (or children
-                        (equal kind "contains")
+                        (equal kind "separator")
                         (f90-ts-toc--filter-match-p node regexp)))
           collect (let ((copy (copy-f90-ts-toc-buffer-node node)))
                     (setf (f90-ts-toc-buffer-node-children copy) children)
                     copy))))
     ;; a separator on its own tells nothing
     (if (cl-every (lambda (node)
-                    (equal (f90-ts-toc-buffer-node-kind node) "contains"))
+                    (equal (f90-ts-toc-buffer-node-kind node) "separator"))
                   kept)
         nil
       kept)))
@@ -893,8 +894,8 @@ as they are not rendered, see `f90-ts-toc--buffer-render-nodes'."
 (defun f90-ts-toc--buffer-hidden-position-p (pos)
   "Return non-nil if the filter hides the entry of source position POS.
 The entry of POS is the one which is associated with POS without filter, see
-`f90-ts-toc--associated-entry'.  It may be a structure, a variable or a
-`contains' separator, and it is hidden if the filter does not show it, whether
+`f90-ts-toc--associated-entry'.  It may be a structure, a single statement
+entry or a separator, and it is hidden if the filter does not show it, whether
 its parent is shown or not.  So the position of a hidden variable or of the gap
 behind a hidden procedure is hidden, too.  Without filter, nothing is hidden by
 it.  Nothing is hidden if filtered entries are dimmed, see

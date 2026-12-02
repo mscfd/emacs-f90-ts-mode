@@ -73,7 +73,7 @@ There is a test which checks that the parser tree and the mock tree are equal.")
 
 (defconst f90-ts-mode-test--toc-text-tree
   `(nil ((,(make-f90-ts-toc-entry
-            :key "module" :name "m" :pos 8 :contains 28
+            :key "module" :name "m" :pos 8 :separator 28
              :span '(1 . 133) :trimmed '(1 . 133)))
          ((,(make-f90-ts-toc-entry
              :key "variable_declaration" :name "a" :pos 23
@@ -120,7 +120,7 @@ For tests which change the source text before the tree is built."
             :key (f90-ts-toc-entry-key e)
             :name (f90-ts-toc-entry-name e)
             :pos (shift (f90-ts-toc-entry-pos e))
-            :contains (shift (f90-ts-toc-entry-contains e))
+            :separator (shift (f90-ts-toc-entry-separator e))
             :span (and span (cons (shift (car span))
                                   (shift (cdr span))))
             :trimmed (and trimmed (cons (shift (car trimmed))

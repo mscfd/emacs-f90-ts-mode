@@ -369,7 +369,7 @@ A and B are cons cells of the form (NAME . SIZE)."
 Return nil if no such node exists.  Nodes hidden by the display options
 are skipped, since the innermost visible structure gives the label we want.
 Entries made from a single statement, like variables, are skipped as well: a
-reference in the declaration of a dummy argument belongs to the procedure."
+reference in the declaration of an argument belongs to the procedure."
   (car (f90-ts-toc--refs-enclosing-pos-aux nodes pos)))
 
 
@@ -377,8 +377,8 @@ reference in the declaration of a dummy argument belongs to the procedure."
   "Return the name of the innermost node in NODES enclosing source LINE/COLUMN.
 SRC is the source buffer.  COLUMN (default 0) is added to the start of the
 line before the span check, since node spans are trimmed to the actual
-definition text and a reference at the start of an indented procedure line (such
-as `type(t) function f(x)') would otherwise resolve to its parent.
+definition text and a reference at the start of an indented procedure line (for
+example a return type before the name) would otherwise resolve to its parent.
 Return nil if LINE is zero or no node encloses it."
   (when (> line 0)
     (let ((pos (with-current-buffer src
@@ -554,23 +554,26 @@ If a cache is already bound, just call FN."
 
 
 (defun f90-ts-toc--scratch-buffer (file)
-  "Return a hidden buffer with a Fortran parser holding the contents of FILE.
+  "Return a hidden buffer with a parser holding the contents of FILE.
+The language is the one of the current backend.
 Return nil if FILE cannot be read or parsed; no buffer is left behind then.
 The buffer runs no mode hooks.  The caller has to kill it."
-  (when (and (treesit-language-available-p 'fortran)
-             (file-readable-p file))
+  (when-let* ((lang     (f90-ts-toc--lang))
+              (language (f90-ts-toc-lang-language lang))
+              ((treesit-language-available-p language))
+              ((file-readable-p file)))
     (let ((buf (generate-new-buffer " *f90-ts-toc-scratch*" t)))
       (condition-case nil
           (with-current-buffer buf
             (insert-file-contents file)
-            (treesit-parser-create 'fortran)
+            (treesit-parser-create language)
             buf)
         (error (kill-buffer buf)
                nil)))))
 
 
 (defun f90-ts-toc--parsed-buffer (file)
-  "Return a buffer with a Fortran parser holding the contents of FILE, or nil.
+  "Return a buffer with a parser holding the contents of FILE, or nil.
 Prefer a buffer that already visits FILE.  Otherwise read FILE into a hidden
 scratch buffer, which runs no mode hooks, so no eglot, and never leaves a
 buffer behind in the buffer list; it is cached in `f90-ts-toc--scratch-cache'
@@ -630,8 +633,8 @@ ENTRY-LINE and SRC-FILE identify the declaration to exclude."
                    (or (null src-file)
                        (null file)
                        (file-equal-p file src-file))))
-         (not (f90-ts-toc--use-statement-p item))
-         (not (f90-ts-toc--end-statement-p item)))))
+         (not (f90-ts-toc--ref-statement-p
+               item (f90-ts-toc--ref-skip-predicate))))))
 
 
 (defun f90-ts-toc--ref-lessp (ref-a ref-b)
@@ -649,7 +652,8 @@ ENTRY-LINE and SRC-FILE identify the declaration to exclude."
 
 (defun f90-ts-toc--refs-collect (backend id entry-line &optional src-file)
   "Return filtered, sorted xref-items referencing ID under BACKEND.
-Drop the declaration itself, end statement and use statement lines.
+Drop the declaration itself and the references which the backend skips, see
+`f90-ts-toc--ref-skip-predicate'.
 Sort by `xref-location-group' and the line, see `f90-ts-toc--refs-line'."
   (let ((items (xref-backend-references backend id)))
     (seq-sort

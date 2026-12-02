@@ -151,7 +151,7 @@ end module
 
 (defconst f90-ts-mode-test--toc-doc-text-tree
   `(nil ((,(make-f90-ts-toc-entry :key "module" :name "m"
-                                  :pos 49 :contains 240 :span '(42 . 435) :trimmed '(42 . 435)
+                                  :pos 49 :separator 240 :span '(42 . 435) :trimmed '(42 . 435)
                                   :doc-beg 24))
          ((,(make-f90-ts-toc-entry :key "derived_type_definition" :name "t"
                                    :pos 76 :span '(69 . 130) :trimmed '(71 . 130)
@@ -632,11 +632,11 @@ end module
 
 (defconst f90-ts-mode-test--toc-nested-text-tree
   `(nil ((,(make-f90-ts-toc-entry :key "module" :name "m"
-                                  :pos 8 :contains 26 :span '(1 . 180) :trimmed '(1 . 180)))
+                                  :pos 8 :separator 26 :span '(1 . 180) :trimmed '(1 . 180)))
          ((,(make-f90-ts-toc-entry :key "variable_declaration" :name "mv"
                                    :pos 23 :span '(12 . 25) :trimmed '(12 . 25))))
          ((,(make-f90-ts-toc-entry :key "subroutine" :name "s"
-                                   :pos 48 :contains 72
+                                   :pos 48 :separator 72
                                    :span '(35 . 137) :trimmed '(37 . 137)))
           ((,(make-f90-ts-toc-entry :key "variable_declaration" :name "a"
                                     :pos 65 :span '(54 . 69) :trimmed '(54 . 69))

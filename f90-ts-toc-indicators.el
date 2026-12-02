@@ -92,7 +92,7 @@ This is the `:set' function of `f90-ts-toc-jump-register-chars' and
 
 (defun f90-ts-toc--entry-share-span (lines span)
   "Return the part of SPAN which belongs to the entry on the first of LINES.
-For the kinds in `f90-ts-toc--non-struct-kinds' several entries share the span
+For the kinds in non-struct kinds several entries share the span
 of their statement, for example the variables of `integer :: a, b, c'.  Each
 of them gets the part from its own start to the start of the next entry of the
 statement shown below it.  The first one also gets what is before it, from the
@@ -153,10 +153,10 @@ LINES is a tail of the list returned by `f90-ts-toc--lines'.  The own ranges
 are the span of the entry on the first line without the spans of the entries
 below it, that is the lines which follow with a larger depth, see
 `f90-ts-toc--span-minus'.  Return nil for a line without a span, for example
-a reference line or the separator before the contained procedures.  The lines
-shown are what counts: an entry the filter or the display options hide does not
-take its span away from the entry above it.  Entries which share the span of one
-statement, like variables, split it, see `f90-ts-toc--entry-share-span'."
+a reference line or a separator.  The lines shown are what counts: an entry
+the filter or the display options hide does not take its span away from the
+entry above it.  Entries which share the span of one statement, like variables,
+split it, see `f90-ts-toc--entry-share-span'."
   (let* ((line  (car lines))
          (span  (f90-ts-toc--line-get line 'f90-ts-toc-span))
          (depth (f90-ts-toc--line-get line 'f90-ts-toc-depth)))
@@ -366,11 +366,10 @@ Used to find out whether the dots in the margin are stale, see
 
 (defun f90-ts-toc--diagnostic-range (kind marker span)
   "Return the source range (BEG . END) to look for diagnostics of an entry.
-That is SPAN, except if KIND is in `f90-ts-toc--non-struct-kinds'.  For
-non-struct kinds several entries can share the span of their statement, so a
-diagnostic of one of them would mark all (for example several variables in
-a declaration statement).  For them it is the identifier at MARKER, if there
-is one."
+That is SPAN, except if KIND is in non-struct kinds.  For non-struct kinds
+several entries can share the span of their statement, so a diagnostic of
+one of them would mark all (for example several variables in a declaration
+statement).  For them it is the identifier at MARKER, if there is one."
   (or (and (f90-ts-toc--non-struct-kind-p kind)
            (f90-ts-toc--identifier-range marker))
       span))

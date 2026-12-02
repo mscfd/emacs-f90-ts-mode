@@ -28,9 +28,9 @@
 ;; navigation and operations on the structure.
 ;;
 ;; The panel follows the selected window: a single idle timer switches the
-;; panel to the current f90-ts buffer, refreshes it after edits, and moves
+;; panel to the current source buffer, refreshes it after edits, and moves
 ;; point in the panel to the entry belonging to point in the source.  If the
-;; panel itself is selected, it follows the f90-ts window selected last, so
+;; panel itself is selected, it follows the source window selected last, so
 ;; that a quick switch from one source buffer to another and then to the panel
 ;; does not leave the panel behind.
 ;; Besides this core navigation facility, it offers operations like mark and
@@ -39,7 +39,8 @@
 ;; The package is split into several files, each requiring only those above it:
 ;;   f90-ts-toc-custom      group, faces and options
 ;;   f90-ts-toc-auxiliary   stateless helpers
-;;   f90-ts-toc-lang        language specific parts (Fortran)
+;;   f90-ts-toc-lang        language backend interface
+;;   f90-ts-toc-fortran     the Fortran backend
 ;;   f90-ts-toc-core        model: project, toc tree, filter
 ;;   f90-ts-toc-render      panel buffer state and rendering
 ;;   f90-ts-toc-indicators  registers, margin and diagnostic marks
@@ -59,6 +60,7 @@
 (require 'f90-ts-toc-custom)
 (require 'f90-ts-toc-auxiliary)
 (require 'f90-ts-toc-lang)
+(require 'f90-ts-toc-fortran)
 (require 'f90-ts-toc-core)
 (require 'f90-ts-toc-render)
 (require 'f90-ts-toc-indicators)
@@ -67,13 +69,136 @@
 
 
 ;;;-----------------------------------------------------------------------------
+;; TOC package modules overview (omitting `f90-ts-' prefix)
+;;
+;;                 +------------------------------------+
+;;                 |  f90-ts-toc:                       +-----------------+
+;;                 |  mode, keymap, transient, commands |                 |
+;;                 +----+--------------------------+----+                 |
+;;                      |                          |                      |
+;;                      v                          v                      |
+;;   +--------------------+                    +----------------------+   |
+;;   | toc-operations:    |                    | toc-fortran:         |   |
+;;   | mark, comment,     |                    | FORTRAN BACKEND with |   |
+;;   | jump, narrow,      |                    | queries, kinds,      |   |
+;;   | filter             |                    | hook functions,      |   |
+;;   +---+-------+-----+--+                    | registration         |   |
+;;       |       |     |                       +------------+-----+---+   |
+;;       |       |     +------------------+                 |     |       |
+;;       |       |                        |                 |     |       |
+;;       |       v                        v                 |     |       |
+;;       |    +-------------------+   +---+-------------+   |     |       |
+;;       |    | toc-indicators:   |   | toc-references: |   |     |       |
+;;       |    | jumpo registers   |   | xref references |   |     |       |
+;;       |    | diagnostics,      |   +--------+--------+   |     |       |
+;;       |    | (flymake)         |            |            |     |       |
+;;       |    +---------+---------+            |            |     |       |
+;;       |              |                      |            |     |       |
+;;       |              +----------+-----------+            |     |       |
+;;       |                         |                        |     |       |
+;;       |                         v                        |     |       |
+;;       |               +--------------------+             |     |       |
+;;       |               | toc-render:        |            ╭┼╮   ╭┼╮      |
+;;       |               | draw buffer        |<-----------╯|╰---╯|╰------+
+;;       |               | properties         |             |     |
+;;       |               +----------+---------+             |     |
+;;       |                          |                       |     |
+;;       |                          v                       |     |
+;;       |               +--------------------+             |     |
+;;       |               | toc-core:          |             |     |
+;;       |               | tree, entries,     |             |     |
+;;       |               | queries cache,     |             |     |
+;;       |               | labels             |             |     +---------+
+;;       |               +---+-------+----+---+             |               |
+;;       |                   |       |    |                 |               |
+;;       v                   v       |    v                 v               |
+;;    +-------------------------+    |  +-------------------------------+   |
+;;    | toc-auxiliary:          |<---+  |  toc-lang:                    |   |
+;;    | spans, node helpers,    |<------+  backend struct and registry  |   |
+;;    | ranges                  |       |  generic hook dispatchers     |   |
+;;    +-----------+-------------+       +-------------------------------+   |
+;;                                                                          |
+;;                                                                          |
+;;    +-------------------------+      +--------------------------+         |
+;;    | toc-custom:             |<-----+ required by:             |         v
+;;    | defcustoms, faces       |      | toc-auxiliary, toc-core, |         |
+;;    +-----------+-------------+      | toc-fortran, toc         |         |
+;;                |                    +--------------------------+         |
+;;                |                                                         |
+;;                v                                                         |
+;;    +-------------------------+      +--------------------------+         |
+;;    | f90-ts-custom           |      | f90-ts-auxiliary,        |         |
+;;    | (from f90-ts-mode)      |      | f90-ts-mark-region,      |<--------+
+;;    +-------------------------+      | f90-ts-comment-region    |
+;;                                     | (from f90-ts-mode)       |
+;;                                     +--------------------------+
+;;
+;; additionally: workarounds for treesitter related bugs via
+;;     f90-ts-toc-auxiliary --> f90-ts-workaround
+;;
+;;
+;; Language backend structure:
+;;
+;; cl-defstruct f90-ts-toc-lang:  registered by f90-ts-toc-fortran.el
+;;
+;;  data slots:
+;;      name             name of the backed
+;;      modes            associated modes (like f90-ts-mode)
+;;      language         tree-sitter language
+;;      queries          queries for compute sparse tree from source buffer
+;;      ...              other language specific stuff
+;;      cache            preprocessed queries  <--> core (queries-cache-get)
+;;                       (see f90-ts-toc-queries-cache)
+;;
+;;
+;;  hook functions:
+;;      separator-pos (struct-node struct-p)   f90-ts-toc--separator-pos        core
+;;      anonymous-name (struct-node)           f90-ts-toc--anonymous-name       core
+;;      comment-p (node)                       (backend, identify comment node) operations
+;;      ref-skip-p (node)                      f90-ts-toc--ref-skip-predicate   references
+;;      referenceable-p (kind name)            f90-ts-toc--referenceable-p      references
+;;      mark-region (beg end)                  f90-ts-toc--mark-region          operations
+;;      comment-region (beg end prefix)        f90-ts-toc--comment-region       operations
+;;      comment-prefixes ()                    f90-ts-toc--comment-prefixes     operations
+;;
+;;
+;; runtime: from backend registering and selection to rendering
+;;     source buffer (major-mode = f90-ts-mode)
+;;            |
+;;            |
+;;            v
+;;     f90-ts-toc--lang-for-buffer  --scans-->  f90-ts-toc--langs
+;;            |                                 (list of registered backends)
+;;            |                                         ^
+;;            | f90-ts-toc-lang struct                  | f90-ts-toc-register-lang
+;;            |                                         | (at load of f90-ts-toc-fortran)
+;;            v
+;;     generic API in toc-lang.el / toc-core.el:
+;;       lang-require (can signal "No toc backend for major mode X")
+;;       kind-prop, entry-face, kind-hidden-p, non-struct-kind-p, anonymous-kind-p
+;;       queries-cache-get -> query-plist, capture-keys, tree-query
+;;            |
+;;            v
+;;     core: tree-build -> node table -> buffer nodes
+;;            |
+;;            |
+;;            v
+;;     render: text properties (f90-ts-toc-kind etc.)
+;;              --> operations / references / indicators
+;;
+;;
+;; Remark: fortran specific behaviour is decoupled but some parts of the toc are
+;; still very much tailored towards fortran and prog modes.
+
+
+;;;-----------------------------------------------------------------------------
 ;;; Timer and keymaps
 
 ;; There is exactly one toc buffer, with two global timers.
 ;; The idle timer follows the selected window: whenever Emacs is idle and the
-;; selected window shows an f90-ts buffer, the toc buffer is switched to that
+;; selected window shows a source buffer, the toc buffer is switched to that
 ;; buffer, refreshed if the buffer was modified and synced to point.
-;; If the toc buffer itself is selected, the f90-ts window selected last is
+;; If the toc buffer itself is selected, the source window selected last is
 ;; followed instead, see `f90-ts-toc--followed-window'.
 ;; Polling is used to discover changes or point movement in the source buffer.
 ;; The timer is cancelled when the toc buffer is killed.
@@ -318,7 +443,7 @@ outlive the panel."
 
 (defun f90-ts-toc--stop ()
   "Stop all background activity of the toc buffer.
-Cancel the timers and stop tracking edits in f90-ts buffers."
+Cancel the timers and stop tracking edits in source buffers."
   (f90-ts-toc--cancel-timers)
   (f90-ts-toc--tracking-disable))
 
@@ -326,7 +451,7 @@ Cancel the timers and stop tracking edits in f90-ts buffers."
 (defun f90-ts-toc--start ()
   "Start or restart the background activity of the toc buffer.
 The idle timer drives switching, refreshing and syncing of the toc buffer.
-Edits of all f90-ts buffers are tracked to detect stale reference lists."
+Edits of all source buffers are tracked to detect stale reference lists."
   (f90-ts-toc--cancel-timers)
   (f90-ts-toc--tracking-enable)
   (setq f90-ts-toc--timer
@@ -335,9 +460,9 @@ Edits of all f90-ts buffers are tracked to detect stale reference lists."
 
 
 (defun f90-ts-toc--followed-window (toc-buf)
-  "Return window showing the f90-ts buffer, which panel TOC-BUF should follow.
-That is the selected window if it shows a f90-ts buffer.  If the selected window
-is the panel itself, it is the f90-ts window which was selected last.  Without
+  "Return window showing the source buffer, which panel TOC-BUF should follow.
+That is the selected window if it shows a source buffer.  If the selected window
+is the panel itself, it is the source window which was selected last.  Without
 this, a quick switch from one source buffer to another and then to the panel
 leaves the panel with the first buffer, because the timer only ever saw the
 panel selected.  Return nil in all other cases, for example for the minibuffer
@@ -349,14 +474,14 @@ or other modes, which leave the panel as it is."
       (car (sort (cl-remove-if-not
                   (lambda (w)
                     (and (not (f90-ts-toc--peek-window-p w))
-                         (with-current-buffer (window-buffer w)
-                           (derived-mode-p 'f90-ts-mode))))
+                         (f90-ts-toc--lang-supported-p
+                          (window-buffer w))))
                   (window-list nil 'no-minibuf))
                  (lambda (w1 w2)
                    (> (window-use-time w1)
                       (window-use-time w2))))))
      ((and (not (f90-ts-toc--peek-window-p win))
-           (with-current-buffer buf (derived-mode-p 'f90-ts-mode)))
+           (f90-ts-toc--lang-supported-p buf))
       win))))
 
 
@@ -559,7 +684,7 @@ The side is given by `f90-ts-toc-buffer-side'.  Return the window."
 (defun f90-ts-toc-buffer-open ()
   "Open (or refresh) the F90-TS TOC side panel for the current buffer."
   (interactive)
-  (unless (derived-mode-p 'f90-ts-mode)
+  (unless (f90-ts-toc--lang-supported-p)
     (user-error "Not a F90-TS source buffer, toc buffer not available"))
   (let ((toc-buf (f90-ts-toc--buffer-update (current-buffer))))
     (when-let* ((win (f90-ts-toc--buffer-show toc-buf))
