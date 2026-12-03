@@ -1,4 +1,4 @@
-;;; f90-ts-toc.el --- Table of content tree for f90-ts-mode buffers -*- lexical-binding: t; -*-
+;;; f90-ts-toc.el --- Table of content tree for f90-ts-mode -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2025-2026 Martin Stein
 
@@ -40,13 +40,14 @@
 ;;   f90-ts-toc-custom      group, faces and options
 ;;   f90-ts-toc-auxiliary   stateless helpers
 ;;   f90-ts-toc-lang        language backend interface
-;;   f90-ts-toc-fortran     the Fortran backend
 ;;   f90-ts-toc-core        model: project, toc tree, filter
 ;;   f90-ts-toc-render      panel buffer state and rendering
 ;;   f90-ts-toc-indicators  registers, margin and diagnostic marks
 ;;   f90-ts-toc-references  xref reference expansion
 ;;   f90-ts-toc-operations  entry commands, toggles, filter commands
 ;;   f90-ts-toc             transient menu, timer, mode and entry points
+;;
+;;   f90-ts-toc-fortran     the Fortran backend
 
 ;;; Code:
 
@@ -55,12 +56,9 @@
 (require 'eldoc)
 (require 'transient)
 
-(require 'f90-ts-mode)
-
 (require 'f90-ts-toc-custom)
 (require 'f90-ts-toc-auxiliary)
 (require 'f90-ts-toc-lang)
-(require 'f90-ts-toc-fortran)
 (require 'f90-ts-toc-core)
 (require 'f90-ts-toc-render)
 (require 'f90-ts-toc-indicators)
@@ -72,66 +70,75 @@
 ;; TOC package modules overview (omitting `f90-ts-' prefix)
 ;;
 ;;                 +------------------------------------+
-;;                 |  f90-ts-toc:                       +-----------------+
-;;                 |  mode, keymap, transient, commands |                 |
-;;                 +----+--------------------------+----+                 |
-;;                      |                          |                      |
-;;                      v                          v                      |
-;;   +--------------------+                    +----------------------+   |
-;;   | toc-operations:    |                    | toc-fortran:         |   |
-;;   | mark, comment,     |                    | FORTRAN BACKEND with |   |
-;;   | jump, narrow,      |                    | queries, kinds,      |   |
-;;   | filter             |                    | hook functions,      |   |
-;;   +---+-------+-----+--+                    | registration         |   |
-;;       |       |     |                       +------------+-----+---+   |
-;;       |       |     +------------------+                 |     |       |
-;;       |       |                        |                 |     |       |
-;;       |       v                        v                 |     |       |
-;;       |    +-------------------+   +---+-------------+   |     |       |
-;;       |    | toc-indicators:   |   | toc-references: |   |     |       |
-;;       |    | jumpo registers   |   | xref references |   |     |       |
-;;       |    | diagnostics,      |   +--------+--------+   |     |       |
-;;       |    | (flymake)         |            |            |     |       |
-;;       |    +---------+---------+            |            |     |       |
-;;       |              |                      |            |     |       |
-;;       |              +----------+-----------+            |     |       |
-;;       |                         |                        |     |       |
-;;       |                         v                        |     |       |
-;;       |               +--------------------+             |     |       |
-;;       |               | toc-render:        |            ╭┼╮   ╭┼╮      |
-;;       |               | draw buffer        |<-----------╯|╰---╯|╰------+
-;;       |               | properties         |             |     |
-;;       |               +----------+---------+             |     |
-;;       |                          |                       |     |
-;;       |                          v                       |     |
-;;       |               +--------------------+             |     |
-;;       |               | toc-core:          |             |     |
-;;       |               | tree, entries,     |             |     |
-;;       |               | queries cache,     |             |     |
-;;       |               | labels             |             |     +---------+
-;;       |               +---+-------+----+---+             |               |
-;;       |                   |       |    |                 |               |
-;;       v                   v       |    v                 v               |
-;;    +-------------------------+    |  +-------------------------------+   |
-;;    | toc-auxiliary:          |<---+  |  toc-lang:                    |   |
-;;    | spans, node helpers,    |<------+  backend struct and registry  |   |
-;;    | ranges                  |       |  generic hook dispatchers     |   |
-;;    +-----------+-------------+       +-------------------------------+   |
-;;                                                                          |
-;;                                                                          |
-;;    +-------------------------+      +--------------------------+         |
-;;    | toc-custom:             |<-----+ required by:             |         v
-;;    | defcustoms, faces       |      | toc-auxiliary, toc-core, |         |
-;;    +-----------+-------------+      | toc-fortran, toc         |         |
-;;                |                    +--------------------------+         |
-;;                |                                                         |
-;;                v                                                         |
-;;    +-------------------------+      +--------------------------+         |
-;;    | f90-ts-custom           |      | f90-ts-auxiliary,        |         |
-;;    | (from f90-ts-mode)      |      | f90-ts-mark-region,      |<--------+
-;;    +-------------------------+      | f90-ts-comment-region    |
-;;                                     | (from f90-ts-mode)       |
-;;                                     +--------------------------+
+;;                 |  f90-ts-toc:                       |
+;;                 |  mode, keymap, transient, commands |
+;;                 +----+--------------------+----------+
+;;                      |                    |
+;;                      v                    |
+;;   +--------------------+                  |
+;;   | toc-operations:    |                  +--------------+
+;;   | mark, comment,     |                                 |
+;;   | jump, narrow,      |                                 |
+;;   | filter             |                                 |
+;;   +---+-------+-----+--+                                 |
+;;       |       |     |                                    |
+;;       |       |     +------------------+                 |
+;;       |       |                        |                 |
+;;       |       v                        v                 |
+;;       |    +-------------------+   +---+-------------+   |
+;;       |    | toc-indicators:   |   | toc-references: |   |
+;;       |    | jumpo registers   |   | xref references |   |
+;;       |    | diagnostics,      |   +--------+--------+   |
+;;       |    | (flymake)         |            |            |
+;;       |    +---------+---------+            |            |
+;;       |              |                      |            |
+;;       |              +----------+-----------+            |
+;;       |                         |                        |
+;;       |                         v                        |
+;;       |               +--------------------+             |
+;;       |               | toc-render:        |             |
+;;       |               | draw buffer        |<------------+
+;;       |               | properties         |
+;;       |               +----------+---------+
+;;       |                          |
+;;       |                          v
+;;       |               +--------------------+
+;;       |               | toc-core:          |
+;;       |               | tree, entries,     |
+;;       |               | queries cache,     |
+;;       |               | labels             |
+;;       |               +---+-------+----+---+
+;;       |                   |       |    |
+;;       v                   v       |    v
+;;    +-------------------------+    |  +--------------------------------+
+;;    | toc-auxiliary:          |<---+  |  toc-lang:                     |
+;;    | spans, node helpers,    |<------+  backend struct and registry   |
+;;    | ranges                  |       |  generic hook dispatchers      |
+;;    +-----------+-------------+       +--------------------------------+
+;;                                                                    ^
+;;                                                                    .
+;;    +-------------------------+      +--------------------------+   .
+;;    | toc-custom:             |<-----+ required by:             |   .
+;;    | defcustoms, faces       |      | toc-auxiliary, toc-core, |   .
+;;    +-------------------------+      | toc-fortran, toc         |   .
+;;                                     +--------------------------+   .
+;;                                                                    .
+;;                                                                    .
+;;       +--------------------------+                                 .
+;;       | f90-ts-auxiliary,        |                                 .
+;;       | f90-ts-mark-region,      |                                 .
+;;       | f90-ts-comment-region    |                                 .
+;;       | (from f90-ts-mode)       |                                 .
+;;       +--------------------------+                                 .
+;;            ^                                                       .
+;;            |                                                       .
+;;            |                                                       .
+;;       +----+----------------------------+  dependency only by      .
+;;       | toc-fortran: FORTRAN BACKEND    |  two declared functions  .
+;;       | queries, kinds, hook functions  +⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅+
+;;       | registration                    |
+;;       +---------------------------------+
+;;
 ;;
 ;; additionally: workarounds for treesitter related bugs via
 ;;     f90-ts-toc-auxiliary --> f90-ts-workaround
@@ -150,7 +157,6 @@
 ;;      cache            preprocessed queries  <--> core (queries-cache-get)
 ;;                       (see f90-ts-toc-queries-cache)
 ;;
-;;
 ;;  hook functions:
 ;;      separator-pos (struct-node struct-p)   f90-ts-toc--separator-pos        core
 ;;      anonymous-name (struct-node)           f90-ts-toc--anonymous-name       core
@@ -162,7 +168,7 @@
 ;;      comment-prefixes ()                    f90-ts-toc--comment-prefixes     operations
 ;;
 ;;
-;; runtime: from backend registering and selection to rendering
+;; runtime: from backend registering to rendering
 ;;     source buffer (major-mode = f90-ts-mode)
 ;;            |
 ;;            |
@@ -184,7 +190,7 @@
 ;;            |
 ;;            v
 ;;     render: text properties (f90-ts-toc-kind etc.)
-;;              --> operations / references / indicators
+;;             operations, filter, references, indicators
 ;;
 ;;
 ;; Remark: fortran specific behaviour is decoupled but some parts of the toc are

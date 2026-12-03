@@ -43,10 +43,14 @@
 (require 'f90-ts-mark-region)
 (require 'f90-ts-comment-region)
 
-(require 'f90-ts-toc-custom)
-(require 'f90-ts-toc-auxiliary)
-(require 'f90-ts-toc-lang)
 
+;;;-----------------------------------------------------------------------------
+;; f90-ts-toc functions
+
+(declare-function f90-ts-toc-register-lang "treesit-toc-lang"
+                  (lang))
+(declare-function make-f90-ts-toc-lang "treesit-toc-lang"
+                  (&rest args))
 
 ;;;-----------------------------------------------------------------------------
 ;;; Queries and kinds
@@ -121,7 +125,7 @@ which is a child of STRUCT-NODE (like the list of internal procedures).
 Children for which STRUCT-P is non-nil are not searched, so that a nested
 procedure or type does not contribute its own `contains'."
   (cl-flet ((contains-p (n)
-              (f90-ts-toc--node-type-p n "contains_statement")))
+              (f90-ts--node-type-p n "contains_statement")))
     (cl-loop
      for child in (treesit-node-children struct-node)
      for found = (cond
@@ -142,21 +146,21 @@ Currently, this is \"abstract\" for an abstract interface."
     (and statement
          (cl-some
           (lambda (child)
-            (f90-ts-toc--node-type-p child "abstract_specifier"))
+            (f90-ts--node-type-p child "abstract_specifier"))
           (treesit-node-children statement))
          "abstract")))
 
 
 (defun f90-ts-toc--fortran-comment-p (node)
   "Return non-nil if NODE is a comment."
-  (f90-ts-toc--node-type-p node "comment"))
+  (f90-ts--node-type-p node "comment"))
 
 
 (defun f90-ts-toc--fortran-ref-skip-p (node)
   "Return non-nil if a reference inside NODE is no real reference.
 That is the case in a use statement, and in an end statement like
 `end subroutine s' or `end type t', which repeat the name of the declaration."
-  (or (f90-ts-toc--node-type-p node "use_statement")
+  (or (f90-ts--node-type-p node "use_statement")
       (string-match-p "\\`end_.*_statement\\'" (treesit-node-type node))))
 
 
