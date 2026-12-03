@@ -374,6 +374,7 @@ several entries can share the span of their statement, so a diagnostic of
 one of them would mark all (for example several variables in a declaration
 statement).  For them it is the identifier at MARKER, if there is one."
   (or (and (f90-ts-toc--non-struct-kind-p kind)
+           (not (f90-ts-toc--group-kind-p kind))
            (f90-ts-toc--identifier-range marker))
       span))
 

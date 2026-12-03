@@ -87,7 +87,7 @@ Variables have a span, but narrowing uses the structure they belong to, see
                     ("c" . f90-ts-toc-buffer-comment-node)
                     ("w" . f90-ts-toc-buffer-narrow-node)
                     ("d" . f90-ts-toc-buffer-toggle-doc-comments)
-                    ("i" . f90-ts-toc-buffer-toggle-interface-blocks))
+                    ("." . f90-ts-toc-buffer-toggle-fold))
    do (should (eq (lookup-key f90-ts-toc-mode-map (car binding))
                   (cdr binding))))
   (cl-loop
@@ -1104,15 +1104,16 @@ like after other changes of the toc buffer."
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--confine-follows-display-options ()
-  "Hiding entries recomputes the confined lines."
+  "Folding entries recomputes the confined lines."
   (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-nested-text
     (f90-ts-mode-test--toc-select-entry "subr: s")
     (f90-ts-toc-buffer-narrow-node)
-    (f90-ts-mode-test--toc-select-entry "subr: s")
-    (f90-ts-toc-buffer-toggle-variables)
-    (should (equal (f90-ts-mode-test--toc-confined-lines)
-                   '("  subr: s" "    ---contains---" "    subr: inner")))
-    (f90-ts-toc-buffer-toggle-variables)
+    (f90-ts-mode-test--toc-select-entry "var: a")
+    ;; collapse the variables of s, point stays on their group line
+    (f90-ts-toc-buffer-toggle-fold)
+    (should (= 4 (length (f90-ts-mode-test--toc-confined-lines))))
+    (should (string-match-p "\\`    vars" (nth 1 (f90-ts-mode-test--toc-confined-lines))))
+    (f90-ts-toc-buffer-toggle-fold)
     (should (= 5 (length (f90-ts-mode-test--toc-confined-lines))))))
 
 

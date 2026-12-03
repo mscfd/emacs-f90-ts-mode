@@ -200,10 +200,11 @@ It is run within the dynamic scope of the render, so its functions can set
 
 (defvar f90-ts-toc--line-suffix-functions nil
   "Abnormal hook to get the text appended to the line of an entry.
-It is run by `f90-ts-toc--node-line' with `run-hook-with-args-until-success'
-and the arguments KIND, NAME and NODE-PATH of the entry.  A function returns a
-string, with its properties and a leading space if wanted, or nil.  The label of
-the entry is shortened to leave room for the string.")
+It is run by `f90-ts-toc--node-line' with the arguments KIND, NAME, NODE-PATH
+and NODE of the entry.  A function returns a string, with its properties and a
+leading space if wanted, or nil.  The strings of all functions are appended in
+the order of the hook.  The label of the entry is shortened to leave room for
+them.")
 
 
 (defvar f90-ts-toc--node-lines-functions nil
@@ -500,12 +501,20 @@ in the name are highlighted."
 NODE-PATH is the list of (KIND . NAME) pairs from the root to NODE, DIMMED
 non-nil if the filter dims the entry.  The line carries the properties of an
 entry, among them the marker, so it is one, and the suffix provided by
-`f90-ts-toc--line-suffix-functions', that is the reference indicator.  This
-only builds the string, see `f90-ts-toc--buffer-render-node' for inserting it."
+`f90-ts-toc--line-suffix-functions', that is the fold and the reference
+indicator.  This only builds the string, see `f90-ts-toc--buffer-render-node'
+for inserting it."
   (let* ((kind (f90-ts-toc-buffer-node-kind node))
          (name (f90-ts-toc-buffer-node-name node))
-         (suffix (run-hook-with-args-until-success
-                  'f90-ts-toc--line-suffix-functions kind name node-path))
+         (suffix (let (parts)
+                   (run-hook-wrapped
+                    'f90-ts-toc--line-suffix-functions
+                    (lambda (fn &rest args)
+                      (when-let* ((part (apply fn args)))
+                        (push part parts))
+                      nil)             ; nil: go on with the next function
+                    kind name node-path node)
+                   (and parts (apply #'concat (nreverse parts)))))
          ;; the label has to leave room for the suffix
          (reserve (if suffix
                       (string-width suffix)
@@ -535,18 +544,24 @@ only builds the string, see `f90-ts-toc--buffer-render-node' for inserting it."
   "Insert NODE at DEPTH into the toc buffer.
 PATH is the list of (KIND . NAME) pairs from the root to NODE.  The lines of
 `f90-ts-toc--node-lines-functions' follow, that are its references if they are
-expanded, and then its children."
+expanded, and then its children.  A node without a line, see
+`f90-ts-toc--line-hidden-p', inserts nothing of its own, and its children are
+at DEPTH."
   (let* ((node-path (append path
                             (list (cons (f90-ts-toc-buffer-node-kind node)
                                         (f90-ts-toc-buffer-node-name node)))))
+         (hidden (f90-ts-toc--line-hidden-p node))
          (dimmed (and f90-ts-toc--render-dim
                       (not (f90-ts-toc--filter-match-p
                             node f90-ts-toc--render-regexp)))))
-    (insert (f90-ts-toc--node-line node depth node-path dimmed) "\n")
-    (run-hook-with-args 'f90-ts-toc--node-lines-functions
-                        node-path (1+ depth) dimmed)
+    (unless hidden
+      (insert (f90-ts-toc--node-line node depth node-path dimmed) "\n")
+      (run-hook-with-args 'f90-ts-toc--node-lines-functions
+                          node-path (1+ depth) dimmed))
     (f90-ts-toc--buffer-render-nodes
-     (f90-ts-toc-buffer-node-children node) (1+ depth) node-path)))
+     (f90-ts-toc--visible-children node)
+     (if hidden depth (1+ depth))
+     node-path)))
 
 
 (defun f90-ts-toc--buffer-render-nodes (nodes depth &optional path)
@@ -555,17 +570,13 @@ PATH is the list of (KIND . NAME) pairs from the root to the current
 entry, nil at the top level.  It is threaded through the recursion and
 stored on each rendered line as `f90-ts-toc-key', so that xref expansion
 state can be keyed stably across re-renders.
-Variable entries are skipped unless `f90-ts-toc-show-variables' is non-nil,
-and interface blocks including their children unless
-`f90-ts-toc-show-interface-blocks' is non-nil.
+The children of collapsed entries are not rendered, see
+`f90-ts-toc--visible-children'.
 If `f90-ts-toc--render-dim' is non-nil, the lines of the entries not matching
 `f90-ts-toc--render-regexp' get the text property `f90-ts-toc-nomatch' and the
 face `f90-ts-toc-filter-dimmed-face'."
-  (cl-loop
-   for node in nodes
-   unless (f90-ts-toc--kind-hidden-p
-           (f90-ts-toc-buffer-node-kind node))
-   do (f90-ts-toc--buffer-render-node node depth path)))
+  (dolist (node nodes)
+    (f90-ts-toc--buffer-render-node node depth path)))
 
 
 (defun f90-ts-toc--buffer-reset-position-marks ()

@@ -457,25 +457,143 @@ The panel keeps the focus, and point in the source buffer does not move."
 ;;; toc buffer: toggle commands
 
 
-(defun f90-ts-toc-buffer-toggle-variables ()
-  "Toggle display of variable entries in the toc buffer."
-  (interactive)
-  (setq f90-ts-toc-show-variables (not f90-ts-toc-show-variables))
-  (f90-ts-toc--buffer-rerender)
-  (message "F90-TS-TOC: variables %s"
-           (if f90-ts-toc-show-variables "shown" "hidden")))
+;; Folding, see `f90-ts-toc--expanded-p'.  The state of the nodes and the records
+;; which keep it across rebuilds are in `f90-ts-toc-core'.
+
+(add-hook 'f90-ts-toc--nodes-changed-functions #'f90-ts-toc--fold-restore)
 
 
-(defun f90-ts-toc-buffer-toggle-interface-blocks ()
-  "Toggle display of interface blocks in the toc buffer.
-This applies to the kinds which depend on `f90-ts-toc-show-interface-blocks',
-for Fortran all interface blocks together with their contents."
+(defun f90-ts-toc--fold-line-suffix (_kind _name _node-path node)
+  "Return the count of the children of NODE if it is collapsed, or nil.
+This is a function of `f90-ts-toc--line-suffix-functions'.  The count is the
+number of the direct children, the separator not included.  It starts with a
+space.  Nothing is shown while a filter is active, since it suspends the folds."
+  (when (and (f90-ts-toc-buffer-node-children node)
+             (not (f90-ts-toc--filter-pattern))
+             (not (f90-ts-toc--expanded-p node)))
+    (let ((n (cl-count-if-not
+              (lambda (child)
+                (equal (f90-ts-toc-buffer-node-kind child) "separator"))
+              (f90-ts-toc-buffer-node-children node))))
+      (when (> n 0)
+        (propertize (format " +%d" n)
+                    'face      'f90-ts-toc-indicator-face
+                    'help-echo (format "%d collapsed entries" n))))))
+
+;; the fold indicator comes before the reference indicator
+(add-hook 'f90-ts-toc--line-suffix-functions #'f90-ts-toc--fold-line-suffix -50)
+
+
+(defun f90-ts-toc--fold-target ()
+  "Return (NODE . ID) of the entry which the fold commands change at point.
+That is the entry of the line at point, or the entry above for one of its
+reference lines, if it has children.  An entry without children is only folded
+through the entry which holds it if that has no line of its own while it is
+expanded, see `f90-ts-toc--line-hidden-p': the group of a variable, for example.
+Any other entry without children, like a procedure of a module, has nothing to
+fold, and the entry which holds it is left alone.  ID is the identity of NODE,
+see `f90-ts-toc--fold-id'.  Signal a `user-error' if there is no such entry."
+  (let ((marker (save-excursion
+                  (beginning-of-line)
+                  (let (found)
+                    (while (and (not (setq found
+                                           (f90-ts-toc--buffer-marker-at-point)))
+                                (> (point) (f90-ts-toc--buffer-body-start))
+                                (zerop (forward-line -1))))
+                    found))))
+    (unless marker
+      (user-error "No entry here"))
+    (pcase (f90-ts-toc--fold-find marker)
+      (`(,node ,id ,owner ,owner-id)
+       (cond ((f90-ts-toc-buffer-node-children node) (cons node id))
+             ((and owner
+                   (f90-ts-toc--kind-prop
+                    (f90-ts-toc-buffer-node-kind owner) :hide-expanded))
+              (cons owner owner-id))
+             (t (user-error "This entry has nothing to fold"))))
+      (_ (user-error "No entry here")))))
+
+
+(defun f90-ts-toc--fold-at-point-p ()
+  "Return non-nil if the entry which folds at point is expanded.
+See `f90-ts-toc--fold-target'.  Used for the menus."
+  (ignore-errors
+    (f90-ts-toc--expanded-p (car (f90-ts-toc--fold-target)))))
+
+
+(defun f90-ts-toc--buffer-goto-node (node)
+  "Move point to the line of NODE, if it is shown.  Must be in the toc buffer.
+If NODE has no line, see `f90-ts-toc--line-hidden-p', use its first child."
+  (while (and (f90-ts-toc--line-hidden-p node)
+              (f90-ts-toc-buffer-node-children node))
+    (setq node (car (f90-ts-toc-buffer-node-children node))))
+  (when-let* ((marker (f90-ts-toc-buffer-node-marker node))
+              (line   (cl-find marker
+                               (f90-ts-toc--lines (f90-ts-toc--buffer-body-start))
+                               :key (lambda (line)
+                                      (f90-ts-toc--line-get
+                                       line 'f90-ts-toc-marker))
+                               :test #'eq)))
+    (goto-char (car line))
+    (when-let* ((win (get-buffer-window (current-buffer) 'visible)))
+      (set-window-point win (point)))))
+
+
+(defun f90-ts-toc--buffer-fold-done (node what)
+  "Show the result of a fold command for NODE.
+WHAT says what was done.  Render again, then put point on the line of NODE,
+which may be the only one left of what point was on, and tell the user."
+  (f90-ts-toc--buffer-rerender t)
+  (f90-ts-toc--buffer-goto-node node)
+  (message "F90-TS-TOC: %s %s%s"
+           (string-trim (f90-ts-toc-buffer-node-label node)) what
+           (if (f90-ts-toc--filter-pattern)
+               " (shown when the filter is cleared)"
+             "")))
+
+
+(defun f90-ts-toc-buffer-toggle-fold ()
+  "Expand the entry at point if it is collapsed, otherwise collapse it.
+The children of a collapsed entry are not shown, with everything below them,
+but they keep their own state.  On a variable, the group which holds it is
+collapsed, since an expanded group has no line of its own.  On any other entry
+without children nothing is folded.  Initially entries are expanded
+or collapsed as their kind says, see `:collapsed' in `f90-ts-toc-lang'.  An
+active filter suspends all folds."
   (interactive)
-  (setq f90-ts-toc-show-interface-blocks
-        (not f90-ts-toc-show-interface-blocks))
-  (f90-ts-toc--buffer-rerender)
-  (message "F90-TS-TOC: interfaces %s"
-           (if f90-ts-toc-show-interface-blocks "shown" "hidden")))
+  (pcase-let ((`(,node . ,id) (f90-ts-toc--fold-target)))
+    (let ((expand (not (f90-ts-toc--expanded-p node))))
+      (f90-ts-toc--fold-set node id expand)
+      (f90-ts-toc--buffer-fold-done node (if expand "expanded" "collapsed")))))
+
+
+(defun f90-ts-toc-buffer-expand-subtree ()
+  "Expand the entry at point and everything below it.
+See `f90-ts-toc-buffer-toggle-fold' for the entry which is used."
+  (interactive)
+  (pcase-let ((`(,node . ,id) (f90-ts-toc--fold-target)))
+    (f90-ts-toc--fold-subtree node id t)
+    (f90-ts-toc--buffer-fold-done node "expanded with all below")))
+
+
+(defun f90-ts-toc-buffer-collapse-subtree ()
+  "Collapse the entry at point and everything below it.
+So when it is expanded again, all its children with children are collapsed.
+See `f90-ts-toc-buffer-toggle-fold' for the entry which is used."
+  (interactive)
+  (pcase-let ((`(,node . ,id) (f90-ts-toc--fold-target)))
+    (f90-ts-toc--fold-subtree node id nil)
+    (f90-ts-toc--buffer-fold-done node "collapsed with all below")))
+
+
+(defun f90-ts-toc-buffer-reset-folds ()
+  "Forget all folds: every entry is expanded or collapsed depending on kind.
+This also releases the markers which keep the folds, see
+`f90-ts-toc-fold-grace'."
+  (interactive)
+  (f90-ts-toc--fold-reset)
+  (f90-ts-toc--buffer-rerender t)
+  (message "F90-TS-TOC: folds reset"))
 
 
 (defun f90-ts-toc-buffer-toggle-doc-comments ()
@@ -490,8 +608,9 @@ See `f90-ts-toc-include-doc-comments'."
 
 
 (defun f90-ts-toc-buffer-set-jump-registers (mode)
-  "Set whether the toc buffer shows registers and when it records them to MODE.
-MODE is one of nil, `show', `jump' and `jump-and-preview', see
+  "Set the jump register option to MODE.
+It determines whether the toc buffer shows registers and when it records them
+to MODE, which is one of nil, `show', `jump' and `jump-and-preview', see
 `f90-ts-toc-jump-registers'.  The registers stay as they are."
   (interactive
    (list (let ((name (completing-read

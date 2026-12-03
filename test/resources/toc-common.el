@@ -48,6 +48,25 @@ end module
 Tests may bind this and `f90-ts-mode-test--toc-tree-function'.")
 
 
+(defconst f90-ts-mode-test--toc-bound-text
+  "module m
+  type t
+    integer :: i, j
+  contains
+    procedure(iface), deferred :: d
+    procedure, nopass :: p, q
+    procedure :: r => impl
+    generic :: g => p, q
+    generic :: operator(+) => p
+    final :: f1, f2
+  end type
+end module
+"
+  "Source text with a derived type with all kinds of type-bound statements.
+The type has two variables, a deferred procedure, two procedures on one line,
+a binding with `=>', two generic bindings (one an operator) and two finalizers
+on one line.  Used by the tree, display and fold tests.\"")
+
 (defvar f90-ts-mode-test--toc-tree-function #'f90-ts-mode-test--toc-mock-tree
   "Function returning the mock sparse tree for the current buffer.
 There is a test which checks that the parser tree and the mock tree are equal.")
@@ -63,11 +82,22 @@ There is a test which checks that the parser tree and the mock tree are equal.")
     ("derived_type_definition" "type"  ?T)
     ("interface"               "ifc"   ?I)
     ("procedure_statement"     "proc"  ?i)
+    ("generic_statement"       "gen"   ?g)
+    ("final_statement"         "fin"   ?f)
     ("variable_declaration"    "var"   ?v))
   "Value of `f90-ts-toc-fortran-labels' used by the tests.
 Elements are (KIND SHORT SYMBOL), independent of user customization and of the
 defaults of the backend.  The symbols are plain letters, so that the tests do
 not depend on how a font renders a glyph.")
+
+
+(defvar f90-ts-mode-test--toc-expand-all t
+  "Non-nil if the toc tests start with every entry expanded.
+This is so that the variable groups, which have no line while they are
+expanded, leave the variables at the indentation of their owner, and the
+interface blocks show their contents.  The tests of the folds bind it to nil, so
+that the kinds say which entries are collapsed initially, see the :collapsed
+property in `f90-ts-toc-lang'.")
 
 
 (defvar f90-ts-mode-test--toc-build-count 0
@@ -159,11 +189,10 @@ For tests which change the source text before the tree is built."
   "Run BODY with all toc display options bound to fixed values.
 BINDINGS is a list ((VAR NAME) ...).  Each VAR is bound to a fresh source
 buffer NAME, which is cleaned up afterwards.  The tests do not depend on the
-user's customization."
+user's customization.  All entries are expanded initially unless
+`f90-ts-mode-test--toc-expand-all' is nil."
   (declare (indent 1))
   `(let* ((f90-ts-toc-indent                       2)
-          (f90-ts-toc-show-variables               t)
-          (f90-ts-toc-show-interface-blocks        t)
           (f90-ts-toc-include-doc-comments         nil)
           (f90-ts-toc-filter-dim                   nil)
           (f90-ts-toc-contains-label               "---contains---")
@@ -200,7 +229,12 @@ user's customization."
                       `(,(car b) (f90-ts-mode-test--toc-source ,(cadr b))))
                     bindings))
      (unwind-protect
-         (progn ,@body)
+         ;; see `f90-ts-mode-test--toc-expand-all'
+         (cl-letf (((symbol-function 'f90-ts-toc--default-expanded-p)
+                    (if f90-ts-mode-test--toc-expand-all
+                        (lambda (_node) t)
+                      (symbol-function 'f90-ts-toc--default-expanded-p))))
+           ,@body)
        (f90-ts-mode-test--toc-cleanup (list ,@(mapcar #'car bindings))))))
 
 

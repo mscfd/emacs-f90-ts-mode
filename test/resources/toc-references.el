@@ -325,10 +325,11 @@ The `contains' line has no references and no indicator."
     (f90-ts-mode-test--toc-goto-match "var: x")
     (f90-ts-toc-buffer-toggle-refs)
     (should (= (length (f90-ts-mode-test--toc-lines)) 13))
-    ;; hiding the variables hides the entries, not the state of s
-    (f90-ts-toc-buffer-toggle-variables)
-    (should (= (length (f90-ts-mode-test--toc-lines)) 9))
-    (f90-ts-toc-buffer-toggle-variables)
+    ;; collapsing s hides its entries, not the state of its references
+    (f90-ts-mode-test--toc-goto-match "subr: s")
+    (f90-ts-toc-buffer-toggle-fold)
+    (should (< (length (f90-ts-mode-test--toc-lines)) 13))
+    (f90-ts-toc-buffer-toggle-fold)
     (should (= (length (f90-ts-mode-test--toc-lines)) 13))
     ;; collapsing everything keeps the cached counts
     (f90-ts-toc-buffer-collapse-all-refs)
