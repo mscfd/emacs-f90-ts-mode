@@ -139,16 +139,23 @@ procedure or type does not contribute its own `contains'."
      return (treesit-node-start found))))
 
 
+(defconst f90-ts-toc--fortran-unnamed-interface-name "interface"
+  "Display name of an interface block without generic spec and not abstract.
+Such a block holds interface bodies, e.g. for external procedures.")
+
+
 (defun f90-ts-toc--fortran-anonymous-name (struct-node)
-  "Return a name for STRUCT-NODE, which has no captured name, or nil.
-Currently, this is \"abstract\" for an abstract interface."
+  "Return a name for STRUCT-NODE, which has no captured name.
+This is \"abstract\" for an abstract interface, and otherwise
+`f90-ts-toc--fortran-unnamed-interface-name'."
   (let ((statement (treesit-node-child struct-node 0)))
-    (and statement
-         (cl-some
-          (lambda (child)
-            (f90-ts--node-type-p child "abstract_specifier"))
-          (treesit-node-children statement))
-         "abstract")))
+    (if (and statement
+             (cl-some
+              (lambda (child)
+                (f90-ts--node-type-p child "abstract_specifier"))
+              (treesit-node-children statement)))
+        "abstract"
+      f90-ts-toc--fortran-unnamed-interface-name)))
 
 
 (defun f90-ts-toc--fortran-comment-p (node)
@@ -166,12 +173,14 @@ That is the case in a use statement, and in an end statement like
 
 (defun f90-ts-toc--fortran-referenceable-p (kind name)
   "Return non-nil if an entry of KIND with NAME can have references.
-Unnamed (abstract) interfaces are not referenceable, since their marker does
-not sit on an identifier."
+Unnamed (abstract or external) interfaces are not referenceable, since their
+marker does not sit on an identifier."
   (and name
        (not (string-empty-p name))
        (not (and (equal kind "interface")
-                 (equal name "abstract")))))
+                 (member name
+                         (list "abstract"
+                               f90-ts-toc--fortran-unnamed-interface-name))))))
 
 
 ;;;-----------------------------------------------------------------------------

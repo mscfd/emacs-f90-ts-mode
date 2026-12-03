@@ -29,6 +29,7 @@
 (require 'f90-ts-mode)
 (require 'f90-ts-mode-test)
 (require 'f90-ts-toc)
+(require 'f90-ts-toc-fortran)
 (require 'toc-common)
 
 
@@ -613,12 +614,13 @@ end module
                                     :pos 75 :span '(58 . 85) :trimmed '(58 . 85))
             ,(make-f90-ts-toc-entry :key "procedure_statement" :name "sub3"
                                     :pos 81 :span '(58 . 85) :trimmed '(58 . 85)))))
-         ((,(make-f90-ts-toc-entry :key "interface"
+         ((,(make-f90-ts-toc-entry :key "interface" :name f90-ts-toc--fortran-unnamed-interface-name
                                    :pos 108 :span '(106 . 181) :trimmed '(108 . 181)))
           ((,(make-f90-ts-toc-entry :key "subroutine" :name "fs"
                                     :pos 141 :span '(118 . 165) :trimmed '(123 . 165)))))))
   "Sparse toc tree of `f90-ts-mode-test--toc-iface-text', from the real grammar.
-See `f90-ts-mode-test--toc-text-tree'.  The unnamed interface has no name and
+See `f90-ts-mode-test--toc-text-tree'.  The unnamed interface has the
+placeholder name `f90-ts-toc--fortran-unnamed-interface-name' and
 its position is the one of the statement.")
 
 
@@ -644,10 +646,10 @@ This is a copy of `f90-ts-mode-test--toc-iface-text-tree'.  Count the build in
   "Unnamed interfaces get a line, their contents are indented below it."
   (f90-ts-mode-test--toc-with-iface src
     (should (equal (f90-ts-mode-test--toc-lines)
-                   '("mod: m"
+                   `("mod: m"
                      "  ifc: gen"
                      "    proc: sub1" "    proc: sub2" "    proc: sub3"
-                     "  ifc"
+                     ,(concat "  ifc: " f90-ts-toc--fortran-unnamed-interface-name)
                      "    subr: fs")))))
 
 
@@ -662,19 +664,19 @@ This is a copy of `f90-ts-mode-test--toc-iface-text-tree'.  Count the build in
                    (concat "    " (f90-ts-toc--entry-label
                                    "procedure_statement" "sub1"))))
     (should (equal (nth 5 (f90-ts-mode-test--toc-lines))
-                   (concat "  " (f90-ts-toc--entry-label "interface" nil))))))
+                   (concat "  " (f90-ts-toc--entry-label "interface" f90-ts-toc--fortran-unnamed-interface-name))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-symbols ()
-  "Interface lines as symbols, an unnamed interface is its symbol and a space."
+  "Interface lines as symbols, an unnamed interface shows the placeholder name."
   (f90-ts-mode-test--toc-with-iface src
     (with-current-buffer f90-ts-toc--buffer-name
       (f90-ts-toc-buffer-set-label-style 'symbol))
     (should (equal (f90-ts-mode-test--toc-lines)
-                   '("M m"
+                   `("M m"
                      "  I gen"
                      "    i sub1" "    i sub2" "    i sub3"
-                     "  I "
+                     ,(concat "  I " f90-ts-toc--fortran-unnamed-interface-name)
                      "    S fs")))))
 
 
@@ -722,7 +724,7 @@ subroutine declared inside an interface."
     (should (equal (f90-ts-mode-test--toc-sync-at-match src "end interface gen")
                    "ifc: gen"))
     (should (equal (f90-ts-mode-test--toc-sync-at-match src "interface$")
-                   "ifc"))
+                   (concat "ifc: " f90-ts-toc--fortran-unnamed-interface-name)))
     ;; the name of the subroutine is on that line
     (should (equal (f90-ts-mode-test--toc-sync-at-match src "module subroutine")
                    "subr: fs"))
@@ -1281,11 +1283,11 @@ While hidden, a position on a variable maps to the enclosing entry."
               "end module\n")
     (f90-ts-toc--buffer-update src)
     (should (equal (f90-ts-mode-test--toc-lines)
-                   '("mod: m"
+                   `("mod: m"
                      "  type: t" "    var: i"
                      "  ifc: gen"
                      "    proc: sub1" "    proc: sub2" "    proc: sub3"
-                     "  ifc"
+                     ,(concat "  ifc: " f90-ts-toc--fortran-unnamed-interface-name)
                      "    subr: fs"
                      "  ifc: abstract"
                      "    subr: ab"
@@ -1320,14 +1322,14 @@ While hidden, a position on a variable maps to the enclosing entry."
     (let ((f90-ts-toc-show-interface-blocks t))
       (f90-ts-toc--buffer-update src)
       (should (equal (f90-ts-mode-test--toc-lines)
-                     '("mod: m"
+                     `("mod: m"
                        "  ifc: gen" "    proc: sub1"
-                       "  ifc" "    subr: fs"
+                       ,(concat "  ifc: " f90-ts-toc--fortran-unnamed-interface-name) "    subr: fs"
                        "  ifc: abstract" "    subr: ab"
                        "  ifc: operator(+)" "    proc: add"
                        "  ---contains---"
                        "  subr: s"
-                       "    ifc" "      subr: ext"))))
+                       ,(concat "    ifc: " f90-ts-toc--fortran-unnamed-interface-name) "      subr: ext"))))
     (let ((f90-ts-toc-show-interface-blocks nil))
       (f90-ts-toc--buffer-update src)
       ;; everything inside interface blocks is hidden, also in a procedure

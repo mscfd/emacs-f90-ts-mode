@@ -367,8 +367,11 @@ in `f90-ts-mode', since the backend is found through the major mode."
            (procs  (f90-ts-mode-test--toc-nodes root "procedure_statement"))
            (names  (lambda (node)
                      (mapcar #'f90-ts-toc-entry-name (gethash node table)))))
-      ;; generic: its name, unnamed: no name, abstract: the keyword
-      (should (equal (mapcar names ifaces) '(("g") (nil) ("abstract"))))
+      ;; generic: its name, unnamed: the placeholder name, abstract: the keyword
+      (should (equal (mapcar names ifaces)
+                     (list '("g")
+                           (list f90-ts-toc--fortran-unnamed-interface-name)
+                           '("abstract"))))
       ;; without name the position is the start of the block
       (should (= (f90-ts-toc-entry-pos (car (gethash (nth 1 ifaces) table)))
                  (treesit-node-start (nth 1 ifaces))))
