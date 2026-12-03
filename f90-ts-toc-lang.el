@@ -74,8 +74,10 @@ with the properties
              separator and no doc comments, and are only associated with a
              position on their own line.  Default t.
   :anonymous non-nil if the structure is listed even if no name was captured.
-  :shown-if  variable symbol: entries of the kind are hidden if its value is
-             nil.
+  :switch    symbol naming a local switch, for example `sublists'.  Entries
+             of the kind are only shown below an entry for which the switch
+             is on, see `f90-ts-toc--kind-hidden-p'.  All switches are off
+             when the panel is created.
 
 SEPARATOR-NAME is the name of the separator shown in tooltips, for example
 \"contains\", default \"separator\".
@@ -196,10 +198,71 @@ Default is `f90-ts-toc-variable-face'."
       'f90-ts-toc-variable-face))
 
 
-(defun f90-ts-toc--kind-hidden-p (kind)
-  "Return non-nil if entries of KIND are hidden by the display options."
-  (when-let* ((var (f90-ts-toc--kind-prop kind :shown-if)))
-    (not (symbol-value var))))
+;;; Local switches
+;;
+;; A kind with a :switch property, see `f90-ts-toc-lang', is shown only below
+;; an entry whose switch is on.  The switches are stored per entry, in the
+;; source buffer like the reference expansion state, so that they survive the
+;; rebuild of the panel.  The table maps the path of an entry, the list of
+;; (KIND . NAME) from the root to the entry, to the list of its switches which
+;; are on.  Missing means all off.  Overloads with the same kind and name
+;; share their switches.
+
+(defvar f90-ts-toc--buffer-source)
+
+(defvar-local f90-ts-toc--switches nil
+  "Hash table stored in the source buffer holding the local switches.
+It maps the path of an entry to the list of its switches which are on.  It is
+created lazily by `f90-ts-toc--switch-set'.")
+
+
+(defun f90-ts-toc--switches-table ()
+  "Return the switches table stored in the source buffer, or nil."
+  (and (buffer-live-p f90-ts-toc--buffer-source)
+       (buffer-local-value 'f90-ts-toc--switches f90-ts-toc--buffer-source)))
+
+
+(defun f90-ts-toc--switch-owner-path (switch path)
+  "Return the path of the entry which holds SWITCH for the entries below PATH.
+PATH is the path of a parent, or of an entry itself.  The owner is the
+innermost entry of PATH, PATH included, whose kind is not itself controlled by
+SWITCH.  Blocks inside the owner, like interface blocks which are controlled
+by the same switch as their contents, therefore share the switch of the entry
+which contains them.  The result is nil if there is no such entry."
+  (let ((rest (reverse path)))
+    (while (and rest
+                (eq (f90-ts-toc--kind-prop (car (car rest)) :switch) switch))
+      (pop rest))
+    (nreverse rest)))
+
+
+(defun f90-ts-toc--switch-on-p (switch owner-path)
+  "Return non-nil if SWITCH is on for the entry OWNER-PATH."
+  (when-let* ((table (f90-ts-toc--switches-table)))
+    (and (memq switch (gethash owner-path table)) t)))
+
+
+(defun f90-ts-toc--switch-set (switch owner-path on)
+  "Turn SWITCH of the entry OWNER-PATH on if ON is non-nil, otherwise off.
+Must be called with the toc buffer as current buffer."
+  (with-current-buffer f90-ts-toc--buffer-source
+    (unless f90-ts-toc--switches
+      (setq f90-ts-toc--switches (make-hash-table :test 'equal)))
+    (let ((rest (remq switch (gethash owner-path f90-ts-toc--switches))))
+      (if (or on rest)
+          (puthash owner-path (if on (cons switch rest) rest)
+                   f90-ts-toc--switches)
+        (remhash owner-path f90-ts-toc--switches)))))
+
+
+(defun f90-ts-toc--kind-hidden-p (kind parent-path)
+  "Return non-nil if an entry of KIND below PARENT-PATH is hidden.
+PARENT-PATH is the path of the parent, nil at the top level.  An entry is
+hidden if its kind has a :switch and that switch is off for the entry which
+holds it, see `f90-ts-toc--switch-owner-path'."
+  (when-let* ((switch (f90-ts-toc--kind-prop kind :switch)))
+    (not (f90-ts-toc--switch-on-p
+          switch (f90-ts-toc--switch-owner-path switch parent-path)))))
 
 
 (defun f90-ts-toc--non-struct-kind-p (kind)

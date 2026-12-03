@@ -335,12 +335,13 @@ A and B are cons cells of the form (NAME . SIZE)."
    (t b)))
 
 
-(defun f90-ts-toc--refs-enclosing-pos-aux (nodes pos)
-  "Return the best enclosing reference among NODES at POS."
+(defun f90-ts-toc--refs-enclosing-pos-aux (nodes pos &optional path)
+  "Return the best enclosing reference among NODES at POS.
+PATH is the path of the parent of NODES, nil at the top level."
   (cl-reduce
    (lambda (best n)
      (if (f90-ts-toc--kind-hidden-p
-          (f90-ts-toc-buffer-node-kind n))
+          (f90-ts-toc-buffer-node-kind n) path)
          best
        (let* ((span (f90-ts-toc-buffer-node-span n))
               ;; in the toc context, references should refer to structures,
@@ -359,14 +360,15 @@ A and B are cons cells of the form (NAME . SIZE)."
           (f90-ts-toc--better-enclosing-ref
            candidate
            (f90-ts-toc--refs-enclosing-pos-aux
-            (f90-ts-toc-buffer-node-children n) pos))))))
+            (f90-ts-toc-buffer-node-children n) pos
+            (f90-ts-toc--node-path n path)))))))
    nodes
    :initial-value nil))
 
 
 (defun f90-ts-toc--refs-enclosing-pos (nodes pos)
   "Return the name of the innermost node in NODES whose span encloses POS.
-Return nil if no such node exists.  Nodes hidden by the display options
+Return nil if no such node exists.  Nodes hidden by a local switch
 are skipped, since the innermost visible structure gives the label we want.
 Entries made from a single statement, like variables, are skipped as well: a
 reference in the declaration of an argument belongs to the procedure."

@@ -457,25 +457,67 @@ The panel keeps the focus, and point in the source buffer does not move."
 ;;; toc buffer: toggle commands
 
 
-(defun f90-ts-toc-buffer-toggle-variables ()
-  "Toggle display of variable entries in the toc buffer."
-  (interactive)
-  (setq f90-ts-toc-show-variables (not f90-ts-toc-show-variables))
-  (f90-ts-toc--buffer-rerender)
-  (message "F90-TS-TOC: variables %s"
-           (if f90-ts-toc-show-variables "shown" "hidden")))
+(defun f90-ts-toc--switches-prune (nodes)
+  "Remove the switches of entries which are not in NODES from the table.
+An entry is gone if it was removed or renamed.  Must be called with the toc
+buffer as current buffer.  This is a function of
+`f90-ts-toc--nodes-changed-functions'."
+  (when-let* ((table (f90-ts-toc--switches-table)))
+    (let ((valid (f90-ts-toc--refs-collect-paths nodes)))
+      (cl-loop
+       for key in (hash-table-keys table)
+       unless (member key valid)
+       do (remhash key table)))))
+
+(add-hook 'f90-ts-toc--nodes-changed-functions #'f90-ts-toc--switches-prune)
 
 
-(defun f90-ts-toc-buffer-toggle-interface-blocks ()
-  "Toggle display of interface blocks in the toc buffer.
-This applies to the kinds which depend on `f90-ts-toc-show-interface-blocks',
-for Fortran all interface blocks together with their contents."
+(defun f90-ts-toc--switch-owner-at-point (switch)
+  "Return the path of the entry at point which holds SWITCH, or nil.
+Point may be on an entry line, on one of its reference lines, or on an entry
+which is itself controlled by SWITCH, like a variable: then the entry which
+contains it is returned, see `f90-ts-toc--switch-owner-path'.  Return nil
+if the line has no entry or there is no such entry."
+  (when-let* ((key (get-text-property (line-beginning-position)
+                                      'f90-ts-toc-key)))
+    ;; the separator belongs to the entry which contains it
+    (when (equal (car (car (last key))) "separator")
+      (setq key (butlast key)))
+    (f90-ts-toc--switch-owner-path switch key)))
+
+
+(defun f90-ts-toc--switch-at-point-p (switch)
+  "Return non-nil if SWITCH is on for the entry at point.
+See `f90-ts-toc--switch-owner-at-point'.  Used for the menus."
+  (when-let* ((owner (f90-ts-toc--switch-owner-at-point switch)))
+    (f90-ts-toc--switch-on-p switch owner)))
+
+
+(defun f90-ts-toc--buffer-toggle-switch (switch what)
+  "Toggle SWITCH of the entry at point, WHAT names what it controls.
+All switches are off when the panel is created, and they belong to the entry,
+so the same kind of entries of other entries are not affected.  If the
+entries are hidden, point moves to the entry which holds the switch."
+  (let ((owner (f90-ts-toc--switch-owner-at-point switch)))
+    (unless owner
+      (user-error "No entry here which has %s" what))
+    (let ((on (not (f90-ts-toc--switch-on-p switch owner))))
+      (f90-ts-toc--switch-set switch owner on)
+      (f90-ts-toc--buffer-rerender t)
+      (unless on
+        (f90-ts-toc--refs-goto-key owner))
+      (message "F90-TS-TOC: %s of %s %s"
+               what (cdr (car (last owner))) (if on "shown" "hidden")))))
+
+
+(defun f90-ts-toc-buffer-toggle-sublists ()
+  "Toggle display of the sublists of the entry at point.
+These are the entries of the kinds with the switch `sublists', which are not
+structures of their own: for Fortran the variables, and the interface blocks
+with their contents.  If point is in such a sublist, the entry which contains
+it is toggled.  The sublists of every entry are hidden initially."
   (interactive)
-  (setq f90-ts-toc-show-interface-blocks
-        (not f90-ts-toc-show-interface-blocks))
-  (f90-ts-toc--buffer-rerender)
-  (message "F90-TS-TOC: interfaces %s"
-           (if f90-ts-toc-show-interface-blocks "shown" "hidden")))
+  (f90-ts-toc--buffer-toggle-switch 'sublists "sublists"))
 
 
 (defun f90-ts-toc-buffer-toggle-doc-comments ()

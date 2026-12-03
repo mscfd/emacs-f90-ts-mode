@@ -181,7 +181,8 @@
 ;;            v
 ;;     generic API in toc-lang.el / toc-core.el:
 ;;       lang-require (can signal "No toc backend for major mode X")
-;;       kind-prop, entry-face, kind-hidden-p, non-struct-kind-p, anonymous-kind-p
+;;       kind-prop, entry-face, kind-hidden-p, switch-on-p, non-struct-kind-p,
+;;       anonymous-kind-p
 ;;       queries-cache-get -> query-plist, capture-keys, tree-query
 ;;            |
 ;;            v
@@ -233,8 +234,7 @@ and `f90-ts-toc--stop'.")
   "w"                #'f90-ts-toc-buffer-narrow-node
   "D"                #'f90-ts-toc-buffer-delete-registers
   "j"                #'f90-ts-toc-buffer-toggle-registers
-  "v"                #'f90-ts-toc-buffer-toggle-variables
-  "i"                #'f90-ts-toc-buffer-toggle-interface-blocks
+  "+"                #'f90-ts-toc-buffer-toggle-sublists
   "d"                #'f90-ts-toc-buffer-toggle-doc-comments
   "a"                #'f90-ts-toc-buffer-cycle-label-style
   "s"                #'f90-ts-toc-buffer-toggle-side
@@ -269,10 +269,8 @@ and `f90-ts-toc--stop'.")
     ["Narrow/widen to node" f90-ts-toc-buffer-narrow-node :active t]
     ["Delete registers in node" f90-ts-toc-buffer-delete-registers :active t]
     "---"
-    ["Show variables"    f90-ts-toc-buffer-toggle-variables
-     :style toggle :selected f90-ts-toc-show-variables]
-    ["Show interfaces" f90-ts-toc-buffer-toggle-interface-blocks
-     :style toggle :selected f90-ts-toc-show-interface-blocks]
+    ["Show sublists of entry" f90-ts-toc-buffer-toggle-sublists
+     :style toggle :selected (f90-ts-toc--switch-at-point-p 'sublists)]
     ["Include doc comments" f90-ts-toc-buffer-toggle-doc-comments
      :style toggle :selected f90-ts-toc-include-doc-comments]
     ("Label style"
@@ -376,13 +374,10 @@ The keys are the same as in `f90-ts-toc-mode-map'."
     ("D"   "Delete registers in span"
      f90-ts-toc-buffer-delete-registers :transient t)]]
   [["Options"
-    ("v" (lambda ()
-           (f90-ts-toc--transient-state "Variables" f90-ts-toc-show-variables))
-     f90-ts-toc-buffer-toggle-variables :transient t)
-    ("i" (lambda ()
+    ("+" (lambda ()
            (f90-ts-toc--transient-state
-            "Interfaces" f90-ts-toc-show-interface-blocks))
-     f90-ts-toc-buffer-toggle-interface-blocks :transient t)
+            "Sublists of entry" (f90-ts-toc--switch-at-point-p 'sublists)))
+     f90-ts-toc-buffer-toggle-sublists :transient t)
     ("d" (lambda ()
            (f90-ts-toc--transient-state
             "Preceding doc comments" f90-ts-toc-include-doc-comments))

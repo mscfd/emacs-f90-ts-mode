@@ -103,15 +103,17 @@ evaluating it again.  This keeps the result `eq' as long as nothing changed."
     ("derived_type_definition" :face f90-ts-toc-type-face      :short "type" :symbol #x25eb) ; ◫
     ("interface"               :face f90-ts-toc-procedure-face :short "ifc"  :symbol #x21c4  ; ⇄
      :anonymous t
-     :shown-if f90-ts-toc-show-interface-blocks)
+     :switch sublists)
     ("procedure_statement"     :face f90-ts-toc-procedure-face :short "proc" :symbol #x21a3  ; ↣
      :struct-p nil
-     :shown-if f90-ts-toc-show-interface-blocks)
+     :switch sublists)
     ("variable_declaration"    :face f90-ts-toc-variable-face  :short "var"  :symbol #x03b1  ; α
      :struct-p nil
-     :shown-if f90-ts-toc-show-variables))
+     :switch sublists))
   "Kind table of the Fortran backend, see `f90-ts-toc-lang'.
-Interface blocks without a generic name are listed too (abstract interfaces).")
+Interface blocks without a generic name are listed too (abstract interfaces).
+Variables, interface blocks and their procedure statements are shown below
+the entries for which the local switch `sublists' is on.")
 
 
 ;;;-----------------------------------------------------------------------------
@@ -125,7 +127,7 @@ which is a child of STRUCT-NODE (like the list of internal procedures).
 Children for which STRUCT-P is non-nil are not searched, so that a nested
 procedure or type does not contribute its own `contains'."
   (cl-flet ((contains-p (n)
-              (f90-ts--node-type-p n "contains_statement")))
+              (f90-ts-toc--node-type-p n "contains_statement")))
     (cl-loop
      for child in (treesit-node-children struct-node)
      for found = (cond
@@ -152,7 +154,7 @@ This is \"abstract\" for an abstract interface, and otherwise
     (if (and statement
              (cl-some
               (lambda (child)
-                (f90-ts--node-type-p child "abstract_specifier"))
+                (f90-ts-toc--node-type-p child "abstract_specifier"))
               (treesit-node-children statement)))
         "abstract"
       f90-ts-toc--fortran-unnamed-interface-name)))
@@ -160,14 +162,14 @@ This is \"abstract\" for an abstract interface, and otherwise
 
 (defun f90-ts-toc--fortran-comment-p (node)
   "Return non-nil if NODE is a comment."
-  (f90-ts--node-type-p node "comment"))
+  (f90-ts-toc--node-type-p node "comment"))
 
 
 (defun f90-ts-toc--fortran-ref-skip-p (node)
   "Return non-nil if a reference inside NODE is no real reference.
 That is the case in a use statement, and in an end statement like
 `end subroutine s' or `end type t', which repeat the name of the declaration."
-  (or (f90-ts--node-type-p node "use_statement")
+  (or (f90-ts-toc--node-type-p node "use_statement")
       (string-match-p "\\`end_.*_statement\\'" (treesit-node-type node))))
 
 

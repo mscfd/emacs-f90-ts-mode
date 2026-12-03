@@ -555,16 +555,15 @@ PATH is the list of (KIND . NAME) pairs from the root to the current
 entry, nil at the top level.  It is threaded through the recursion and
 stored on each rendered line as `f90-ts-toc-key', so that xref expansion
 state can be keyed stably across re-renders.
-Variable entries are skipped unless `f90-ts-toc-show-variables' is non-nil,
-and interface blocks including their children unless
-`f90-ts-toc-show-interface-blocks' is non-nil.
+Entries hidden by a local switch are skipped together with their children, see
+`f90-ts-toc--kind-hidden-p'.
 If `f90-ts-toc--render-dim' is non-nil, the lines of the entries not matching
 `f90-ts-toc--render-regexp' get the text property `f90-ts-toc-nomatch' and the
 face `f90-ts-toc-filter-dimmed-face'."
   (cl-loop
    for node in nodes
    unless (f90-ts-toc--kind-hidden-p
-           (f90-ts-toc-buffer-node-kind node))
+           (f90-ts-toc-buffer-node-kind node) path)
    do (f90-ts-toc--buffer-render-node node depth path)))
 
 

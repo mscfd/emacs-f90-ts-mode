@@ -805,8 +805,8 @@ narrowing of SRC."
 
 ;; The filter restricts the nodes before they are rendered.  An entry is shown
 ;; if its name matches the filter, or if one of its descendants is shown, so
-;; that the parents of a match give the context.  Entries hidden by the display
-;; options, see `:shown-if' in `f90-ts-toc-lang', stay hidden.  The separator is
+;; that the parents of a match give the context.  Entries hidden by a local
+;; switch, see `:switch' in `f90-ts-toc-lang', stay hidden.  The separator is
 ;; shown if at least one other entry of its parent is shown, before or after it.
 (defun f90-ts-toc--regexp-error (text)
   "Return the error message if TEXT is an invalid regexp, otherwise nil.
@@ -865,8 +865,16 @@ Case is ignored.  A node without name does not match."
          t)))
 
 
-(defun f90-ts-toc--filter-nodes (nodes regexp)
+(defun f90-ts-toc--node-path (node parent-path)
+  "Return the path of toc buffer NODE below PARENT-PATH."
+  (append parent-path
+          (list (cons (f90-ts-toc-buffer-node-kind node)
+                      (f90-ts-toc-buffer-node-name node)))))
+
+
+(defun f90-ts-toc--filter-nodes (nodes regexp &optional path)
   "Return the list NODES of toc buffer nodes restricted to matches of REGEXP.
+PATH is the path of the parent of NODES, nil at the top level.
 A node is kept if its name matches or if it has a kept child.  Kept nodes are
 copies, with their children restricted in the same way, and the nodes of NODES
 are not changed.  The separator is kept if there is at least one
@@ -876,10 +884,11 @@ copies share the markers of the original nodes."
          (cl-loop
           for node in nodes
           for kind = (f90-ts-toc-buffer-node-kind node)
-          for hidden = (f90-ts-toc--kind-hidden-p kind)
+          for hidden = (f90-ts-toc--kind-hidden-p kind path)
           for children = (and (not hidden)
                               (f90-ts-toc--filter-nodes
-                               (f90-ts-toc-buffer-node-children node) regexp))
+                               (f90-ts-toc-buffer-node-children node) regexp
+                               (f90-ts-toc--node-path node path)))
           when (and (not hidden)
                     (or children
                         (equal kind "separator")
@@ -895,19 +904,21 @@ copies share the markers of the original nodes."
       kept)))
 
 
-(defun f90-ts-toc--flatten-nodes (nodes)
+(defun f90-ts-toc--flatten-nodes (nodes &optional path)
   "Return the list of the nodes in NODES and their descendants in source order.
-Nodes hidden by the display options are left out together with their children,
-as they are not rendered, see `f90-ts-toc--buffer-render-nodes'."
+PATH is the path of the parent of NODES, nil at the top level.  Nodes hidden
+by a local switch are left out together with their children, as they are not
+rendered, see `f90-ts-toc--buffer-render-nodes'."
   (seq-mapcat
    (lambda (node)
      (unless (f90-ts-toc--kind-hidden-p
-              (f90-ts-toc-buffer-node-kind node))
+              (f90-ts-toc-buffer-node-kind node) path)
        ;; if visible, return a list containing the node followed by its
        ;; flattened children
        (cons node
              (f90-ts-toc--flatten-nodes
-              (f90-ts-toc-buffer-node-children node)))))
+              (f90-ts-toc-buffer-node-children node)
+              (f90-ts-toc--node-path node path)))))
    nodes))
 
 

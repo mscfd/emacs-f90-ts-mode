@@ -327,24 +327,6 @@ like `*' if your font lacks the Unicode ones."
   :group 'f90-ts-toc)
 
 
-(defcustom f90-ts-toc-show-variables t
-  "If non-nil, show variable declarations in the toc buffer.
-Toggle interactively with `f90-ts-toc-buffer-toggle-variables'."
-  :type 'boolean
-  :safe #'booleanp
-  :group 'f90-ts-toc)
-
-
-(defcustom f90-ts-toc-show-interface-blocks t
-  "If non-nil, show interface blocks in the toc buffer.
-This applies to the kinds of the language backend which are marked :shown-if
-this option (for Fortran all interface blocks, together with their contents).
-Toggle interactively with `f90-ts-toc-buffer-toggle-interface-blocks'."
-  :type 'boolean
-  :safe #'booleanp
-  :group 'f90-ts-toc)
-
-
 (defcustom f90-ts-toc-include-doc-comments t
   "If non-nil, comments before a structure belong to its entry.
 This aims at documentation comments with a special comment prefix recognised
