@@ -94,20 +94,20 @@ evaluating it again.  This keeps the result `eq' as long as nothing changed."
 
 
 (defconst f90-ts-toc--fortran-kinds
-  '(("program"                 :face f90-ts-toc-module-face    :short "prog")
-    ("module"                  :face f90-ts-toc-module-face    :short "mod")
-    ("submodule"               :face f90-ts-toc-module-face    :short "smod")
-    ("subroutine"              :face f90-ts-toc-procedure-face :short "sub")
-    ("function"                :face f90-ts-toc-procedure-face :short "fun")
-    ("module_procedure"        :face f90-ts-toc-procedure-face :short "proc")
-    ("derived_type_definition" :face f90-ts-toc-type-face      :short "type")
-    ("interface"               :face f90-ts-toc-procedure-face :short "ifc"
+  '(("program"                 :face f90-ts-toc-module-face    :short "prog" :symbol #x26c3) ; ⛃
+    ("module"                  :face f90-ts-toc-module-face    :short "mod"  :symbol #x26c1) ; ⛁
+    ("submodule"               :face f90-ts-toc-module-face    :short "smod" :symbol #x26c0) ; ⛀
+    ("subroutine"              :face f90-ts-toc-procedure-face :short "sub"  :symbol #x2735) ; ✵
+    ("function"                :face f90-ts-toc-procedure-face :short "fun"  :symbol #x03bb) ; λ
+    ("module_procedure"        :face f90-ts-toc-procedure-face :short "proc" :symbol #x2699) ; ⚙
+    ("derived_type_definition" :face f90-ts-toc-type-face      :short "type" :symbol #x25eb) ; ◫
+    ("interface"               :face f90-ts-toc-procedure-face :short "ifc"  :symbol #x21c4  ; ⇄
      :anonymous t
      :shown-if f90-ts-toc-show-interface-blocks)
-    ("procedure_statement"     :face f90-ts-toc-procedure-face :short "proc"
+    ("procedure_statement"     :face f90-ts-toc-procedure-face :short "proc" :symbol #x21a3  ; ↣
      :struct-p nil
      :shown-if f90-ts-toc-show-interface-blocks)
-    ("variable_declaration"    :face f90-ts-toc-variable-face  :short "var"
+    ("variable_declaration"    :face f90-ts-toc-variable-face  :short "var"  :symbol #x03b1  ; α
      :struct-p nil
      :shown-if f90-ts-toc-show-variables))
   "Kind table of the Fortran backend, see `f90-ts-toc-lang'.

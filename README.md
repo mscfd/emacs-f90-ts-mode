@@ -14,6 +14,8 @@ For a comprehensive overview see [MANUAL.md](MANUAL.md).
 ### Changelog (recent)
 
 **12-2026**
+- Add single char symbol option for entry kinds in TOC, see
+  `f90-ts-toc-symbol-labels`.
 - Flymake diagnostics markers added to TOC side panel.
 - History tracking via registers (`jump-to-register`) and markers added to TOC side panel.
 - Project-aware `xref` provided references added to TOC side panel.

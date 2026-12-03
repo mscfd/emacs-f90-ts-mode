@@ -119,21 +119,41 @@ non-nil and non-empty it is appended as \"LABEL: NAME\"."
       label-base)))
 
 
+(defun f90-ts-toc--kind-symbol-label (key)
+  "Return the symbol label of kind KEY, or nil if it has no symbol.
+This is the symbol from `f90-ts-toc-symbol-labels' or else the one of the
+backend, followed by one space.  The label always has two characters,
+independent of the width the font gives to the symbol, so that the name never
+touches a symbol which is rendered double width."
+  (when-let* ((symbol (or (alist-get key f90-ts-toc-symbol-labels nil nil
+                                     #'string=)
+                          (f90-ts-toc--kind-prop key :symbol))))
+    (concat (if (characterp symbol) (char-to-string symbol) symbol) " ")))
+
+
 (defun f90-ts-toc--entry-short-label (key name)
   "Return the label for KEY and NAME as used in the toc buffer.
-This is the short label from `f90-ts-toc-short-labels' or else the one of the
-backend if `f90-ts-toc-abbreviate-labels' is non-nil and KEY has one,
-otherwise the same as `f90-ts-toc--entry-label'."
-  (let ((short (and f90-ts-toc-abbreviate-labels
-                    (or (alist-get key f90-ts-toc-short-labels nil nil #'string=)
-                        (f90-ts-toc--kind-prop key :short)))))
+This depends on `f90-ts-toc-label-style':
+  `full'   the same as `f90-ts-toc--entry-label'.
+  `short'  the short label from `f90-ts-toc-short-labels' or else the one of
+           the backend, followed by \": NAME\".
+  `symbol' the symbol label, see `f90-ts-toc--kind-symbol-label', followed by
+           NAME.
+A kind without symbol is shown as with `short', a kind without short label as
+with `full'."
+  (let* ((symbol (and (eq f90-ts-toc-label-style 'symbol)
+                      (f90-ts-toc--kind-symbol-label key)))
+         (short  (and (not symbol)
+                      (memq f90-ts-toc-label-style '(short symbol))
+                      (or (alist-get key f90-ts-toc-short-labels nil nil
+                                     #'string=)
+                          (f90-ts-toc--kind-prop key :short))))
+         (named  (and name (not (string-empty-p name)))))
     (cond
-     ((null short)
-      (f90-ts-toc--entry-label key name))
-     ((and name
-           (not (string-empty-p name)))
-      (format "%s: %s" short name))
-     (t short))))
+     (symbol (concat symbol (and named name)))
+     ((null short) (f90-ts-toc--entry-label key name))
+     (named  (format "%s: %s" short name))
+     (t      short))))
 
 
 ;;;-----------------------------------------------------------------------------

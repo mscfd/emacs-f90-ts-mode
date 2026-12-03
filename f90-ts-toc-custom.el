@@ -371,12 +371,24 @@ Entries whose name does not match the filter are shown with
   :group 'f90-ts-toc)
 
 
-(defcustom f90-ts-toc-abbreviate-labels t
-  "If non-nil, use the short labels of `f90-ts-toc-short-labels'.
-This reduces the width needed by the toc buffer.
-Toggle interactively with `f90-ts-toc-buffer-toggle-abbreviations'."
-  :type 'boolean
-  :safe #'booleanp
+(defconst f90-ts-toc--label-styles '(full short symbol)
+  "Values of `f90-ts-toc-label-style' in the order of cycling.")
+
+
+(defcustom f90-ts-toc-label-style 'short
+  "How the kind of an entry is shown in the toc buffer.
+With `full', the long label of the kind, for example \"subroutine: foo\".  With
+`short', the short label of the kind, for example \"sub: foo\", see
+`f90-ts-toc-short-labels'.  With `symbol', a symbol character followed by one
+space, for example \"⚙ foo\", see `f90-ts-toc-symbol-labels'.  This is the
+narrowest style.  A kind without symbol is shown abbreviated, and a kind
+without short label in full.
+Cycle interactively with `f90-ts-toc-buffer-cycle-label-style'."
+  :type '(choice (const :tag "Full labels" full)
+                 (const :tag "Short labels" short)
+                 (const :tag "Symbols" symbol))
+  :safe (lambda (x)
+          (memq x f90-ts-toc--label-styles))
   :group 'f90-ts-toc)
 
 
@@ -387,12 +399,34 @@ see `f90-ts-toc-lang', so this only needs the kinds to override.  Kinds
 without any short label use their long label.  For example, to abbreviate the
 kind \"function\" as \"fn\", use
   ((\"function\" . \"fn\"))
-Only used if `f90-ts-toc-abbreviate-labels' is non-nil."
+Only used if `f90-ts-toc-label-style' is `short', or `symbol' for kinds
+without symbol."
   :type '(alist :key-type string :value-type string)
   :safe (lambda (x)
           (and (listp x)
                (cl-every (lambda (c)
                            (and (consp c) (stringp (car c)) (stringp (cdr c))))
+                         x)))
+  :group 'f90-ts-toc)
+
+
+(defcustom f90-ts-toc-symbol-labels nil
+  "Alist mapping entry kinds to symbols in the toc buffer.
+The symbols of the language backend are used for kinds without an element
+here, see `f90-ts-toc-lang', so this only needs the kinds to override.  A
+symbol is a character or a string, to which one space is appended when it is
+shown.  Keep it to one character, so that the labels of all kinds have the same
+width.  For example, to show the kind \"function\" as \"f\", use
+  ((\"function\" . ?f))
+Only used if `f90-ts-toc-label-style' is `symbol'."
+  :type '(alist :key-type string
+                :value-type (choice (character :tag "Character")
+                                    (string :tag "String")))
+  :safe (lambda (x)
+          (and (listp x)
+               (cl-every (lambda (c)
+                           (and (consp c) (stringp (car c))
+                                (or (characterp (cdr c)) (stringp (cdr c)))))
                          x)))
   :group 'f90-ts-toc)
 

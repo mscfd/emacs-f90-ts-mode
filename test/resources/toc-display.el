@@ -56,9 +56,9 @@ major mode of the current buffer."
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--render-long-labels ()
-  "With abbreviation switched off, entries use the long labels."
+  "With the label style `full', entries use the long labels."
   (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
-    (let ((f90-ts-toc-abbreviate-labels nil))
+    (let ((f90-ts-toc-label-style 'full))
       (with-current-buffer src (f90-ts-toc-buffer-open))
       (should (equal (car (f90-ts-mode-test--toc-lines))
                      (f90-ts-toc--entry-label "module" "m"))))))
@@ -70,7 +70,7 @@ The labels and queries belong to the backend, which is found through the major
 mode, so this needs an `f90-ts-mode' buffer."
   (with-temp-buffer
     (f90-ts-mode)
-    (let ((f90-ts-toc-abbreviate-labels t)
+    (let ((f90-ts-toc-label-style 'short)
           (f90-ts-toc-short-labels '(("module" . "mm"))))
       ;; the user option overrides the short label of the backend
       (should (equal (f90-ts-toc--entry-short-label "module" "m")
@@ -85,11 +85,84 @@ mode, so this needs an `f90-ts-mode' buffer."
                  (lambda (_kind _prop) nil)))
         (should (equal (f90-ts-toc--entry-short-label "function" "f")
                        (f90-ts-toc--entry-label "function" "f")))))
-    ;; without abbreviation the user option is ignored as well
-    (let ((f90-ts-toc-abbreviate-labels nil)
+    ;; with full labels the user option is ignored as well
+    (let ((f90-ts-toc-label-style 'full)
           (f90-ts-toc-short-labels '(("module" . "mm"))))
       (should (equal (f90-ts-toc--entry-short-label "module" "m")
                      (f90-ts-toc--entry-label "module" "m"))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--render-symbols ()
+  "Symbol labels render the whole tree, a symbol and one space before the name."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (let ((f90-ts-toc-label-style 'symbol))
+      (with-current-buffer src (f90-ts-toc-buffer-open))
+      (should (equal (f90-ts-mode-test--toc-lines)
+                     '("M m" "  v a" "  v b" "  ---contains---"
+                       "  S s" "    v x" "  F f"))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--symbol-label-fallback ()
+  "Symbols: user option first, then the backend, then short and long label.
+The option takes a character or a string, and one space follows the symbol.
+The labels belong to the backend, which is found through the major mode."
+  (f90-ts-mode-test--toc-in-mode-buffer
+    (let ((f90-ts-toc-label-style 'symbol)
+          (f90-ts-toc-short-labels nil))
+      (let ((f90-ts-toc-symbol-labels '(("module" . ?x) ("function" . "ff"))))
+        (should (equal (f90-ts-toc--entry-short-label "module" "m")
+                       "x m"))
+        (should (equal (f90-ts-toc--entry-short-label "function" "f")
+                       "ff f"))
+        ;; without name there is only the symbol label
+        (should (equal (f90-ts-toc--entry-short-label "module" "")
+                       "x "))
+        (should (equal (f90-ts-toc--entry-short-label "module" nil)
+                       "x ")))
+      ;; kinds without an entry in the option use the symbol of the backend
+      (let ((f90-ts-toc-symbol-labels nil)
+            (symbol (f90-ts-toc--kind-prop "subroutine" :symbol)))
+        (should (characterp symbol))
+        (should (equal (f90-ts-toc--entry-short-label "subroutine" "s")
+                       (concat (string symbol) " s"))))
+      ;; kinds without symbol use the short label, then the long label
+      (let ((f90-ts-toc-symbol-labels nil))
+        (cl-letf (((symbol-function 'f90-ts-toc--kind-prop)
+                   (lambda (kind prop)
+                     (and (eq prop :short) (equal kind "function") "fn"))))
+          (should (equal (f90-ts-toc--entry-short-label "function" "f")
+                         "fn: f")))
+        (cl-letf (((symbol-function 'f90-ts-toc--kind-prop)
+                   (lambda (_kind _prop) nil)))
+          (should (equal (f90-ts-toc--entry-short-label "function" "f")
+                         (f90-ts-toc--entry-label "function" "f"))))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--symbol-label-two-characters ()
+  "Every kind of the backend has a symbol, and its label has two characters.
+The second one is a space, because glyphs are rendered with different widths,
+and then the name would touch a wide glyph."
+  (f90-ts-mode-test--toc-in-mode-buffer
+    (let ((f90-ts-toc-label-style 'symbol)
+          (f90-ts-toc-symbol-labels nil))
+      (cl-loop
+       for kind in (mapcar #'car (f90-ts-toc-lang-kinds (f90-ts-toc--lang)))
+       for label = (f90-ts-toc--entry-short-label kind nil)
+       do (should (f90-ts-toc--kind-prop kind :symbol))
+          (should (= (length label) 2))
+          (should (string-suffix-p " " label))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--symbol-tooltip ()
+  "The tooltip of a line shown as symbol is still the long label."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (let ((f90-ts-toc-label-style 'symbol)
+          (long (f90-ts-toc--entry-label "module" "m")))
+      (with-current-buffer src (f90-ts-toc-buffer-open))
+      (with-current-buffer f90-ts-toc--buffer-name
+        (should (equal (get-text-property (f90-ts-toc--buffer-body-start)
+                                          'help-echo)
+                       long))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--face-lookup-key-types ()
@@ -579,10 +652,10 @@ This is a copy of `f90-ts-mode-test--toc-iface-text-tree'.  Count the build in
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-long-labels ()
-  "With abbreviations off, interface lines use the long labels."
+  "With the label style `full', interface lines use the long labels."
   (f90-ts-mode-test--toc-with-iface src
     (with-current-buffer f90-ts-toc--buffer-name
-      (f90-ts-toc-buffer-toggle-abbreviations))
+      (f90-ts-toc-buffer-set-label-style 'full))
     (should (equal (nth 1 (f90-ts-mode-test--toc-lines))
                    (concat "  " (f90-ts-toc--entry-label "interface" "gen"))))
     (should (equal (nth 2 (f90-ts-mode-test--toc-lines))
@@ -590,6 +663,19 @@ This is a copy of `f90-ts-mode-test--toc-iface-text-tree'.  Count the build in
                                    "procedure_statement" "sub1"))))
     (should (equal (nth 5 (f90-ts-mode-test--toc-lines))
                    (concat "  " (f90-ts-toc--entry-label "interface" nil))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-symbols ()
+  "Interface lines as symbols, an unnamed interface is its symbol and a space."
+  (f90-ts-mode-test--toc-with-iface src
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-set-label-style 'symbol))
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("M m"
+                     "  I gen"
+                     "    i sub1" "    i sub2" "    i sub3"
+                     "  I "
+                     "    S fs")))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-toggle ()
@@ -1070,18 +1156,57 @@ While hidden, a position on a variable maps to the enclosing entry."
                    "fun: f"))))
 
 
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--toggle-abbreviations ()
-  "Toggling abbreviations switches between short and long labels."
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--label-style-cycle ()
+  "Cycling the label style goes short, symbol, full, and short again."
   (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
     (with-current-buffer src (f90-ts-toc-buffer-open))
+    (should (eq f90-ts-toc-label-style 'short))
+    (should (equal (car (f90-ts-mode-test--toc-lines))
+                   "mod: m"))
     (with-current-buffer f90-ts-toc--buffer-name
-      (f90-ts-toc-buffer-toggle-abbreviations))
+      (f90-ts-toc-buffer-cycle-label-style))
+    (should (eq f90-ts-toc-label-style 'symbol))
+    (should (equal (car (f90-ts-mode-test--toc-lines))
+                   "M m"))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-cycle-label-style))
+    (should (eq f90-ts-toc-label-style 'full))
     (should (equal (car (f90-ts-mode-test--toc-lines))
                    (f90-ts-toc--entry-label "module" "m")))
     (with-current-buffer f90-ts-toc--buffer-name
-      (f90-ts-toc-buffer-toggle-abbreviations))
+      (f90-ts-toc-buffer-cycle-label-style))
+    (should (eq f90-ts-toc-label-style 'short))
     (should (equal (car (f90-ts-mode-test--toc-lines))
                    "mod: m"))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--label-style-invalid ()
+  "An unknown label style is rejected and leaves the option alone."
+  (f90-ts-mode-test--toc-with-options ()
+    (should-error (f90-ts-toc-buffer-set-label-style 'tiny)
+                  :type 'user-error)
+    (should (eq f90-ts-toc-label-style 'short))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--label-style-key-binding ()
+  "The key a is bound to the label style cycle."
+  (should (eq (lookup-key f90-ts-toc-mode-map "a")
+              'f90-ts-toc-buffer-cycle-label-style)))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--shortening-symbol-prefix ()
+  "Shortening a name keeps the symbol in front of it."
+  (f90-ts-mode-test--toc-with-long src
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-set-label-style 'symbol)
+      (f90-ts-toc-buffer-set-shortening 'left))
+    (should (f90-ts-mode-test--toc-all-lines-fit-p))
+    (let ((lines (f90-ts-mode-test--toc-lines)))
+      (should (string-prefix-p "M …" (car lines)))
+      (should (string-suffix-p "module_name" (car lines)))
+      ;; the second line is the contains separator
+      (should (string-prefix-p "  S …" (nth 2 lines)))
+      (should (string-suffix-p "oes_not_fit" (nth 2 lines))))))
 
 
 ;;;-----------------------------------------------------------------------------

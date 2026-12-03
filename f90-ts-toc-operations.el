@@ -560,13 +560,33 @@ MODE is one of `truncate', `left' and `right', see
        (car f90-ts-toc--shortening-modes))))
 
 
-(defun f90-ts-toc-buffer-toggle-abbreviations ()
-  "Toggle abbreviated labels in the toc buffer."
+(defun f90-ts-toc-buffer-set-label-style (style)
+  "Set how the kind of an entry is shown in the toc buffer to STYLE.
+STYLE is one of `full', `short' and `symbol', see `f90-ts-toc-label-style'."
+  (interactive
+   (list (intern (completing-read
+                  "Label style (full, short, symbol): "
+                  (mapcar #'symbol-name f90-ts-toc--label-styles)
+                  nil t))))
+  (unless (memq style f90-ts-toc--label-styles)
+    (user-error "Invalid label style %s" style))
+  (setq f90-ts-toc-label-style style)
+  (when-let* ((toc-buf (get-buffer f90-ts-toc--buffer-name)))
+    (with-current-buffer toc-buf
+      (f90-ts-toc--buffer-rerender)))
+  (message "F90-TS-TOC: labels shown %s"
+           (pcase style
+             ('full   "in full")
+             ('short  "shortened")
+             ('symbol "as symbols"))))
+
+
+(defun f90-ts-toc-buffer-cycle-label-style ()
+  "Cycle how the kind of an entry is shown: full, abbreviated, as symbol."
   (interactive)
-  (setq f90-ts-toc-abbreviate-labels (not f90-ts-toc-abbreviate-labels))
-  (f90-ts-toc--buffer-rerender)
-  (message "F90-TS-TOC: abbreviated labels %s"
-           (if f90-ts-toc-abbreviate-labels "on" "off")))
+  (f90-ts-toc-buffer-set-label-style
+   (or (cadr (memq f90-ts-toc-label-style f90-ts-toc--label-styles))
+       (car f90-ts-toc--label-styles))))
 
 
 ;;;-----------------------------------------------------------------------------

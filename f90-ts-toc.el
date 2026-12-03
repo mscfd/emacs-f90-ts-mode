@@ -236,7 +236,7 @@ and `f90-ts-toc--stop'.")
   "v"                #'f90-ts-toc-buffer-toggle-variables
   "i"                #'f90-ts-toc-buffer-toggle-interface-blocks
   "d"                #'f90-ts-toc-buffer-toggle-doc-comments
-  "a"                #'f90-ts-toc-buffer-toggle-abbreviations
+  "a"                #'f90-ts-toc-buffer-cycle-label-style
   "s"                #'f90-ts-toc-buffer-toggle-side
   "t"                #'f90-ts-toc-buffer-cycle-shortening
   "/"                #'f90-ts-toc-buffer-filter
@@ -275,8 +275,15 @@ and `f90-ts-toc--stop'.")
      :style toggle :selected f90-ts-toc-show-interface-blocks]
     ["Include doc comments" f90-ts-toc-buffer-toggle-doc-comments
      :style toggle :selected f90-ts-toc-include-doc-comments]
-    ["Abbreviate labels" f90-ts-toc-buffer-toggle-abbreviations
-     :style toggle :selected f90-ts-toc-abbreviate-labels]
+    ("Label style"
+     ["Full labels"  (f90-ts-toc-buffer-set-label-style 'full)
+      :style radio :selected (eq f90-ts-toc-label-style 'full)]
+     ["Short labels" (f90-ts-toc-buffer-set-label-style 'short)
+      :style radio :selected (eq f90-ts-toc-label-style 'short)]
+     ["Symbols"      (f90-ts-toc-buffer-set-label-style 'symbol)
+      :style radio :selected (eq f90-ts-toc-label-style 'symbol)]
+     "---"
+     ["Cycle" f90-ts-toc-buffer-cycle-label-style])
     ["Show reference indicators" f90-ts-toc-buffer-toggle-refs-show
      :style toggle :selected f90-ts-toc-show-refs]
     ["Record and show registers" f90-ts-toc-buffer-toggle-registers
@@ -382,8 +389,8 @@ The keys are the same as in `f90-ts-toc-mode-map'."
      f90-ts-toc-buffer-toggle-doc-comments :transient t)
     ("a" (lambda ()
            (f90-ts-toc--transient-state
-            "Abbreviated labels" f90-ts-toc-abbreviate-labels))
-     f90-ts-toc-buffer-toggle-abbreviations :transient t)
+            "Label style" (format "[%s]" f90-ts-toc-label-style)))
+     f90-ts-toc-buffer-cycle-label-style :transient t)
     ("t" (lambda ()
            (f90-ts-toc--transient-state
             "Shorten long names"

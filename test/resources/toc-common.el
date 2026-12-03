@@ -67,6 +67,21 @@ There is a test which checks that the parser tree and the mock tree are equal.")
   "Short labels used by the tests, independent of user customization.")
 
 
+(defconst f90-ts-mode-test--toc-symbol-labels
+  '(("program"                 . ?P)
+    ("module"                  . ?M)
+    ("submodule"               . ?m)
+    ("subroutine"              . ?S)
+    ("function"                . ?F)
+    ("module_procedure"        . ?p)
+    ("derived_type_definition" . ?T)
+    ("interface"               . ?I)
+    ("procedure_statement"     . ?i)
+    ("variable_declaration"    . ?v))
+  "Symbols used by the tests, independent of the glyphs of the backend.
+Plain letters, so that the tests do not depend on how a font renders them.")
+
+
 (defvar f90-ts-mode-test--toc-build-count 0
   "Number of mock tree builds, to detect needless refreshes.")
 
@@ -169,7 +184,9 @@ user's customization."
           (f90-ts-toc-name-shortening              'truncate)
           (f90-ts-toc-short-labels                 f90-ts-mode-test--toc-short-labels)
           (f90-ts-toc-ellipsis                     "…")
-          (f90-ts-toc-abbreviate-labels            t)
+          (f90-ts-toc-label-style                  'short)
+          (f90-ts-toc-symbol-labels                f90-ts-mode-test--toc-symbol-labels)
+          (f90-ts-toc-show-diagnostics             t)
           (f90-ts-toc-buffer-auto-sync             t)
           (f90-ts-toc-buffer-idle-delay            0.5)
           (f90-ts-toc-show-refs                    nil)

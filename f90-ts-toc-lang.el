@@ -63,7 +63,11 @@ list must satisfy `eq' as long as the specifications did not change.
 KINDS is an alist mapping a kind (the key of a query specification) to a plist
 with the properties
   :face      face of the entry, default `f90-ts-toc-variable-face'.
-  :short     short label, used if `f90-ts-toc-abbreviate-labels' is non-nil.
+  :short     short label, used if `f90-ts-toc-label-style' is `short'.
+  :symbol    character (or string) shown instead of the label if
+             `f90-ts-toc-label-style' is `symbol'.  It is followed by one
+             space, so the label always has two characters, whatever width
+             the font gives to the symbol.
   :struct-p  nil for kinds of entries made from a single statement, which
              may yield several entries sharing one span, for example a
              declaration of several names.  Such entries have no body, no
