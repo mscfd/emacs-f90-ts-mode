@@ -287,3 +287,16 @@ test-byte-compile:
 .PHONY: test-ert
 test-ert:
 	$(call run-ert-single,^f90-ts-mode-test)
+
+
+# ----------------------------------------------------------------------
+# ERT by regular expression
+# ----------------------------------------------------------------------
+
+.PHONY: test-ert-rx
+test-ert-rx:
+	@if [ -z "$(RX)" ]; then \
+		echo 'Usage: make test-ert-rx RX="emacs.*rx.*[expr]"' >&2; \
+		exit 2; \
+	fi
+	$(call run-ert-single,$(RX))
