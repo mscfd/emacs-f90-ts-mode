@@ -676,18 +676,18 @@ Clicks on the header do nothing, except on the filter text and on the checkbox.
 
 #### TOC entries
 
-The following entries are shown, each with a short label (see `f90-ts-toc-short-labels`) and the
+The following entries are shown, each with a label (see [TOC labels](#toc-labels)) and the
 name of the entity:
 
-| Entry                                              | Label (short)       | Face                        |
-|----------------------------------------------------|---------------------|-----------------------------|
-| `program`, `module`, `submodule`                   | `prog` `mod` `smod` | `f90-ts-toc-module-face`    |
-| `subroutine`, `function`, `module procedure`       | `sub` `fun` `proc`  | `f90-ts-toc-procedure-face` |
-| `interface` blocks (also without a generic name)   | `ifc`               | `f90-ts-toc-procedure-face` |
-| procedure statements inside interface blocks       | `proc`              | `f90-ts-toc-procedure-face` |
-| derived type definitions                           | `type`              | `f90-ts-toc-type-face`      |
-| variable declarations                              | `var`               | `f90-ts-toc-variable-face`  |
-| `contains` separator                               |                     | `f90-ts-toc-separator-face` |
+| Entry                                              | Short label         | Symbol  | Face                        |
+|----------------------------------------------------|---------------------|---------|-----------------------------|
+| `program`, `module`, `submodule`                   | `prog` `mod` `smod` | ⛃ ⛁ ⛀  | `f90-ts-toc-module-face`    |
+| `subroutine`, `function`, `module procedure`       | `sub` `fun` `proc`  | ✵ λ ⚙  | `f90-ts-toc-procedure-face` |
+| `interface` blocks (also without a generic name)   | `ifc`               | ⇄      | `f90-ts-toc-procedure-face` |
+| procedure statements inside interface blocks       | `proc`              | ↣      | `f90-ts-toc-procedure-face` |
+| derived type definitions                           | `type`              | ◫      | `f90-ts-toc-type-face`      |
+| variable declarations                              | `var`               | α       | `f90-ts-toc-variable-face`  |
+| `contains` separator                               |                     |         | `f90-ts-toc-separator-face` |
 
 Procedure statements are only listed inside interface blocks, type-bound procedures are not shown.
 Entries are indented according to their nesting depth. If a module, submodule, program, procedure or
@@ -697,6 +697,29 @@ type has entries after its `contains` keyword, a separator line with the text of
 With [references](#references) enabled, an entry is followed by a reference indicator, and an expanded
 entry by the lines of its references. These lines are not entries themselves, but can be previewed and
 jumped to like normal entries.
+
+
+#### TOC labels
+
+`f90-ts-toc-label-style` selects how the kind of an entry is shown:
+
+- `full`: the long label of the kind, for example `subroutine: foo`.
+- `short` (default): the short label, for example `sub: foo`.
+- `symbol`: one symbol character and a space, for example `✵ foo`. This is the narrowest style.
+
+`a` cycles through the styles. A kind without symbol is shown with its short label in the `symbol`
+style, and a kind without short label with its long label. The label of a symbol always has two
+characters (symbol and space), whatever width the font gives to the glyph, so that a name never
+touches a double width symbol. The tooltip of a line always shows the long label.
+
+Short labels and symbols belong to the language backend. For Fortran they are set with
+`f90-ts-toc-fortran-labels` (customization group `f90-ts-toc-fortran`).
+The Customize buffer lists every kind with an editable short label and symbol. Both can be set to
+*None*. The symbol field has a *Pick* button, which asks for the character by Unicode name, with the
+completion and search of `insert-char`, or by hex code point. Keep a symbol to one character.
+he value is a list of elements `(KIND SHORT SYMBOL)`.
+A kind missing from a hand written value keeps the default of the backend.
+
 
 
 #### Synchronisation with the source buffer
@@ -772,7 +795,7 @@ with `%s`. Edits are tracked in all `f90-ts-mode` buffers as long as the panel e
 #### References in TOC
 
 If enabled by option `f90-ts-toc-show-refs`, references of an entry are fetched from the xref backend
-of the source buffer and inserted were requested in the toc. This requires a backend like eglot.
+of the source buffer and inserted where requested in the toc. This requires a backend like eglot.
 The feature can be toggled with `R`.
 
 With references enabled, each entry gets an indicator at the end of its line: `▸` if collapsed,
@@ -787,7 +810,7 @@ reference in a declaration belongs to the structure, never to one of its variabl
 another file is shown as `↳ FILE:LINE`. The arrows are set with `f90-ts-toc-ref-internal-prefix` and
 `f90-ts-toc-ref-external-prefix`, the lines use `f90-ts-toc-ref-internal-face` and
 `f90-ts-toc-ref-external-face`.
-he declaration itself and `use` statements are dropped, the rest is sorted by file and line.
+The declaration itself and `use` statements are dropped, the rest is sorted by file and line.
 
 `RET` with point on a reference jumps to it, `SPC` previews the reference location. References in the
 source buffer are shown in its window. References in other files are shown in a peek window, which is
@@ -826,8 +849,9 @@ Spaces and control characters are ignored.
 - A line shows a register whose position is in the own region of the entry, excluding regions of its sub-entries.
   For example, a register in the body of a subroutine, outside of nested procedures and declarations,
   is therefore shown on the line of the subroutine only.
-  If several registers are associated with an entry, only one is shown: registers rom `f90-ts-toc-jump-register-chars`
-  win over any other, then the first in the source buffer, then the smallest character value.
+  If several registers are associated with an entry, only one is shown:
+  registers from `f90-ts-toc-jump-register-chars` win over any other, then the first in the source buffer,
+  then the smallest character value.
 - Registers are global. The panel keeps no history of its own, so registers set by other means, for
   example with `C-x r SPC`, are shown as well. Thus names that are not used otherwise should be reserved
   for the history tracking.
@@ -909,7 +933,7 @@ without the `?` to open the menu first.
 | `R`              | Toggle display of reference indicators                                     |
 | `j`              | Toggle recording and display of jump registers                             |
 | `F`              | Toggle diagnostic marks                                                    |
-| `a`              | Toggle abbreviated labels                                                  |
+| `a`              | Cycle label style (`full`, `short`, `symbol`)                              |
 | `t`              | Cycle shortening of long names (`truncate`, `left`, `right`)               |
 | `s`              | Toggle panel between left and right side of the frame                      |
 | `g`              | Rebuild the TOC buffer                                                     |
@@ -925,6 +949,7 @@ to enter a new filter or toggle regexp selection.
 #### TOC customization
 
 All options are in the customization group `f90-ts-toc` (`M-x customize-group RET f90-ts-toc`).
+The labels of the Fortran kinds are in its subgroup `f90-ts-toc-fortran`.
 
 | Option                                 | Default          | Description                                                                          |
 |----------------------------------------|------------------|--------------------------------------------------------------------------------------|
@@ -935,8 +960,8 @@ All options are in the customization group `f90-ts-toc` (`M-x customize-group RE
 | `f90-ts-toc-show-variables`            | `t`              | Show variable declarations; toggle with `v`                                          |
 | `f90-ts-toc-show-interface-blocks`     | `t`              | Show interface blocks; toggle with `i`                                               |
 | `f90-ts-toc-include-doc-comments`      | `t`              | Preceding doc comments belong to an entry; toggle with `d`                           |
-| `f90-ts-toc-abbreviate-labels`         | `t`              | Use short labels; toggle with `a`                                                    |
-| `f90-ts-toc-short-labels`              | see above        | Alist from entry kind to short label                                                 |
+| `f90-ts-toc-label-style`               | `short`          | Show the kind as `full` label, `short` label or `symbol`; cycle with `a`             |
+| `f90-ts-toc-fortran-labels`            | see above        | Short label and symbol of each Fortran kind, see [TOC labels](#toc-labels)           |
 | `f90-ts-toc-name-shortening`           | `truncate`       | How names not fitting into the panel are shown: `truncate`, `left`, `right`; cycle with `t` |
 | `f90-ts-toc-ellipsis`                  | `"…"`            | Single character marking a cut name for `left` and `right`                           |
 | `f90-ts-toc-contains-label`            | `---contains---` | Text of the `contains` separator, `nil` for none                                     |

@@ -38,6 +38,7 @@
 
 (require 'cl-lib)
 (require 'treesit)
+(require 'wid-edit)
 
 (require 'f90-ts-auxiliary)
 (require 'f90-ts-mark-region)
@@ -93,25 +94,153 @@ evaluating it again.  This keeps the result `eq' as long as nothing changed."
         queries))))
 
 
-(defconst f90-ts-toc--fortran-kinds
-  '(("program"                 :face f90-ts-toc-module-face    :short "prog")
-    ("module"                  :face f90-ts-toc-module-face    :short "mod")
-    ("submodule"               :face f90-ts-toc-module-face    :short "smod")
-    ("subroutine"              :face f90-ts-toc-procedure-face :short "sub")
-    ("function"                :face f90-ts-toc-procedure-face :short "fun")
-    ("module_procedure"        :face f90-ts-toc-procedure-face :short "proc")
-    ("derived_type_definition" :face f90-ts-toc-type-face      :short "type")
-    ("interface"               :face f90-ts-toc-procedure-face :short "ifc"
+(defconst f90-ts-toc--fortran-kind-table
+  '(("program"                 :face f90-ts-toc-module-face    :short "prog" :symbol #x26c3) ; ⛃
+    ("module"                  :face f90-ts-toc-module-face    :short "mod"  :symbol #x26c1) ; ⛁
+    ("submodule"               :face f90-ts-toc-module-face    :short "smod" :symbol #x26c0) ; ⛀
+    ("subroutine"              :face f90-ts-toc-procedure-face :short "sub"  :symbol #x2735) ; ✵
+    ("function"                :face f90-ts-toc-procedure-face :short "fun"  :symbol #x03bb) ; λ
+    ("module_procedure"        :face f90-ts-toc-procedure-face :short "proc" :symbol #x2699) ; ⚙
+    ("derived_type_definition" :face f90-ts-toc-type-face      :short "type" :symbol #x25eb) ; ◫
+    ("interface"               :face f90-ts-toc-procedure-face :short "ifc"  :symbol #x21c4  ; ⇄
      :anonymous t
      :shown-if f90-ts-toc-show-interface-blocks)
-    ("procedure_statement"     :face f90-ts-toc-procedure-face :short "proc"
+    ("procedure_statement"     :face f90-ts-toc-procedure-face :short "proc" :symbol #x21a3  ; ↣
      :struct-p nil
      :shown-if f90-ts-toc-show-interface-blocks)
-    ("variable_declaration"    :face f90-ts-toc-variable-face  :short "var"
+    ("variable_declaration"    :face f90-ts-toc-variable-face  :short "var"  :symbol #x03b1  ; α
      :struct-p nil
      :shown-if f90-ts-toc-show-variables))
-  "Kind table of the Fortran backend, see `f90-ts-toc-lang'.
-Interface blocks without a generic name are listed too (abstract interfaces).")
+  "Kind table of the Fortran backend with default labels, see `f90-ts-toc-lang'.
+Interface blocks without a generic name are listed too (abstract interfaces).
+The :short and :symbol are the defaults of `f90-ts-toc-fortran-labels', use
+`f90-ts-toc--fortran-kinds' to get the table with the customized labels.")
+
+
+;;;-----------------------------------------------------------------------------
+;;; Customizing the labels of the kinds
+
+;; The :short and :symbol of the kinds are customized with an option of the form
+;; ((KIND SHORT SYMBOL) ...), whose `:type' is made by
+;; `f90-ts-toc--fortran-labels-type' and which is merged into the kind table by
+;; `f90-ts-toc--fortran-labels-merge'.
+
+(defun f90-ts-toc--fortran-symbol-pick (widget &optional _event)
+  "Replace the value of the symbol field, the parent of WIDGET.
+The character is read with `read-char-by-name', as `insert-char' does, which
+completes and searches the Unicode names, or takes a hex code point."
+  (let ((field (widget-get widget :parent))
+        (char  (read-char-by-name "Symbol (Unicode name or hex code point): ")))
+    (when char
+      (widget-value-set field char)
+      (widget-apply field :notify field)
+      (widget-setup))))
+
+
+(defun f90-ts-toc--fortran-symbol-value-create (widget)
+  "Create the field of WIDGET and the button to pick a character by name."
+  (widget-field-value-create widget)
+  (widget-insert " ")
+  (widget-create-child-and-convert
+   widget 'push-button
+   :tag "Pick"
+   :help-echo "Select a character by Unicode name, like `insert-char'"
+   :action #'f90-ts-toc--fortran-symbol-pick))
+
+
+(define-widget 'f90-ts-toc-fortran-symbol 'character
+  "A character of the toc buffer.  The button picks it by Unicode name."
+  :tag "Symbol"
+  :value ?\u2022
+  :format "%v\n"
+  :value-create #'f90-ts-toc--fortran-symbol-value-create)
+
+
+(defun f90-ts-toc--fortran-labels-type (kinds)
+  "Return the `:type' of an option which lists the labels of KINDS.
+KINDS is a list of kind names.  The value of the option is a list with one
+element (KIND SHORT SYMBOL) for each kind, in the order of KINDS.  SHORT is a
+string and SYMBOL a character, both can be nil, see `f90-ts-toc-lang'."
+  `(list
+    ,@(mapcar
+       (lambda (kind)
+         `(group :format "%{%t%}\n%v"
+                 :indent 3
+                 :tag ,kind
+                 (const :format "" ,kind)
+                 (choice :tag "Short"
+                         (const :tag "None, use full label" nil)
+                         (string :tag "Label"))
+                 (choice :tag "Symbol"
+                         (const :tag "None, use short label" nil)
+                         (f90-ts-toc-fortran-symbol))))
+       kinds)))
+
+
+(defun f90-ts-toc--fortran-labels-merge (kinds labels)
+  "Return the kind table KINDS with the :short and :symbol of LABELS.
+LABELS is an alist with elements (KIND SHORT SYMBOL), see
+`f90-ts-toc--fortran-labels-type'.  A kind of KINDS without an element in LABELS
+keeps its properties, and an empty SHORT is nil."
+  (mapcar
+   (lambda (entry)
+     (if-let* ((label (assoc (car entry) labels)))
+         (let ((short (nth 1 label)))
+           (cons (car entry)
+                 (append (list :short  (and (stringp short)
+                                            (not (string-empty-p short))
+                                            short)
+                               :symbol (nth 2 label))
+                         (cl-loop
+                          for (prop value) on (cdr entry) by #'cddr
+                          unless (memq prop '(:short :symbol))
+                          append (list prop value)))))
+       entry))
+   kinds))
+
+
+(defgroup f90-ts-toc-fortran nil
+  "Fortran backend of the toc panel."
+  :prefix "f90-ts-toc-fortran-"
+  :group  'f90-ts-toc)
+
+
+(defcustom f90-ts-toc-fortran-labels
+  (mapcar
+   (lambda (kind)
+     (list (car kind)
+           (plist-get (cdr kind) :short)
+           (plist-get (cdr kind) :symbol)))
+   f90-ts-toc--fortran-kind-table)
+  "Short labels and symbols of the Fortran kinds in the toc buffer.
+Alist with an element (KIND SHORT SYMBOL) for each kind.  SHORT is used if
+`f90-ts-toc-label-style' is `short', or `symbol' for a kind without symbol.
+Use the \"Pick\" button to select it by Unicode name or hex number.  A kind
+without SHORT is shown with its full label, and a kind without SYMBOL with
+its short label."
+  :type (f90-ts-toc--fortran-labels-type
+         (mapcar #'car f90-ts-toc--fortran-kind-table))
+  :group 'f90-ts-toc-fortran)
+
+
+(defvar f90-ts-toc--fortran-kinds-cache nil
+  "Alist caching the kind table and keyed by `f90-ts-toc-fortran-labels'.
+It is used to compute and cache the merge of the default
+`f90-ts-toc--fortran-kind-table' and the customization variable
+`f90-ts-toc-fortran-labels' to allow overwriting the default.")
+
+
+(defun f90-ts-toc--fortran-kinds ()
+  "Return the kind table of the Fortran backend, see `f90-ts-toc-lang'.
+This is `f90-ts-toc--fortran-kind-table' with the labels of
+`f90-ts-toc-fortran-labels'.
+The table is recomputed if defcustom `f90-ts-toc-fortran-labels' is changed."
+  (unless (eq (car f90-ts-toc--fortran-kinds-cache) f90-ts-toc-fortran-labels)
+    (setq f90-ts-toc--fortran-kinds-cache
+          (cons f90-ts-toc-fortran-labels
+                (f90-ts-toc--fortran-labels-merge f90-ts-toc--fortran-kind-table
+                                                  f90-ts-toc-fortran-labels))))
+  (cdr f90-ts-toc--fortran-kinds-cache))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -209,7 +338,7 @@ These are `f90-ts-extra-comment-prefixes' and `f90-ts-comment-region-prefix'."
   :modes            '(f90-ts-mode)
   :language         'fortran
   :queries          #'f90-ts-toc--fortran-queries
-  :kinds            f90-ts-toc--fortran-kinds
+  :kinds            #'f90-ts-toc--fortran-kinds
   :separator-name   "contains"
   ;; no :identifier-chars required,
   ;; `f90-ts-mode-syntax-table' provides proper identifier boundaries

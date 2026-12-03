@@ -53,18 +53,21 @@ Tests may bind this and `f90-ts-mode-test--toc-tree-function'.")
 There is a test which checks that the parser tree and the mock tree are equal.")
 
 
-(defconst f90-ts-mode-test--toc-short-labels
-  '(("program"                 . "prog")
-    ("module"                  . "mod")
-    ("submodule"               . "submod")
-    ("subroutine"              . "subr")
-    ("function"                . "fun")
-    ("module_procedure"        . "mproc")
-    ("derived_type_definition" . "type")
-    ("interface"               . "ifc")
-    ("procedure_statement"     . "proc")
-    ("variable_declaration"    . "var"))
-  "Short labels used by the tests, independent of user customization.")
+(defconst f90-ts-mode-test--toc-labels
+  '(("program"                 "prog"  ?P)
+    ("module"                  "mod"   ?M)
+    ("submodule"               "submod" ?m)
+    ("subroutine"              "subr"  ?S)
+    ("function"                "fun"   ?F)
+    ("module_procedure"        "mproc" ?p)
+    ("derived_type_definition" "type"  ?T)
+    ("interface"               "ifc"   ?I)
+    ("procedure_statement"     "proc"  ?i)
+    ("variable_declaration"    "var"   ?v))
+  "Value of `f90-ts-toc-fortran-labels' used by the tests.
+Elements are (KIND SHORT SYMBOL), independent of user customization and of the
+defaults of the backend.  The symbols are plain letters, so that the tests do
+not depend on how a font renders a glyph.")
 
 
 (defvar f90-ts-mode-test--toc-build-count 0
@@ -167,9 +170,10 @@ user's customization."
           (f90-ts-toc-buffer-side                  'left)
           (f90-ts-toc-buffer-width                 40)
           (f90-ts-toc-name-shortening              'truncate)
-          (f90-ts-toc-short-labels                 f90-ts-mode-test--toc-short-labels)
+          (f90-ts-toc-fortran-labels               f90-ts-mode-test--toc-labels)
           (f90-ts-toc-ellipsis                     "…")
-          (f90-ts-toc-abbreviate-labels            t)
+          (f90-ts-toc-label-style                  'short)
+          (f90-ts-toc-show-diagnostics             t)
           (f90-ts-toc-buffer-auto-sync             t)
           (f90-ts-toc-buffer-idle-delay            0.5)
           (f90-ts-toc-show-refs                    nil)

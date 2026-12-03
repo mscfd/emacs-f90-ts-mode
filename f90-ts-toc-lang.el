@@ -60,10 +60,16 @@ struct node is of one of these types.
 QUERIES is a list or a function without arguments which returns a list.  The
 list must satisfy `eq' as long as the specifications did not change.
 
-KINDS is an alist mapping a kind (the key of a query specification) to a plist
-with the properties
+KINDS is an alist mapping a kind (the key of a query specification) to a plist,
+or a function without arguments which returns such an alist.  The alist must
+satisfy `eq' as long as it did not change, so that a function can cache it.
+The plist has the properties
   :face      face of the entry, default `f90-ts-toc-variable-face'.
-  :short     short label, used if `f90-ts-toc-abbreviate-labels' is non-nil.
+  :short     short label, used if `f90-ts-toc-label-style' is `short'.
+  :symbol    character (or string) shown instead of the label if
+             `f90-ts-toc-label-style' is `symbol'.  It is followed by one
+             space, so the label always has two characters, whatever width
+             the font gives to the symbol.
   :struct-p  nil for kinds of entries made from a single statement, which
              may yield several entries sharing one span, for example a
              declaration of several names.  Such entries have no body, no
@@ -177,11 +183,21 @@ buffer is the toc buffer, otherwise the one of the current buffer."
 ;;;-----------------------------------------------------------------------------
 ;;; Kinds
 
+(defun f90-ts-toc--lang-kinds (lang)
+  "Return the kind table of LANG.
+The kinds slot can either contain the table (for example defined as a
+defconst), or a function providing such a table."
+  (let ((kinds (f90-ts-toc-lang-kinds lang)))
+    (if (functionp kinds)
+        (funcall kinds)
+      kinds)))
+
+
 (defun f90-ts-toc--kind-prop (kind prop)
   "Return property PROP of KIND in the kind table of the current backend."
   (when-let* ((kind)
               (lang (f90-ts-toc--lang)))
-    (plist-get (cdr (assoc kind (f90-ts-toc-lang-kinds lang)))
+    (plist-get (cdr (assoc kind (f90-ts-toc--lang-kinds lang)))
                prop)))
 
 
@@ -208,7 +224,7 @@ Such entries have no body, no separator and no doc comments, and cannot be
 narrowed to.  They are only associated with point on their own line."
   (when-let* ((kind)
               (lang (f90-ts-toc--lang))
-              (props (cdr (assoc kind (f90-ts-toc-lang-kinds lang)))))
+              (props (cdr (assoc kind (f90-ts-toc--lang-kinds lang)))))
     (and (plist-member props :struct-p)
          (not (plist-get props :struct-p)))))
 

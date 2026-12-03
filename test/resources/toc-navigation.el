@@ -431,6 +431,17 @@ the normal mark."
                    (ensure-list (get-text-property pos 'face))))))
 
 
+(defun f90-ts-mode-test--toc-matched-text ()
+  "Return the text with `f90-ts-toc-match-face' in the toc buffer, concatenated."
+  (with-current-buffer f90-ts-toc--buffer-name
+    (apply #'concat
+           (cl-loop
+            for pos from (point-min) below (point-max)
+            when (memq 'f90-ts-toc-match-face
+                       (ensure-list (get-text-property pos 'face)))
+            collect (char-to-string (char-after pos))))))
+
+
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--filter-match-highlight ()
   "Matches of the filter are highlighted while typing, and not after it."
   (f90-ts-mode-test--toc-with-filter-state
@@ -450,6 +461,23 @@ the normal mark."
       (f90-ts-toc--set-filter-is-regexp t)
       (f90-ts-toc--set-filter "^s")
       (should-not (f90-ts-mode-test--toc-has-match-face-p)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--filter-match-highlight-symbol ()
+  "With symbol labels the highlight is on the name and not on the symbol.
+The symbols are the letters of the names, so a match on a symbol would show."
+  (f90-ts-mode-test--toc-with-filter-state
+    (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+      (let ((f90-ts-toc-label-style 'symbol)
+            (f90-ts-toc-fortran-labels
+             (append '(("module" "mod" ?m) ("subroutine" "subr" ?s))
+                     f90-ts-mode-test--toc-labels)))
+        (with-current-buffer src (f90-ts-toc-buffer-open))
+        (let ((f90-ts-toc--filter-typing t))
+          (f90-ts-toc--set-filter "s")
+          (should (equal (f90-ts-mode-test--toc-lines)
+                         '("m m" "  ---contains---" "  s s")))
+          (should (equal (f90-ts-mode-test--toc-matched-text) "s")))))))
 
 
 ;;;-----------------------------------------------------------------------------

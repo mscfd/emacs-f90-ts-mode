@@ -33,6 +33,8 @@
 ;;
 ;; Changelog (recent):
 ;; [12-2026]
+;;   - Add single char symbol option for entry kinds in TOC, see
+;;     `f90-ts-toc-fortran-labels' and `f90-ts-toc-label-style'.
 ;;   - Flymake diagnostics markers added to TOC side panel.
 ;;   - History tracking via registers (`jump-to-register') and markers added
 ;;     to TOC side panel.
@@ -207,6 +209,8 @@ source files, based on Emacs's built-in tree-sitter support
 Changelog (recent):
 
 [12-2026]
+- Add single char symbol option for entry kinds in TOC, see
+  `f90-ts-toc-fortran-labels' and `f90-ts-toc-label-style'.
 - Flymake diagnostics markers added to TOC side panel.
 - History tracking via registers (`jump-to-register') and markers added to TOC side panel.
 - Project-aware `xref` provided references added to TOC side panel.
