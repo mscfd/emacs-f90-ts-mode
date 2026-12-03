@@ -76,8 +76,21 @@ The plist has the properties
              separator and no doc comments, and are only associated with a
              position on their own line.  Default t.
   :anonymous non-nil if the structure is listed even if no name was captured.
-  :shown-if  variable symbol: entries of the kind are hidden if its value is
-             nil.
+  :collapsed non-nil if entries of the kind are collapsed initially, or a
+             predicate taking the node, see `f90-ts-toc--default-expanded-p'.
+             The children of a collapsed entry are not shown.  Entries which
+             are not collapsed are expanded.
+  :hide-expanded non-nil if an entry of the kind has no line while it is
+             expanded: its children are shown at its depth instead, and
+             a fold command on one of them collapses the entry again.  A
+             collapsed entry has a line with the number of its children,
+             see `f90-ts-toc--line-hidden-p'.
+  :group     key of a group kind.  Consecutive sibling entries of this kind
+             are gathered below one entry of the group kind, see
+             `f90-ts-toc--buffer-group-children'.
+  :group-p   non-nil for a group kind.  Its entries do not come from a query,
+             they only gather others.  A group kind should have :struct-p nil.
+  :label     text of the entries of a group kind, see `f90-ts-toc--group-label'.
 
 SEPARATOR-NAME is the name of the separator shown in tooltips, for example
 \"contains\", default \"separator\".
@@ -208,10 +221,22 @@ Default is `f90-ts-toc-variable-face'."
       'f90-ts-toc-variable-face))
 
 
-(defun f90-ts-toc--kind-hidden-p (kind)
-  "Return non-nil if entries of KIND are hidden by the display options."
-  (when-let* ((var (f90-ts-toc--kind-prop kind :shown-if)))
-    (not (symbol-value var))))
+;;; Groups
+;;
+;; Folding works on the children of an entry: an entry is expanded or
+;; collapsed, see `f90-ts-toc--expanded-p'.  To fold some of the children of an
+;; entry on their own, for example the variables of a module without its
+;; procedures, they are gathered below an entry of a group kind.  A kind with a
+;; :group property, see `f90-ts-toc-lang', names the group kind of its entries.
+
+(defun f90-ts-toc--group-kind-p (kind)
+  "Return non-nil if KIND is a group kind, see `f90-ts-toc-lang'."
+  (and (f90-ts-toc--kind-prop kind :group-p) t))
+
+
+(defun f90-ts-toc--kind-group (kind)
+  "Return the group kind of the entries of KIND, or nil."
+  (f90-ts-toc--kind-prop kind :group))
 
 
 (defun f90-ts-toc--non-struct-kind-p (kind)

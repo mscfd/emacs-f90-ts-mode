@@ -336,38 +336,37 @@ A and B are cons cells of the form (NAME . SIZE)."
 
 
 (defun f90-ts-toc--refs-enclosing-pos-aux (nodes pos)
-  "Return the best enclosing reference among NODES at POS."
+  "Return the best enclosing reference among NODES at POS.
+The children of collapsed nodes are not looked at, see
+`f90-ts-toc--visible-children'."
   (cl-reduce
    (lambda (best n)
-     (if (f90-ts-toc--kind-hidden-p
-          (f90-ts-toc-buffer-node-kind n))
-         best
-       (let* ((span (f90-ts-toc-buffer-node-span n))
-              ;; in the toc context, references should refer to structures,
-              ;; so the structure they are appear in is determined instead
-              (size (and span
-                         (not (f90-ts-toc--non-struct-kind-p
-                               (f90-ts-toc-buffer-node-kind n)))
-                         (<= (car span) pos)
-                         (<= pos (cdr span))
-                         (- (cdr span) (car span))))
-              (candidate
-               (and size
-                    (cons (f90-ts-toc-buffer-node-name n) size))))
-         (f90-ts-toc--better-enclosing-ref
-          best
-          (f90-ts-toc--better-enclosing-ref
-           candidate
-           (f90-ts-toc--refs-enclosing-pos-aux
-            (f90-ts-toc-buffer-node-children n) pos))))))
+     (let* ((span (f90-ts-toc-buffer-node-span n))
+            ;; in the toc context, references should refer to structures,
+            ;; so the structure they are appear in is determined instead
+            (size (and span
+                       (not (f90-ts-toc--non-struct-kind-p
+                             (f90-ts-toc-buffer-node-kind n)))
+                       (<= (car span) pos)
+                       (<= pos (cdr span))
+                       (- (cdr span) (car span))))
+            (candidate
+             (and size
+                  (cons (f90-ts-toc-buffer-node-name n) size))))
+       (f90-ts-toc--better-enclosing-ref
+        best
+        (f90-ts-toc--better-enclosing-ref
+         candidate
+         (f90-ts-toc--refs-enclosing-pos-aux
+          (f90-ts-toc--visible-children n) pos)))))
    nodes
    :initial-value nil))
 
 
 (defun f90-ts-toc--refs-enclosing-pos (nodes pos)
   "Return the name of the innermost node in NODES whose span encloses POS.
-Return nil if no such node exists.  Nodes hidden by the display options
-are skipped, since the innermost visible structure gives the label we want.
+Return nil if no such node exists.  Nodes below a collapsed node are skipped,
+since the innermost visible structure gives the label we want.
 Entries made from a single statement, like variables, are skipped as well: a
 reference in the declaration of an argument belongs to the procedure."
   (car (f90-ts-toc--refs-enclosing-pos-aux nodes pos)))
@@ -1063,7 +1062,7 @@ once per render and not once per entry."
         (f90-ts-toc--refs-available-p)))
 
 
-(defun f90-ts-toc--refs-line-suffix (kind name node-path)
+(defun f90-ts-toc--refs-line-suffix (kind name node-path &optional _node)
   "Return the reference indicator for the entry NODE-PATH, or nil.
 This is a function of `f90-ts-toc--line-suffix-functions'.  There is an
 indicator if reference expansion is available and an entry of KIND and NAME is

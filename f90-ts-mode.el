@@ -33,6 +33,8 @@
 ;;
 ;; Changelog (recent):
 ;; [12-2026]
+;;   - Make the whole TOC tree properly foldable.  This replaces awkward
+;;     options for variables and interfaces.
 ;;   - Add single char symbol option for entry kinds in TOC, see
 ;;     `f90-ts-toc-fortran-labels' and `f90-ts-toc-label-style'.
 ;;   - Flymake diagnostics markers added to TOC side panel.
@@ -209,6 +211,8 @@ source files, based on Emacs's built-in tree-sitter support
 Changelog (recent):
 
 [12-2026]
+- Make the whole TOC tree properly foldable. This replaces awkward options
+  for variables and interfaces.
 - Add single char symbol option for entry kinds in TOC, see
   `f90-ts-toc-fortran-labels' and `f90-ts-toc-label-style'.
 - Flymake diagnostics markers added to TOC side panel.

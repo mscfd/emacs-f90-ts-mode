@@ -61,14 +61,32 @@
   '(("procedure_statement"
      :label   "procedure"
      :capture name_iface_proc
-     :parent  ("interface")
-     :query   "(procedure_statement (procedure_kind) declarator: (method_name) @name_iface_proc)"
+     :parent  ("interface" "derived_type_procedures")
+     :query   "(procedure_statement (procedure_kind)
+                 declarator: [(method_name) @name_iface_proc
+                              (binding . (binding_name) @name_iface_proc)])"
+     :leaf    t)
+    ("generic_statement"
+     :label   "generic"
+     :capture name_tbp_generic
+     :query   "(generic_statement declarator: (binding_list . (binding_name) @name_tbp_generic))"
+     :leaf    t)
+    ("final_statement"
+     :label   "final"
+     :capture name_tbp_final
+     :query   "(final_statement declarator: (method_name) @name_tbp_final)"
      :leaf    t))
   "Query specifications for the toc buffer in addition to `f90-ts--nav-queries'.
 Format as in `f90-ts--nav-queries'.  The additional property :parent is a
 list of node types.  If present, an entry is only created if the parent of its
-struct node is of one of these types.  For example, `procedure_statement' also
-occurs for type-bound procedures, which are not listed.")
+struct node is of one of these types.  `procedure_statement' occurs in
+interface blocks (`module procedure f, g') and in the `contains' part of a
+derived type (type-bound procedures, parent `derived_type_procedures'), which
+both are listed.  `generic_statement' and `final_statement' only occur as
+type-bound statements.  Like variable declarations, each of the three
+statements can declare several names, which yield one entry each.  A type-bound
+procedure is either a plain `method_name' or a `binding' `name => impl', in
+which case the binding name is listed.")
 
 
 (defvar f90-ts-toc--fortran-queries-cache nil
@@ -98,24 +116,40 @@ evaluating it again.  This keeps the result `eq' as long as nothing changed."
   '(("program"                 :face f90-ts-toc-module-face    :short "prog" :symbol #x26c3) ; ⛃
     ("module"                  :face f90-ts-toc-module-face    :short "mod"  :symbol #x26c1) ; ⛁
     ("submodule"               :face f90-ts-toc-module-face    :short "smod" :symbol #x26c0) ; ⛀
-    ("subroutine"              :face f90-ts-toc-procedure-face :short "sub"  :symbol #x2735) ; ✵
-    ("function"                :face f90-ts-toc-procedure-face :short "fun"  :symbol #x03bb) ; λ
-    ("module_procedure"        :face f90-ts-toc-procedure-face :short "proc" :symbol #x2699) ; ⚙
-    ("derived_type_definition" :face f90-ts-toc-type-face      :short "type" :symbol #x25eb) ; ◫
+    ("subroutine"              :face f90-ts-toc-procedure-face :short "sub"  :symbol #x2735  ; ✵
+     :collapsed t)
+    ("function"                :face f90-ts-toc-procedure-face :short "fun"  :symbol #x03bb  ; λ
+     :collapsed t)
+    ("module_procedure"        :face f90-ts-toc-procedure-face :short "proc" :symbol #x2699  ; ⚙
+     :collapsed t)
+    ("derived_type_definition" :face f90-ts-toc-type-face      :short "type" :symbol #x25eb  ; ◫
+     :collapsed t)
     ("interface"               :face f90-ts-toc-procedure-face :short "ifc"  :symbol #x21c4  ; ⇄
      :anonymous t
-     :shown-if f90-ts-toc-show-interface-blocks)
+     :collapsed t)
     ("procedure_statement"     :face f90-ts-toc-procedure-face :short "proc" :symbol #x21a3  ; ↣
-     :struct-p nil
-     :shown-if f90-ts-toc-show-interface-blocks)
+     :struct-p nil)
+    ("generic_statement"       :face f90-ts-toc-procedure-face :short "gen"  :symbol #x2295  ; ⊕
+     :struct-p nil)
+    ("final_statement"         :face f90-ts-toc-procedure-face :short "fin"  :symbol #x22a0  ; ⊠
+     :struct-p nil)
     ("variable_declaration"    :face f90-ts-toc-variable-face  :short "var"  :symbol #x03b1  ; α
      :struct-p nil
-     :shown-if f90-ts-toc-show-variables))
-  "Kind table of the Fortran backend with default labels, see `f90-ts-toc-lang'.
+     :group "variable_group")
+    ("variable_group"          :face f90-ts-toc-variable-face  :short "vars" :symbol #x2261  ; ≡
+     :struct-p nil
+     :group-p t
+     :label "variables"
+     :hide-expanded t))
+  "Kind table of the Fortran backend, see `f90-ts-toc-lang'.
 Interface blocks without a generic name are listed too (abstract interfaces).
-The :short and :symbol are the defaults of `f90-ts-toc-fortran-labels', use
-`f90-ts-toc--fortran-kinds' to get the table with the customized labels.")
-
+Consecutive variable declarations are gathered below a group entry.  The
+interface blocks, derived types, subroutines, functions and module procedures
+are collapsed initially, programs, modules and submodules are expanded.  The
+variable group is expanded, as it is only visible while its host is expanded:
+expanding a host shows its variables, which, being :hide-expanded, take the
+place of the group entry.  The type-bound procedures, generic bindings and
+finalizers of a derived type are not grouped and are shown as well.")
 
 ;;;-----------------------------------------------------------------------------
 ;;; Customizing the labels of the kinds

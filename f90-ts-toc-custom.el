@@ -331,21 +331,15 @@ like `*' if your font lacks the Unicode ones."
   :group 'f90-ts-toc)
 
 
-(defcustom f90-ts-toc-show-variables t
-  "If non-nil, show variable declarations in the toc buffer.
-Toggle interactively with `f90-ts-toc-buffer-toggle-variables'."
-  :type 'boolean
-  :safe #'booleanp
-  :group 'f90-ts-toc)
-
-
-(defcustom f90-ts-toc-show-interface-blocks t
-  "If non-nil, show interface blocks in the toc buffer.
-This applies to the kinds of the language backend which are marked :shown-if
-this option (for Fortran all interface blocks, together with their contents).
-Toggle interactively with `f90-ts-toc-buffer-toggle-interface-blocks'."
-  :type 'boolean
-  :safe #'booleanp
+(defcustom f90-ts-toc-fold-keep-time 300
+  "Seconds to keep the fold state of an entry which has disappeared.
+The tree of the toc buffer is rebuilt after every change of the source buffer,
+and while code is rewritten an entry may be gone for a while, for example if
+its declaration is incomplete.  Its fold state, expanded or collapsed, is kept
+for this time at its position in the source buffer.  If an entry of the same
+kind shows up there before the time is over, it gets the state back.  After
+that the state is forgotten."
+  :type 'natnum
   :group 'f90-ts-toc)
 
 
@@ -382,8 +376,8 @@ Entries whose name does not match the filter are shown with
 (defcustom f90-ts-toc-label-style 'short
   "How the kind of an entry is shown in the toc buffer.
 With `full', the long label of the kind, for example \"subroutine: foo\".  With
-`short', the short label of the kind, for example \"sub: foo\".  With `symbol', a
-symbol character followed by one space, for example \"⚙ foo\".  This is the
+`short', the short label of the kind, for example \"sub: foo\".  With `symbol',
+a symbol character followed by one space, for example \"⚙ foo\".  This is the
 narrowest style.  A kind without symbol is shown abbreviated, and a kind
 without short label in full.
 The short labels and symbols are provided by the language backend and are

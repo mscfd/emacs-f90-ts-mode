@@ -681,15 +681,19 @@ name of the entity:
 
 | Entry                                              | Short label         | Symbol  | Face                        |
 |----------------------------------------------------|---------------------|---------|-----------------------------|
-| `program`, `module`, `submodule`                   | `prog` `mod` `smod` | ⛃ ⛁ ⛀  | `f90-ts-toc-module-face`    |
-| `subroutine`, `function`, `module procedure`       | `sub` `fun` `proc`  | ✵ λ ⚙  | `f90-ts-toc-procedure-face` |
-| `interface` blocks (also without a generic name)   | `ifc`               | ⇄      | `f90-ts-toc-procedure-face` |
-| procedure statements inside interface blocks       | `proc`              | ↣      | `f90-ts-toc-procedure-face` |
-| derived type definitions                           | `type`              | ◫      | `f90-ts-toc-type-face`      |
+| `program`, `module`, `submodule`                   | `prog` `mod` `smod` | ⛃ ⛁ ⛀   | `f90-ts-toc-module-face`    |
+| `subroutine`, `function`, `module procedure`       | `sub` `fun` `proc`  | ✵ λ ⚙   | `f90-ts-toc-procedure-face` |
+| `interface` blocks (also without a generic name)   | `ifc`               | ⇄       | `f90-ts-toc-procedure-face` |
+| procedure statements inside interface blocks, type-bound procedures | `proc` | ↣   | `f90-ts-toc-procedure-face` |
+| `generic` bindings of a derived type               | `gen`               | ⊕       | `f90-ts-toc-procedure-face` |
+| `final` procedures of a derived type               | `fin`               | ⊠       | `f90-ts-toc-procedure-face` |
+| derived type definitions                           | `type`              | ◫       | `f90-ts-toc-type-face`      |
 | variable declarations                              | `var`               | α       | `f90-ts-toc-variable-face`  |
 | `contains` separator                               |                     |         | `f90-ts-toc-separator-face` |
 
-Procedure statements are only listed inside interface blocks, type-bound procedures are not shown.
+Procedure, `generic` and `final` statements after the `contains` of a derived type are listed with
+one entry per name, and are not grouped. For a binding `procedure :: a => b` the entry is `a`, for a
+generic it is the generic name, also an operator such as `operator(+)`.
 Entries are indented according to their nesting depth. If a module, submodule, program, procedure or
 type has entries after its `contains` keyword, a separator line with the text of
 `f90-ts-toc-contains-label` (default `---contains---`) is inserted. Set it to `nil` to omit the separator.
@@ -697,6 +701,22 @@ type has entries after its `contains` keyword, a separator line with the text of
 With [references](#references) enabled, an entry is followed by a reference indicator, and an expanded
 entry by the lines of its references. These lines are not entries themselves, but can be previewed and
 jumped to like normal entries.
+
+
+#### Folding entries in TOC
+
+Every entry with children can be collapsed and expanded, structures (modules, procedures, types,
+interface blocks) as well as the group of variables. A collapsed entry hides its children, which keep
+their own state, and shows their number, for example `vars +3`. Initially the group of variables and
+interface blocks are collapsed, everything else is expanded, including type-bound procedures, `generic`
+and `final` entries.
+
+`.` or `+` toggles the entry at point (on a variable the group holding it), `>` expands it with
+everything below, `<` or `C-.` collapses it with everything below, and `Z` resets all folds to the
+initial state. An entry without children has nothing to fold. An active filter suspends all folds.
+The state is kept when the tree is rebuilt, and for `f90-ts-toc-fold-keep-time` seconds if its entry
+disappears for a moment during typing (while the tree might not extracted correctly by the parser),
+so that the original fold state can be recovered.
 
 
 #### TOC labels
@@ -742,8 +762,8 @@ rapid cursor movement does not cause excessive updates. A changed idle delay tak
 the panel is opened again. The tree can also be rebuilt explicitly with `g`.
 
 The entry belonging to a position is the closest entry whose start is on or before the position.
-Variable entries and procedure statements in interfaces are only associated with positions on
-their own source line. The entry belonging to point in the source buffer is marked in the panel with
+Variable, procedure, `generic` and `final` entries are only associated with positions on the lines of
+their own statement.  The entry belonging to point in the source buffer is marked in the panel with
 `f90-ts-toc-position-face`. If the [filter](#filter) hides that entry, the position lies between two
 entries of the panel, and the line above it is marked with `f90-ts-toc-position-between-face`
 (a red double underline, a wave before Emacs 30).
@@ -753,8 +773,8 @@ entries of the panel, and the line above it is marked with `f90-ts-toc-position-
 
 The filter restricts the panel to the entries whose name matches a string or regexp. The parents of
 matching entries are kept, so the tree stays readable, and the `contains` separator is shown if at
-least one other entry of its parent is. Entries hidden by the
-display options (`v`, `i`) stay hidden.
+least one other entry of its parent is.
+An active filter suspends all folds, so matches in collapsed entries are shown.
 
 `/` reads a new filter in the minibuffer or allows to update the one.
 `M-r` in the minibuffer toggles regexp matching (same as `r` in the panel), `C-g` restores the old
@@ -939,8 +959,10 @@ without the `?` to open the menu first.
 | `C`              | Comment / uncomment the node with a prefix chosen from a list              |
 | `w`              | Narrow the source buffer to the node / widen again                         |
 | `D`              | Delete the registers inside the node                                       |
-| `v`              | Toggle display of variable entries                                         |
-| `i`              | Toggle display of interface entries                                        |
+| `.` / `+`        | Expand / collapse the entry at point                                       |
+| `>`              | Expand the entry and everything below it                                   |
+| `<` / `C-.`      | Collapse the entry and everything below it                                 |
+| `Z`              | Reset all folds to their initial state                                     |
 | `d`              | Toggle doc comments belonging to an entry                                  |
 | `R`              | Toggle display of reference indicators                                     |
 | `j`              | Cycle jump registers: off, show, jump, jump-and-preview                    |
@@ -969,8 +991,7 @@ The labels of the Fortran kinds are in its subgroup `f90-ts-toc-fortran`.
 | `f90-ts-toc-buffer-width`              | `40`             | Width of the panel                                                                   |
 | `f90-ts-toc-buffer-auto-sync`          | `t`              | Point in the panel follows point in the source buffer                                |
 | `f90-ts-toc-buffer-idle-delay`         | `0.5`            | Idle time in seconds before the panel is updated                                     |
-| `f90-ts-toc-show-variables`            | `t`              | Show variable declarations; toggle with `v`                                          |
-| `f90-ts-toc-show-interface-blocks`     | `t`              | Show interface blocks; toggle with `i`                                               |
+| `f90-ts-toc-fold-keep-time`            | `300`            | Seconds to keep the fold state of an entry which has disappeared                     |
 | `f90-ts-toc-include-doc-comments`      | `t`              | Preceding doc comments belong to an entry; toggle with `d`                           |
 | `f90-ts-toc-label-style`               | `short`          | Show the kind as `full` label, `short` label or `symbol`; cycle with `a`             |
 | `f90-ts-toc-fortran-labels`            | see above        | Short label and symbol of each Fortran kind, see [TOC labels](#toc-labels)           |
@@ -1002,7 +1023,7 @@ The following faces can be customized as usual:
 | Face                                  | Used for                                                              |
 |---------------------------------------|-----------------------------------------------------------------------|
 | `f90-ts-toc-module-face`              | `program`, `module`, `submodule` entries                              |
-| `f90-ts-toc-procedure-face`           | `subroutine`, `function`, `interface` entries                         |
+| `f90-ts-toc-procedure-face`           | `subroutine`, `function`, `interface`, `type-bound procedure`, `generic` and `final' entries |
 | `f90-ts-toc-type-face`                | type entries                                                          |
 | `f90-ts-toc-variable-face`            | variable entries                                                      |
 | `f90-ts-toc-separator-face`           | `contains` separator, project line, separator line of the header      |

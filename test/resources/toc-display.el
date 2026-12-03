@@ -159,7 +159,7 @@ the table is made again if the option has a new value."
       (should (equal (plist-get props :short) "v"))
       (should (eq (plist-get props :symbol) ?v))
       (should (eq (plist-get props :face) 'f90-ts-toc-variable-face))
-      (should (eq (plist-get props :shown-if) 'f90-ts-toc-show-variables))
+      (should (equal (plist-get props :group) "variable_group"))
       (should (plist-member props :struct-p))
       (should-not (plist-get props :struct-p)))
     (should (equal (mapcar #'car (f90-ts-toc--fortran-kinds))
@@ -469,13 +469,15 @@ below the header."
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--header-survives-refresh ()
-  "Refresh and display toggles keep exactly one header."
+  "Refresh and folds keep exactly one header."
   (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
     (with-current-buffer src (f90-ts-toc-buffer-open))
     (with-current-buffer f90-ts-toc--buffer-name
       (f90-ts-toc-buffer-refresh)
-      (f90-ts-toc-buffer-toggle-variables)
-      (f90-ts-toc-buffer-toggle-variables))
+      ;; collapse and expand the module
+      (goto-char (f90-ts-toc--buffer-body-start))
+      (f90-ts-toc-buffer-toggle-fold)
+      (f90-ts-toc-buffer-toggle-fold))
     (should (equal (f90-ts-mode-test--toc-header-name)
                    "a.f90"))
     (should (= 3 (length (f90-ts-mode-test--toc-header-lines))))
@@ -732,30 +734,25 @@ This is a copy of `f90-ts-mode-test--toc-iface-text-tree'.  Count the build in
                      "    S fs")))))
 
 
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-toggle ()
-  "Toggling interface procedures hides and shows all interface lines."
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-fold ()
+  "An interface keeps its line, collapsed it shows the number of its children.
+Procedure statements have nothing to fold."
   (f90-ts-mode-test--toc-with-iface src
-    (with-current-buffer f90-ts-toc--buffer-name
-      (f90-ts-toc-buffer-toggle-interface-blocks))
-    (should-not f90-ts-toc-show-interface-blocks)
-    ;; no interface line at all and none of the contents
+    (select-window (get-buffer-window f90-ts-toc--buffer-name))
+    (f90-ts-mode-test--toc-goto-line 2)         ; "ifc: gen"
+    (f90-ts-toc-buffer-toggle-fold)
     (should (equal (f90-ts-mode-test--toc-lines)
-                   '("mod: m")))
-    (with-current-buffer f90-ts-toc--buffer-name
-      (f90-ts-toc-buffer-toggle-interface-blocks))
-    (should (= (length (f90-ts-mode-test--toc-lines)) 7))))
-
-
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-toggle-independent-of-variables ()
-  "Hiding variables keeps interface procedures and vice versa."
-  (f90-ts-mode-test--toc-with-iface src
-    (with-current-buffer f90-ts-toc--buffer-name
-      (f90-ts-toc-buffer-toggle-variables))
+                   `("mod: m"
+                     "  ifc: gen +3"
+                     ,(concat "  ifc: " f90-ts-toc--fortran-unnamed-interface-name)
+                     "    subr: fs")))
+    (f90-ts-toc-buffer-toggle-fold)
     (should (= (length (f90-ts-mode-test--toc-lines)) 7))
-    (with-current-buffer f90-ts-toc--buffer-name
-      (f90-ts-toc-buffer-toggle-variables)
-      (f90-ts-toc-buffer-toggle-interface-blocks))
-    (should (= (length (f90-ts-mode-test--toc-lines)) 1))))
+    ;; a procedure statement is no entry to fold, neither is the interface
+    ;; which holds it
+    (f90-ts-mode-test--toc-goto-line 3)         ; "proc: sub1"
+    (should-error (f90-ts-toc-buffer-toggle-fold) :type 'user-error)
+    (should (= (length (f90-ts-mode-test--toc-lines)) 7))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-sync ()
@@ -784,16 +781,14 @@ subroutine declared inside an interface."
                    "subr: fs"))))
 
 
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-sync-hidden ()
-  "With interfaces hidden, their lines belong to the enclosing entry."
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-sync-collapsed ()
+  "With an interface collapsed, its lines belong to the interface."
   (f90-ts-mode-test--toc-with-iface src
-    (with-current-buffer f90-ts-toc--buffer-name
-      (f90-ts-toc-buffer-toggle-interface-blocks))
+    (select-window (get-buffer-window f90-ts-toc--buffer-name))
+    (f90-ts-mode-test--toc-goto-line 2)         ; "ifc: gen"
+    (f90-ts-toc-buffer-toggle-fold)
     (should (equal (f90-ts-mode-test--toc-sync-at-match src "sub3")
-                   "mod: m"))
-    ;; also the subroutine declared in the (hidden) interface block
-    (should (equal (f90-ts-mode-test--toc-sync-at-match src "fs()")
-                   "mod: m"))))
+                   "ifc: gen +3"))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-jump-unnamed ()
@@ -808,38 +803,35 @@ subroutine declared inside an interface."
                (f90-ts-mode-test--toc-pos "^  interface$")))))
 
 
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--iface-key-binding ()
-  "The key i is bound to the interface procedures toggle."
-  (should (eq (lookup-key f90-ts-toc-mode-map "i")
-              'f90-ts-toc-buffer-toggle-interface-blocks)))
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--fold-key-binding ()
+  "The keys . and + are bound to the fold toggle."
+  (should (eq (lookup-key f90-ts-toc-mode-map ".")
+              'f90-ts-toc-buffer-toggle-fold))
+  (should (eq (lookup-key f90-ts-toc-mode-map "+")
+              'f90-ts-toc-buffer-toggle-fold)))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--kind-predicates ()
-  "The kind predicates follow the display toggles.
-`f90-ts-toc--kind-hidden-p' reports kinds hidden by the toggles,
-`f90-ts-toc--non-struct-kind-p' kinds which are shown as a single line."
+  "`f90-ts-toc--non-struct-kind-p' reports the kinds which are a single line.
+Only the variable group has no line while it is expanded."
   (f90-ts-mode-test--toc-in-mode-buffer
-  (should-not (f90-ts-toc--kind-hidden-p nil))
-
-  (let ((f90-ts-toc-show-variables nil)
-        (f90-ts-toc-show-interface-blocks t))
-    (should (f90-ts-toc--kind-hidden-p "variable_declaration"))
-    (should-not (f90-ts-toc--kind-hidden-p "procedure_statement"))
-    (should-not (f90-ts-toc--kind-hidden-p "subroutine"))
-    (should-not (f90-ts-toc--kind-hidden-p "interface")))
-
-  (let ((f90-ts-toc-show-variables t)
-        (f90-ts-toc-show-interface-blocks nil))
-    (should (f90-ts-toc--kind-hidden-p "procedure_statement"))
-    (should-not (f90-ts-toc--kind-hidden-p "variable_declaration"))
-    ;; interface blocks are hidden with their contents
-    (should (f90-ts-toc--kind-hidden-p "interface"))
-    (should-not (f90-ts-toc--kind-hidden-p "subroutine")))
-
-  (should-not (f90-ts-toc--non-struct-kind-p nil))
-  (should (f90-ts-toc--non-struct-kind-p "variable_declaration"))
-  (should (f90-ts-toc--non-struct-kind-p "procedure_statement"))
-  (should-not (f90-ts-toc--non-struct-kind-p "interface"))))
+   (should-not (f90-ts-toc--non-struct-kind-p nil))
+   (should (f90-ts-toc--non-struct-kind-p "variable_declaration"))
+   (should (f90-ts-toc--non-struct-kind-p "procedure_statement"))
+   (should (f90-ts-toc--non-struct-kind-p "generic_statement"))
+   (should (f90-ts-toc--non-struct-kind-p "final_statement"))
+   (should-not (f90-ts-toc--non-struct-kind-p "interface"))
+   ;; type-bound statements are expanded and not grouped, unlike variables
+   (should-not (f90-ts-toc--kind-prop "procedure_statement" :collapsed))
+   (should-not (f90-ts-toc--kind-prop "generic_statement" :collapsed))
+   (should-not (f90-ts-toc--kind-prop "final_statement" :collapsed))
+   (should-not (f90-ts-toc--kind-prop "procedure_statement" :group))
+   (should-not (f90-ts-toc--kind-prop "generic_statement" :group))
+   (should-not (f90-ts-toc--kind-prop "final_statement" :group))
+   (should (f90-ts-toc--kind-prop "variable_declaration" :group))
+   (should (f90-ts-toc--kind-prop "variable_group" :hide-expanded))
+   (should-not (f90-ts-toc--kind-prop "interface" :hide-expanded))
+   (should-not (f90-ts-toc--kind-prop "subroutine" :hide-expanded))))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -1182,32 +1174,52 @@ The panel is opened with a width of 24 columns."
 ;;;-----------------------------------------------------------------------------
 ;; display options
 
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--toggle-variables ()
-  "Toggling variables hides and shows the variable lines.
-While hidden, a position on a variable maps to the enclosing entry."
-  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
-    (with-current-buffer src (f90-ts-toc-buffer-open))
-    (with-current-buffer f90-ts-toc--buffer-name
-      (f90-ts-toc-buffer-toggle-variables))
-    (should (equal (f90-ts-mode-test--toc-lines)
-                   '("mod: m" "  ---contains---" "  subr: s" "  fun: f")))
-    ;; a position on a hidden variable maps to the enclosing entry
-    (should (equal (f90-ts-mode-test--toc-sync-at-match src "real")
-                   "subr: s"))
-    (with-current-buffer f90-ts-toc--buffer-name
-      (f90-ts-toc-buffer-toggle-variables))
-    (should (= (length (f90-ts-mode-test--toc-lines)) 7))))
-
-
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--toggle-keeps-entry ()
-  "Toggling variables keeps the cursor on its entry (here the function)."
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--fold-var-collapses-group ()
+  "On a variable, the group which holds it is collapsed.
+An expanded group has no line of its own, collapsed it has one with the number
+of its variables, and the toggle on it expands it again."
   (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
     (with-current-buffer src (f90-ts-toc-buffer-open))
     (select-window (get-buffer-window f90-ts-toc--buffer-name))
-    (f90-ts-mode-test--toc-goto-line 7)
-    (f90-ts-toc-buffer-toggle-variables)
-    (should (equal (f90-ts-mode-test--toc-current-line)
-                   "fun: f"))))
+    (f90-ts-mode-test--toc-goto-line 3)         ; "var: b"
+    (f90-ts-toc-buffer-toggle-fold)
+    (let ((lines (f90-ts-mode-test--toc-lines)))
+      (should (= (length lines) 6))
+      (should (string-match-p "\\`  vars.* \\+2\\'" (nth 1 lines)))
+      (should (equal (nth 2 lines) "  ---contains---")))
+    ;; point is on the group line now
+    (should (string-match-p "\\`vars.* \\+2\\'"
+                            (f90-ts-mode-test--toc-current-line)))
+    (f90-ts-toc-buffer-toggle-fold)
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m" "  var: a" "  var: b" "  ---contains---"
+                     "  subr: s" "    var: x" "  fun: f")))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--fold-leaf-does-nothing ()
+  "An entry without children is not folded, nor is the entry which holds it."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (select-window (get-buffer-window f90-ts-toc--buffer-name))
+    (let ((before (f90-ts-mode-test--toc-lines)))
+      ;; the function, and the separator
+      (cl-loop
+       for line in '(7 4)
+       do (progn
+            (f90-ts-mode-test--toc-goto-line line)
+            (should-error (f90-ts-toc-buffer-toggle-fold) :type 'user-error)
+            (should (equal (f90-ts-mode-test--toc-lines) before)))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--fold-keeps-entry ()
+  "Collapsing a group keeps the cursor on the group line."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (select-window (get-buffer-window f90-ts-toc--buffer-name))
+    (f90-ts-mode-test--toc-goto-line 6)         ; "var: x"
+    (f90-ts-toc-buffer-toggle-fold)
+    (should (string-match-p "\\`vars.* \\+1\\'"
+                            (f90-ts-mode-test--toc-current-line)))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--label-style-cycle ()
@@ -1309,9 +1321,9 @@ While hidden, a position on a variable maps to the enclosing entry."
               "    subroutine inner\n    end subroutine\n"
               "  end subroutine\nend module\n")
     (f90-ts-toc--buffer-update src)
-    ;; module: before s;  s: before inner;  the type has no entry
-    ;; after its contains and must not add one
-    (should (= 2 (cl-count-if
+    ;; module: before s;  s: before inner;  the type: before p, which is a
+    ;; line of the type and so belongs to the contains of the type
+    (should (= 3 (cl-count-if
                   (lambda (l) (string-match-p "contains" l))
                   (f90-ts-mode-test--toc-lines))))))
 
@@ -1337,6 +1349,7 @@ While hidden, a position on a variable maps to the enclosing entry."
     (should (equal (f90-ts-mode-test--toc-lines)
                    `("mod: m"
                      "  type: t" "    var: i"
+                     "    ---contains---" "    proc: p1"
                      "  ifc: gen"
                      "    proc: sub1" "    proc: sub2" "    proc: sub3"
                      ,(concat "  ifc: " f90-ts-toc--fortran-unnamed-interface-name)
@@ -1345,18 +1358,24 @@ While hidden, a position on a variable maps to the enclosing entry."
                      "    subr: ab"
                      "  ifc: operator(+)"
                      "    proc: add")))
-    ;; type-bound procedure p1 is not listed
-    (should-not (cl-some (lambda (l) (string-match-p "p1" l))
-                         (f90-ts-mode-test--toc-lines)))
-    ;; toggle: no interface lines and no procedure statements
-    (let ((f90-ts-toc-show-interface-blocks nil))
-      (f90-ts-toc--buffer-update src)
-      (should (equal (f90-ts-mode-test--toc-lines)
-                     '("mod: m" "  type: t" "    var: i"))))))
+    ))
 
 
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--real-grammar-interfaces-hidden ()
-  "Generic, unnamed, abstract and nested interfaces all follow the toggle."
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--real-grammar-type-bound ()
+  "Type-bound procedures, generics and finalizers are listed after contains."
+  (f90-ts-mode-test--toc-with-text src f90-ts-mode-test--toc-bound-text
+    (f90-ts-toc--buffer-update src)
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m"
+                     "  type: t" "    var: i" "    var: j"
+                     "    ---contains---"
+                     "    proc: d" "    proc: p" "    proc: q" "    proc: r"
+                     "    gen: g" "    gen: operator(+)"
+                     "    fin: f1" "    fin: f2")))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--real-grammar-interfaces-nested ()
+  "Generic, unnamed, abstract and nested interfaces all keep their lines."
   (f90-ts-mode-test--toc-with-text src
       (concat "module m\n"
               "  interface gen\n    module procedure sub1\n  end interface gen\n"
@@ -1371,24 +1390,16 @@ While hidden, a position on a variable maps to the enclosing entry."
               "    end interface\n"
               "  end subroutine\n"
               "end module\n")
-    (let ((f90-ts-toc-show-interface-blocks t))
-      (f90-ts-toc--buffer-update src)
-      (should (equal (f90-ts-mode-test--toc-lines)
-                     `("mod: m"
-                       "  ifc: gen" "    proc: sub1"
-                       ,(concat "  ifc: " f90-ts-toc--fortran-unnamed-interface-name) "    subr: fs"
-                       "  ifc: abstract" "    subr: ab"
-                       "  ifc: operator(+)" "    proc: add"
-                       "  ---contains---"
-                       "  subr: s"
-                       ,(concat "    ifc: " f90-ts-toc--fortran-unnamed-interface-name) "      subr: ext"))))
-    (let ((f90-ts-toc-show-interface-blocks nil))
-      (f90-ts-toc--buffer-update src)
-      ;; everything inside interface blocks is hidden, also in a procedure
-      (should (equal (f90-ts-mode-test--toc-lines)
-                     '("mod: m"
-                       "  ---contains---"
-                       "  subr: s"))))))
+    (f90-ts-toc--buffer-update src)
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   `("mod: m"
+                     "  ifc: gen" "    proc: sub1"
+                     ,(concat "  ifc: " f90-ts-toc--fortran-unnamed-interface-name) "    subr: fs"
+                     "  ifc: abstract" "    subr: ab"
+                     "  ifc: operator(+)" "    proc: add"
+                     "  ---contains---"
+                     "  subr: s"
+                     ,(concat "    ifc: " f90-ts-toc--fortran-unnamed-interface-name) "      subr: ext")))))
 
 
 (provide 'toc-display)

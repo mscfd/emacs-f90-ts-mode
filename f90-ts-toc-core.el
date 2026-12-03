@@ -702,8 +702,11 @@ nil, see `f90-ts-toc-entry'.  TRIMMED is its trimmed span, or nil.  Both are
 valid as long as the source buffer is not modified.
 DOC-BEG is the start of the doc comments before the node, or nil.
 NAME is the name part of LABEL, which may be shortened, or nil.
-CHILDREN is a (possibly empty) list of child nodes."
-  kind label marker face children help name span trimmed doc-beg)
+CHILDREN is a (possibly empty) list of child nodes.
+FOLD is `expanded' or `collapsed' if the user folded the node, nil for the
+default of its kind, see `f90-ts-toc--expanded-p'.  It is set from the fold
+records when the tree is built, see `f90-ts-toc--fold-restore'."
+  kind label marker face children help name span trimmed doc-beg fold)
 
 
 (defun f90-ts-toc--buffer-node-from-entry (entry &optional children)
@@ -753,6 +756,71 @@ The marker is created in the current buffer, which must be the source buffer."
               (nthcdr index child-nodes)))))
 
 
+(defun f90-ts-toc--group-label (kind)
+  "Return the label of the entries of the group kind KIND.
+It depends on `f90-ts-toc-label-style': the symbol label of KIND followed by
+the :label of KIND for `symbol', the short label if there is one for `short',
+otherwise the :label.  A group has no name, so there is nothing to append."
+  (let* ((label  (f90-ts-toc--kind-prop kind :label))
+         (symbol (and (eq f90-ts-toc-label-style 'symbol)
+                      (f90-ts-toc--kind-symbol-label kind)))
+         (short  (and (not symbol)
+                      (memq f90-ts-toc-label-style '(short symbol))
+                      (f90-ts-toc--kind-prop kind :short))))
+    (cond (symbol (concat symbol label))
+          (short  short)
+          (t      label))))
+
+
+(defun f90-ts-toc--buffer-make-group-node (group-kind children)
+  "Return a node of GROUP-KIND with the nodes CHILDREN.
+Its marker is a copy of the one of the first child.  It has no span, like the
+separator, so the commands which need the extent of an entry do not apply.
+The marker is created in the source buffer, which is the one of the children."
+  (let ((label (f90-ts-toc--group-label group-kind)))
+    (make-f90-ts-toc-buffer-node
+     :kind     group-kind
+     :label    label
+     :help     label
+     :marker   (copy-marker (f90-ts-toc-buffer-node-marker (car children)))
+     :face     (f90-ts-toc--entry-face group-kind)
+     :children children)))
+
+
+(defun f90-ts-toc--partition-runs (items key-fn)
+  "Split ITEMS into maximal series of consecutive items with equal KEY-FN value.
+Items whose key is nil never join a run: each forms a singleton run.
+Return a list of runs, each a non-empty list in original order."
+  (let ((runs (seq-reduce
+               (lambda (acc item)
+                 (let ((key (funcall key-fn item)))
+                   (if (and key acc
+                            (equal key (funcall key-fn (caar acc))))
+                       (cons (cons item (car acc)) (cdr acc))
+                     (cons (list item) acc))))
+               items nil)))
+    (nreverse (mapcar #'reverse runs))))
+
+
+(defun f90-ts-toc--buffer-group-children (child-nodes)
+  "Return CHILD-NODES with grouped entries gathered in group nodes.
+A kind with a :group property, see `f90-ts-toc-lang', names the group kind of
+its entries.  Each run of consecutive nodes of kinds with the same group kind
+becomes the children of one node of that kind, at the place of the run.  Runs
+are used rather than all nodes of the group kind, so the nodes stay in source
+order, which the association of source positions relies on."
+  (let ((group-of (lambda (node)
+                    (f90-ts-toc--kind-group
+                     (f90-ts-toc-buffer-node-kind node)))))
+    (mapcan
+     (lambda (run)
+       (let ((group (funcall group-of (car run))))
+         (if group
+             (list (f90-ts-toc--buffer-make-group-node group run))
+           run)))
+     (f90-ts-toc--partition-runs child-nodes group-of))))
+
+
 (defun f90-ts-toc--buffer-from-sparse-tree (sparse-node)
   "Convert SPARSE-NODE into a list of toc buffer nodes.
 SPARSE-NODE is from `f90-ts-toc--tree-build' and originates in
@@ -780,7 +848,9 @@ Return a tree of `f90-ts-toc-buffer-node' structs."
         ;; be defensive: only the first gets the children
         (cons (f90-ts-toc--buffer-node-from-entry
                (car entries)
-               (f90-ts-toc--buffer-add-separator (car entries) child-nodes))
+               (f90-ts-toc--buffer-add-separator
+                (car entries)
+                (f90-ts-toc--buffer-group-children child-nodes)))
               (mapcar #'f90-ts-toc--buffer-node-from-entry (cdr entries))))))))
 
 
@@ -797,14 +867,277 @@ narrowing of SRC."
 
 
 ;;;-----------------------------------------------------------------------------
+;;; toc buffer: folding
+
+;; An entry with children is expanded or collapsed.  The children of a
+;; collapsed entry are not shown, and neither are their descendants, but the
+;; state of the descendants is kept, so they look as before when the entry is
+;; expanded again.  Without a state set by the user, an entry is expanded
+;; unless its kind says otherwise, see `f90-ts-toc--default-expanded-p'.
+;;
+;; The state of a node is the slot `fold' of the node.  The tree is rebuilt
+;; after every change of the source buffer, so the state is also kept in
+;; records in the source buffer, one for each node whose state differs from the
+;; default.  A record identifies its node by kind and source position: a marker
+;; follows the edits, and a rename or a transient parse error does not move the
+;; start of a node.  A group node is identified by the position of the entry
+;; which holds it and its number among the groups of that kind, since its own
+;; position is the one of its first child, which changes if one is inserted
+;; before it.  A record without a node is not dropped at once, but kept for
+;; `f90-ts-toc-fold-keep-time' seconds: if a node of the same kind appears at
+;; its position in that time, it gets the state back.  This covers code which
+;; is rewritten in several steps.  After the grace period its marker is
+;; released.
+
+(cl-defstruct f90-ts-toc--fold-rec
+  "The fold state of a node, kept in the source buffer.
+KIND and MARKER identify the node, EXTRA tells apart the group nodes of one
+entry, STATE is `expanded' or `collapsed'.  LOST is the time (`float-time')
+at which the record had no node for the first time, or nil."
+  kind marker state extra lost)
+
+
+(defvar-local f90-ts-toc--fold-records nil
+  "List of the `f90-ts-toc--fold-rec' of this source buffer.")
+
+
+(defun f90-ts-toc--default-expanded-p (node)
+  "Return non-nil if NODE is expanded unless the user folded it.
+The :collapsed property of its kind is non-nil, or a predicate that is non-nil
+for NODE, if the node is collapsed by default."
+  (let ((collapsed (f90-ts-toc--kind-prop
+                    (f90-ts-toc-buffer-node-kind node) :collapsed)))
+    (not (if (functionp collapsed)
+             (funcall collapsed node)
+           collapsed))))
+
+
+(defun f90-ts-toc--expanded-p (node)
+  "Return non-nil if NODE is expanded, that is if its children are shown."
+  (pcase (f90-ts-toc-buffer-node-fold node)
+    ('expanded  t)
+    ('collapsed nil)
+    (_ (f90-ts-toc--default-expanded-p node))))
+
+
+(defun f90-ts-toc--visible-children (node)
+  "Return the children of NODE which are shown.
+These are all children if NODE is expanded, and none otherwise.  An active
+filter suspends the folds, so that no match is hidden in a collapsed entry."
+  (and (or (f90-ts-toc--filter-pattern)
+           (f90-ts-toc--expanded-p node))
+       (f90-ts-toc-buffer-node-children node)))
+
+
+(defun f90-ts-toc--line-hidden-p (node)
+  "Return non-nil if NODE has no line of its own in the toc buffer.
+That is the case for a node of a kind with the property :hide-expanded, see
+`f90-ts-toc-lang', while it is expanded and has children: only its children are
+shown, at its own depth.  A collapsed node has a line, which shows the number
+of its children.  An active filter suspends the folds, so there the node is
+always expanded."
+  (and (f90-ts-toc-buffer-node-children node)
+       (f90-ts-toc--kind-prop (f90-ts-toc-buffer-node-kind node) :hide-expanded)
+       (or (f90-ts-toc--filter-pattern)
+           (f90-ts-toc--expanded-p node))
+       t))
+
+
+(defun f90-ts-toc--fold-id (node owner run)
+  "Return the identity (KIND POSITION EXTRA) of NODE, see the section above.
+OWNER is the node which has NODE as child, or nil.  RUN is the number of NODE
+among the group nodes of its kind below OWNER, or nil if it is no group."
+  (let* ((group  (and run t))
+         (marker (f90-ts-toc-buffer-node-marker
+                  (if (and group owner) owner node))))
+    (list (f90-ts-toc-buffer-node-kind node)
+          (and (markerp marker) (marker-position marker))
+          run)))
+
+
+(defun f90-ts-toc--fold-walk (fn nodes &optional owner)
+  "Call FN with each node of NODES and below, parents first.
+The arguments are the node, its identity (see `f90-ts-toc--fold-id') and its
+owner, the node which has it as child.  OWNER is the owner of NODES."
+  (let ((runs (make-hash-table :test #'equal)))
+    (cl-loop
+     for node in nodes
+     do (let* ((kind (f90-ts-toc-buffer-node-kind node))
+               (run  (and (f90-ts-toc--group-kind-p kind)
+                          (1- (puthash kind (1+ (gethash kind runs 0)) runs)))))
+          (funcall fn node (f90-ts-toc--fold-id node owner run) owner)
+          (f90-ts-toc--fold-walk
+           fn (f90-ts-toc-buffer-node-children node) node)))))
+
+
+(defun f90-ts-toc--fold-find (marker)
+  "Return (NODE ID OWNER OWNER-ID) for the node of `f90-ts-toc--buffer-nodes'.
+MARKER is the marker of NODE.  ID and OWNER-ID are the identities of NODE and of
+its owner, OWNER is nil for a top level node.  Return nil if there is no such
+node.  Must be called with the toc buffer as current buffer.  All nodes are
+searched, including those below collapsed ones."
+  (let ((ids (make-hash-table :test #'eq)))
+    (catch 'found
+      (f90-ts-toc--fold-walk
+       (lambda (node id owner)
+         (puthash node id ids)
+         (when (eq (f90-ts-toc-buffer-node-marker node) marker)
+           (throw 'found (list node id owner
+                               (and owner (gethash owner ids))))))
+       f90-ts-toc--buffer-nodes)
+      nil)))
+
+
+(defun f90-ts-toc--fold-rec-matches-p (rec id)
+  "Return non-nil if the record REC belongs to the node identity ID."
+  (and (equal (f90-ts-toc--fold-rec-kind rec) (nth 0 id))
+       (eql (marker-position (f90-ts-toc--fold-rec-marker rec)) (nth 1 id))
+       (equal (f90-ts-toc--fold-rec-extra rec) (nth 2 id))))
+
+
+(defun f90-ts-toc--fold-set (node id expanded)
+  "Make NODE, whose identity is ID, expanded if EXPANDED, otherwise collapsed.
+The state is kept in the slot of NODE and in the records of the source buffer.
+A state which equals the default is not kept, so the node follows its kind
+again.  Must be called with the toc buffer as current buffer."
+  (let ((state (unless (eq (and expanded t)
+                           (and (f90-ts-toc--default-expanded-p node) t))
+                 (if expanded 'expanded 'collapsed))))
+    (setf (f90-ts-toc-buffer-node-fold node) state)
+    (with-current-buffer f90-ts-toc--buffer-source
+      (let ((rec (cl-find-if (lambda (r) (f90-ts-toc--fold-rec-matches-p r id))
+                             f90-ts-toc--fold-records)))
+        (cond
+         ((and rec state)
+          (setf (f90-ts-toc--fold-rec-state rec) state
+                (f90-ts-toc--fold-rec-lost rec) nil))
+         (rec
+          (set-marker (f90-ts-toc--fold-rec-marker rec) nil)
+          (setq f90-ts-toc--fold-records (delq rec f90-ts-toc--fold-records)))
+         ((and state (nth 1 id))
+          (push (make-f90-ts-toc--fold-rec
+                 :kind   (nth 0 id)
+                 :marker (copy-marker (nth 1 id))
+                 :state  state
+                 :extra  (nth 2 id))
+                f90-ts-toc--fold-records)))))))
+
+
+(defun f90-ts-toc--fold-subtree (node id expanded)
+  "Expand or collapse NODE, whose identity is ID, and all its descendants.
+EXPANDED non-nil expands them.  Only nodes with children have a state."
+  (when (f90-ts-toc-buffer-node-children node)
+    (f90-ts-toc--fold-set node id expanded))
+  (f90-ts-toc--fold-walk
+   (lambda (n nid _owner)
+     (when (f90-ts-toc-buffer-node-children n)
+       (f90-ts-toc--fold-set n nid expanded)))
+   (f90-ts-toc-buffer-node-children node)
+   node))
+
+
+(defun f90-ts-toc--fold-reset ()
+  "Forget all folds, so every node has the default of its kind again.
+Must be called with the toc buffer as current buffer."
+  (when (buffer-live-p f90-ts-toc--buffer-source)
+    (with-current-buffer f90-ts-toc--buffer-source
+      (cl-loop
+       for rec in f90-ts-toc--fold-records
+       do (set-marker (f90-ts-toc--fold-rec-marker rec) nil))
+      (setq f90-ts-toc--fold-records nil)))
+  (f90-ts-toc--fold-walk
+   (lambda (node _id _owner)
+     (setf (f90-ts-toc-buffer-node-fold node) nil))
+   f90-ts-toc--buffer-nodes))
+
+
+(defun f90-ts-toc--fold-rec-id (rec)
+  "Return the identity (KIND POS EXTRA) of fold record REC.
+Return nil if the marker of REC no longer points anywhere."
+  (when-let* ((pos (marker-position (f90-ts-toc--fold-rec-marker rec))))
+    (list (f90-ts-toc--fold-rec-kind rec)
+          pos
+          (f90-ts-toc--fold-rec-extra rec))))
+
+
+(defun f90-ts-toc--fold-index (records)
+  "Return a hash table mapping record identity to the list of RECORDS having it."
+  (cl-loop
+   with index = (make-hash-table :test #'equal)
+   for rec in records
+   for id = (f90-ts-toc--fold-rec-id rec)
+   when id
+   do (push rec (gethash id index))
+   finally return index))
+
+
+(defun f90-ts-toc--fold-rec-age (rec now)
+  "Age the unclaimed fold record REC at time NOW.
+Return REC, stamped as lost at NOW if it was not yet, as long as it is within
+`f90-ts-toc-fold-keep-time'.  Otherwise release its marker and return nil."
+  (let ((lost (f90-ts-toc--fold-rec-lost rec)))
+    (cond
+     ((null lost)
+      (setf (f90-ts-toc--fold-rec-lost rec) now)
+      rec)
+     ((< (- now lost) f90-ts-toc-fold-keep-time)
+      rec)
+     (t
+      (set-marker (f90-ts-toc--fold-rec-marker rec) nil)
+      nil))))
+
+
+(defun f90-ts-toc--fold-claim (node rec)
+  "Let NODE take over the fold state of REC, and mark REC as found.
+Return REC."
+  (setf (f90-ts-toc-buffer-node-fold node) (f90-ts-toc--fold-rec-state rec)
+        (f90-ts-toc--fold-rec-lost rec) nil)
+  rec)
+
+
+(defun f90-ts-toc--fold-restore (tree)
+  "Give the nodes of the fresh TREE their fold state, and expire old records.
+A record is used by the node with its kind and position.  A record without such
+a node is kept until `f90-ts-toc-fold-keep-time' seconds have passed since it
+was first noticed, so that it can be used again, and then released.  Must be
+called with the toc buffer as current buffer.  This is a function of
+`f90-ts-toc--nodes-changed-functions'."
+  (when (buffer-live-p f90-ts-toc--buffer-source)
+    (let* ((now   (float-time))
+           (index (f90-ts-toc--fold-index
+                   (buffer-local-value 'f90-ts-toc--fold-records
+                                       f90-ts-toc--buffer-source)))
+           (claimed nil))
+      ;; each node claims at most one record of its identity
+      (f90-ts-toc--fold-walk
+       (lambda (node id _owner)
+         (when-let* ((rec (pop (gethash id index))))
+           (push (f90-ts-toc--fold-claim node rec) claimed)))
+       tree)
+      ;; what is left in the index found no node
+      (let ((survivors
+             (cl-loop
+              for bucket being the hash-values of index
+              nconc (cl-loop
+                     for rec in bucket
+                     for kept = (f90-ts-toc--fold-rec-age rec now)
+                     when kept
+                     collect kept))))
+        (with-current-buffer f90-ts-toc--buffer-source
+          (setq f90-ts-toc--fold-records
+                (nconc claimed survivors)))))))
+
+
+;;;-----------------------------------------------------------------------------
 ;;; toc buffer: filter
 
 
 ;; The filter restricts the nodes before they are rendered.  An entry is shown
 ;; if its name matches the filter, or if one of its descendants is shown, so
-;; that the parents of a match give the context.  Entries hidden by the display
-;; options, see `:shown-if' in `f90-ts-toc-lang', stay hidden.  The separator is
-;; shown if at least one other entry of its parent is shown, before or after it.
+;; that the parents of a match give the context.  While a filter is active the
+;; folds are suspended, see `f90-ts-toc--visible-children', so a match in a
+;; collapsed entry is shown.  The separator is shown if at least one other entry
+;; of its parent is shown, before or after it.
 (defun f90-ts-toc--regexp-error (text)
   "Return the error message if TEXT is an invalid regexp, otherwise nil.
 This is only a question if the filter is a regexp, see
@@ -862,25 +1195,30 @@ Case is ignored.  A node without name does not match."
          t)))
 
 
+(defun f90-ts-toc--node-path (node parent-path)
+  "Return the path of toc buffer NODE below PARENT-PATH."
+  (append parent-path
+          (list (cons (f90-ts-toc-buffer-node-kind node)
+                      (f90-ts-toc-buffer-node-name node)))))
+
+
 (defun f90-ts-toc--filter-nodes (nodes regexp)
   "Return the list NODES of toc buffer nodes restricted to matches of REGEXP.
 A node is kept if its name matches or if it has a kept child.  Kept nodes are
 copies, with their children restricted in the same way, and the nodes of NODES
-are not changed.  The separator is kept if there is at least one
-other kept node in NODES, before or after it, and dropped otherwise.  The
-copies share the markers of the original nodes."
+are not changed.  The folds do not matter, see `f90-ts-toc--visible-children'.
+The separator is kept if there is at least one other kept node in NODES, before
+or after it, and dropped otherwise.  The copies share the markers of the
+original nodes.  A group node has no name, so it is only kept for its children."
   (let ((kept
          (cl-loop
           for node in nodes
           for kind = (f90-ts-toc-buffer-node-kind node)
-          for hidden = (f90-ts-toc--kind-hidden-p kind)
-          for children = (and (not hidden)
-                              (f90-ts-toc--filter-nodes
-                               (f90-ts-toc-buffer-node-children node) regexp))
-          when (and (not hidden)
-                    (or children
-                        (equal kind "separator")
-                        (f90-ts-toc--filter-match-p node regexp)))
+          for children = (f90-ts-toc--filter-nodes
+                          (f90-ts-toc-buffer-node-children node) regexp)
+          when (or children
+                   (equal kind "separator")
+                   (f90-ts-toc--filter-match-p node regexp))
           collect (let ((copy (copy-f90-ts-toc-buffer-node node)))
                     (setf (f90-ts-toc-buffer-node-children copy) children)
                     copy))))
@@ -894,17 +1232,17 @@ copies share the markers of the original nodes."
 
 (defun f90-ts-toc--flatten-nodes (nodes)
   "Return the list of the nodes in NODES and their descendants in source order.
-Nodes hidden by the display options are left out together with their children,
-as they are not rendered, see `f90-ts-toc--buffer-render-nodes'."
+The children of collapsed nodes are left out, as they are not rendered, see
+`f90-ts-toc--visible-children'.  So are the nodes without a line, see
+`f90-ts-toc--line-hidden-p'.  Only their children are in the list."
   (seq-mapcat
    (lambda (node)
-     (unless (f90-ts-toc--kind-hidden-p
-              (f90-ts-toc-buffer-node-kind node))
-       ;; if visible, return a list containing the node followed by its
-       ;; flattened children
-       (cons node
-             (f90-ts-toc--flatten-nodes
-              (f90-ts-toc-buffer-node-children node)))))
+     (let ((children (f90-ts-toc--flatten-nodes
+                      (f90-ts-toc--visible-children node))))
+       ;; the node followed by its flattened children
+       (if (f90-ts-toc--line-hidden-p node)
+           children
+         (cons node children))))
    nodes))
 
 
