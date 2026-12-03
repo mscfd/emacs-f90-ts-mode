@@ -186,6 +186,9 @@
 (require 'f90-ts-thing)
 (require 'f90-ts-fold)
 
+(with-eval-after-load 'f90-ts-toc
+  (require 'f90-ts-toc-fortran))
+
 ;;;-----------------------------------------------------------------------------
 
 (defconst f90-ts-mode-version "0.7.1-snapshot"
@@ -611,9 +614,9 @@ package `markdown-mode' are available, then use these."
     (">"   "Go forward"                 xref-go-forward)]
    ["More"
     ("B" "Open TOC side panel"          f90-ts-toc-buffer-open
-     :if (lambda () (featurep 'f90-ts-toc)))
+     :if (lambda () (fboundp 'f90-ts-toc-buffer-open)))
     ("F" "Focus TOC side panel"         f90-ts-toc-buffer-focus
-     :if (lambda () (featurep 'f90-ts-toc)))
+     :if (lambda () (fboundp 'f90-ts-toc-buffer-focus)))
     ("t"   "Types & interfaces..."      f90-ts-transient-things)
     ("@"   "Hideshow..."                f90-ts-transient-hideshow
      :if (lambda () (bound-and-true-p hs-minor-mode)))
@@ -689,8 +692,8 @@ package `markdown-mode' are available, then use these."
      ["Go back"          xref-go-back          :active t]
      ["Go forward"       xref-go-forward       :active t])
     "---"
-    ["Open TOC side panel"  f90-ts-toc-buffer-open   :visible (featurep 'f90-ts-toc) :active t]
-    ["Focus TOC side panel" f90-ts-toc-buffer-focus  :visible (featurep 'f90-ts-toc) :active t]
+    ["Open TOC side panel"  f90-ts-toc-buffer-open  :visible (fboundp 'f90-ts-toc-buffer-open)  :active t]
+    ["Focus TOC side panel" f90-ts-toc-buffer-focus :visible (fboundp 'f90-ts-toc-buffer-focus) :active t]
     "---"
     ["Customize f90-ts"  (customize-group 'f90-ts) :active t]
     ["About f90-ts-mode" f90-ts-mode-about t]

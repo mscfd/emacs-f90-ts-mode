@@ -32,8 +32,6 @@
 
 (require 'cl-lib)
 
-(require 'f90-ts-custom)
-
 ;; Back references to files later in the load order.  These are only used
 ;; at run time, after everything is loaded.
 (declare-function f90-ts-toc--project-description "f90-ts-toc-core")
@@ -44,7 +42,7 @@
 
 (defgroup f90-ts-toc nil
   "TOC buffer (table of content) options used by `f90-ts-toc'.
-This is part of `f90-ts-mode'."
+This is optionally provided by `f90-ts-mode'."
   :prefix "f90-ts-"
   :group  'f90-ts)
 

@@ -248,14 +248,22 @@ It will automatically be loaded when opening a file with extension `.f90`.
 4. Enable optional packages
 
 A TOC side panel with a table-of-content tree (see [TOC buffer](MANUAL.md#toc-buffer)) can be
-enabled by loading the optional package `f90-ts-toc`:
+enabled by loading the optional package `f90-ts-toc`.
 
+If installed through package manager like melpa, it can be loaded deferred.
+There are two autoload functions, which appear in the transient or fortran menu
+to start the TOC side panel:
 ```elisp
 (use-package f90-ts-toc
-  :after f90-ts-mode
-  ;; demand loading after f90-ts-mode, otherwise entries for TOC functions
-  ;; do not show up in menus
-  :demand t)
+  :defer t)
+```
+
+If installed locally via `load-path`, then the two autoload functions should be declared explicitly:
+```elisp
+(use-package f90-ts-toc
+  ;; implies deferred loading
+  :commands (f90-ts-toc-buffer-open
+             f90-ts-toc-buffer-focus))
 ```
 
 
