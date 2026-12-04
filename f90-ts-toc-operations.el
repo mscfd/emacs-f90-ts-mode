@@ -125,7 +125,7 @@ mark in the panel by `f90-ts-toc-position-face' is moved to that entry too."
           (goto-char pos)
           (recenter)
           (pulse-momentary-highlight-one-line (point))
-          (when f90-ts-toc-preview-saves-position
+          (when (eq f90-ts-toc-jump-registers 'jump-and-preview)
             (f90-ts-toc--buffer-record-jump marker ranges)))
         ;; point in the source buffer moved to POS, so the panel's
         ;; associated mark must follow it
@@ -489,18 +489,40 @@ See `f90-ts-toc-include-doc-comments'."
            (if f90-ts-toc-include-doc-comments "included" "not included")))
 
 
-(defun f90-ts-toc-buffer-toggle-registers ()
-  "Toggle whether the registers are recorded and shown in the margin.
-See `f90-ts-toc-use-jump-registers'.  The registers stay as they are."
-  (interactive)
-  (setq f90-ts-toc-use-jump-registers (not f90-ts-toc-use-jump-registers))
-  (f90-ts-toc--jump-chars-changed)
+(defun f90-ts-toc-buffer-set-jump-registers (mode)
+  "Set whether the toc buffer shows registers and when it records them to MODE.
+MODE is one of nil, `show', `jump' and `jump-and-preview', see
+`f90-ts-toc-jump-registers'.  The registers stay as they are."
+  (interactive
+   (list (let ((name (completing-read
+                      "Registers (off, show, jump, jump-and-preview): "
+                      '("off" "show" "jump" "jump-and-preview") nil t)))
+           (unless (equal name "off") (intern name)))))
+  (unless (memq mode f90-ts-toc--jump-registers-modes)
+    (user-error "Invalid mode %s" mode))
+  (setopt f90-ts-toc-jump-registers mode)
   (message "F90-TS-TOC: registers %s%s"
-           (if f90-ts-toc-use-jump-registers "on" "off")
-           (if (and f90-ts-toc-use-jump-registers
+           (pcase mode
+             ('nil              "off")
+             ('show             "shown, not recorded")
+             ('jump             "shown, recorded on jump")
+             ('jump-and-preview "shown, recorded on jump and preview"))
+           (if (and (memq mode '(jump jump-and-preview))
                     (null (f90-ts-toc--jump-register-chars)))
                ", but `f90-ts-toc-jump-register-chars' has no chars"
              "")))
+
+
+(defun f90-ts-toc-buffer-cycle-jump-registers ()
+  "Cycle the registers: off, show only, record on jump, on jump and preview.
+See `f90-ts-toc-jump-registers'.  The registers stay as they are."
+  (interactive)
+  (f90-ts-toc-buffer-set-jump-registers
+   (if-let* ((tail (memq f90-ts-toc-jump-registers
+                         f90-ts-toc--jump-registers-modes)))
+       ;; nil after the last options, start with first option off/nil
+       (cadr tail)
+     (car f90-ts-toc--jump-registers-modes))))
 
 
 (defun f90-ts-toc-buffer-toggle-diagnostics ()

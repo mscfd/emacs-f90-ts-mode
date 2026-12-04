@@ -182,9 +182,8 @@ user's customization."
           (f90-ts-toc-ref-internal-prefix          "\u2192") ; →
           (f90-ts-toc-ref-external-prefix          "\u21b3") ; ↳
           (f90-ts-toc-project-function             nil)
-          (f90-ts-toc-use-jump-registers           t)
+          (f90-ts-toc-jump-registers               nil) ; no margin, see toc-jump-registers
           (f90-ts-toc-jump-register-chars          nil)
-          (f90-ts-toc-preview-saves-position       nil)
           (f90-ts-toc--jump-register-next          0)
           (register-alist                          nil) ; global registers mapping
           (f90-ts-toc-project-description-function #'f90-ts-toc--project-description)

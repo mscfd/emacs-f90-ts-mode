@@ -832,20 +832,32 @@ again, too.
 
 #### Jump registers in TOC
 
-The panel can record the entries jumped to or previewed in Emacs registers, and mark the lines whose
-source region contains a register. This gives a short jump history, which can be used with
+The panel can mark the lines whose source region contains a register, and record the entries jumped
+to or previewed in Emacs registers. This gives a short jump history, which can be used with
 `jump-to-register` (default keybinding `C-x r j`).
 
-The feature is on if `f90-ts-toc-jump-register-chars` is set to a string of register names such as
-`"12345"` (default `nil`, which disables it) and `f90-ts-toc-use-jump-registers` is non-nil (default `t`,
-toggle with `j`, the registers stay as they are). Valid names are graphic characters of width one.
-Spaces and control characters are ignored.
+`f90-ts-toc-jump-registers` (default `jump`) selects what the panel does with registers:
 
-- `RET` on an entry saves the position reached with `point-to-register`, using the next name in
-  round-robin order, so the oldest register is overwritten once all names are in use. Nothing is saved if
-  the entry already shows any register (not just from the list). With `f90-ts-toc-preview-saves-position`
-  (default `nil`) `SPC` records the previewed entry as well. References are never recorded.
-- The register names are drawn in the right margin of the panel, with `f90-ts-toc-jump-register-face`.
+- `nil`: nothing is recorded or drawn, and no margin is reserved. The registers stay as they are.
+- `show`: the registers with a position in the source buffer are drawn, but none is ever recorded.
+- `jump`: like `show`, and a jump with `RET` records the entry.
+- `jump-and-preview`: like `jump`, and a preview with `SPC` records the previewed entry as well.
+
+`j` cycles through the modes in this order: `nil`, `show`, `jump`, `jump-and-preview`.
+Changing the mode never touches the registers themselves.
+
+Recording needs register names. `f90-ts-toc-jump-register-chars` is a string of register names such as
+`"12345iop"` (default `nil`). Valid names are graphic characters of width one. Spaces and control
+characters are ignored. Without names nothing is recorded in any mode, but all registers are still drawn
+unless the mode is `nil`.
+
+- In the modes `jump` and `jump-and-preview`, `RET` on an entry saves the position reached with
+  `point-to-register`, using the next name in round-robin order, so the oldest register is overwritten
+  once all names are in use. Nothing is saved if the entry already shows any register (not just from
+  the list). In the mode `jump-and-preview`, `SPC` records the previewed entry as well. References are
+  never recorded.
+- Unless the mode is `nil`, the register names are drawn in the right margin of the panel, with
+  `f90-ts-toc-jump-register-face`.
 - A line shows a register whose position is in the own region of the entry, excluding regions of its sub-entries.
   For example, a register in the body of a subroutine, outside of nested procedures and declarations,
   is therefore shown on the line of the subroutine only.
@@ -931,7 +943,7 @@ without the `?` to open the menu first.
 | `i`              | Toggle display of interface entries                                        |
 | `d`              | Toggle doc comments belonging to an entry                                  |
 | `R`              | Toggle display of reference indicators                                     |
-| `j`              | Toggle recording and display of jump registers                             |
+| `j`              | Cycle jump registers: off, show, jump, jump-and-preview                    |
 | `F`              | Toggle diagnostic marks                                                    |
 | `a`              | Cycle label style (`full`, `short`, `symbol`)                              |
 | `t`              | Cycle shortening of long names (`truncate`, `left`, `right`)               |
@@ -971,9 +983,8 @@ The labels of the Fortran kinds are in its subgroup `f90-ts-toc-fortran`.
 | `f90-ts-toc-refs-function`             | see description  | Function fetching the references for an entry marker; the default uses xref, replace it to test without a server |
 | `f90-ts-toc-project-function`          | `nil`            | How to identify the project of a buffer: `nil`, `project`, `projectile` or a function |
 | `f90-ts-toc-project-description-function` | see description | Function turning a project identifier into the text of the project line              |
-| `f90-ts-toc-use-jump-registers`        | `t`              | Record and show jump registers; toggle with `j`                                      |
-| `f90-ts-toc-jump-register-chars`       | `nil`            | String of register names for the jump history, `nil` disables the feature            |
-| `f90-ts-toc-preview-saves-position`    | `nil`            | Also record the entry in the jump history when previewing it with `SPC`              |
+| `f90-ts-toc-jump-registers`            | `jump`           | Show and record jump registers: `nil`, `show`, `jump`, `jump-and-preview`; cycle with `j` |
+| `f90-ts-toc-jump-register-chars`       | `nil`            | String of register names for recording the jump history, `nil`: nothing is recorded  |
 | `f90-ts-toc-show-diagnostics`          | `t`              | Mark Flymake errors and warnings in the left fringe; toggle with `F`                 |
 | `f90-ts-toc-ref-internal-prefix`       | `"→"`            | Prefix of references in the source buffer                                            |
 | `f90-ts-toc-ref-external-prefix`       | `"↳"`            | Prefix of references in other files                                                  |

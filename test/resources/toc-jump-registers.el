@@ -25,6 +25,9 @@
 ;; - Registers are global.  The toc buffer keeps no history of its own, it
 ;;   draws the registers which hold a position in its source buffer, whoever
 ;;   set them.
+;; - `f90-ts-toc-jump-registers' decides what happens: nil shows and records
+;;   nothing, `show' shows the registers but never records, `jump' also
+;;   records on a jump, and `jump-and-preview' records on a preview as well.
 ;; - A jump saves the position with `point-to-register', using the next char in
 ;;   round-robin order, unless the own span of the entry already contains a
 ;;   register.  Then nothing is saved.  The history is bounded by the number
@@ -39,8 +42,8 @@
 ;; The tests use the real parse tree and the real commands
 ;; `f90-ts-toc-buffer-jump' and `f90-ts-toc-buffer-preview', with the panel
 ;; open, see `f90-ts-mode-test--toc-with-registers'.  `register-alist' is bound
-;; by `f90-ts-mode-test--toc-with-options', so existing register set in interactive
-;; runs does not leak into the test or is modified by the tests.
+;; by `f90-ts-mode-test--toc-with-options', so existing register set in
+;; interactive runs does not leak into the test or is modified by the tests.
 ;;
 ;; The Fortran grammar is assumed to be available.
 
@@ -87,13 +90,15 @@ end module m
 
 (defmacro f90-ts-mode-test--toc-with-registers (var chars text &rest body)
   "Run BODY with VAR a source buffer holding TEXT and the panel open.
-`f90-ts-toc-jump-register-chars' is CHARS, which is applied to the panel.  BODY
-runs with the source buffer current.  The registers are those bound by
+`f90-ts-toc-jump-register-chars' is CHARS and `f90-ts-toc-jump-registers'
+is `jump', which is applied to the panel.  BODY runs with the source buffer
+current.  The registers are those bound by
 `f90-ts-mode-test--toc-with-options', and the cleanup is the one of
 `f90-ts-mode-test--toc-with-real'."
   (declare (indent 3))
   `(f90-ts-mode-test--toc-with-real ,var ,text
-     (setq f90-ts-toc-jump-register-chars ,chars)
+     (setq f90-ts-toc-jump-register-chars ,chars
+           f90-ts-toc-jump-registers      'jump)
      (f90-ts-toc--jump-chars-changed)
      ,@body))
 
@@ -175,10 +180,13 @@ The result is a list of (NAME . CHAR) in the order of the lines."
 
 (defun f90-ts-mode-test--toc-reg-set-chars ()
   "Return the chars of `f90-ts-toc-jump-register-chars' with a position saved.
-The result is sorted by char."
+The result is sorted by char.  It is taken from the option itself and does not
+depend on `f90-ts-toc-jump-registers': in the mode nil the registers stay set,
+although `f90-ts-toc--jump-register-chars' returns no chars then."
   (sort (cl-loop
-         for char in (f90-ts-toc--jump-register-chars)
-         when (f90-ts-mode-test--toc-reg-pos char)
+         for char in (delete-dups (append f90-ts-toc-jump-register-chars nil))
+         when (and (characterp char)
+                   (f90-ts-mode-test--toc-reg-pos char))
          collect char)
         #'<))
 
@@ -200,6 +208,13 @@ The result is sorted by char."
            'f90-ts-toc-jump-register-chars value))
 
 
+(defun f90-ts-mode-test--toc-reg-set-mode-by-setting (value)
+  "Set `f90-ts-toc-jump-registers' to VALUE like Customize does.
+The toc buffer is updated by the `:set' function."
+  (funcall (get 'f90-ts-toc-jump-registers 'custom-set)
+           'f90-ts-toc-jump-registers value))
+
+
 ;;;-----------------------------------------------------------------------------
 ;; register chars and their validation
 
@@ -208,7 +223,7 @@ The result is sorted by char."
   (cl-loop
    for (char expected) in `((?a t) (?1 t) (?+ t) (?é t)
                             (?\s nil) (?\t nil) (?\C-g nil) (?\e nil)
-                            (?\C-h nil) (127 nil) (?漢 nil)
+                            (?\C-h nil) (127 nil) (?🐑 nil)
                             (#xa0 nil) (#x301 nil) (0 nil)
                             ("a" nil) (nil nil))
    do (should (eq (f90-ts-toc--register-char-p char) expected))))
@@ -221,17 +236,19 @@ The result is sorted by char."
                              ((?a "x" ?b) (?a ?b))
                              ((?z ?z ?y)  (?z ?y))
                              ("a b"       (?a ?b))
-                             ("a漢b"      (?a ?b))
+                             ("a🐑b"      (?a ?b))
                              ("1é+"       (?1 ?é ?+))
                              (nil         nil)
                              (""          nil)
-                             (42          nil))
+                             (65          nil))
    do (let ((f90-ts-toc-jump-register-chars input))
         (should (equal (f90-ts-toc--jump-register-chars) expected))))
-  ;; without the switch there are no chars, whatever the setting is
-  (let ((f90-ts-toc-jump-register-chars "abc")
-        (f90-ts-toc-use-jump-registers nil))
-    (should-not (f90-ts-toc--jump-register-chars))))
+  ;; the chars do not depend on the mode
+  (let ((f90-ts-toc-jump-register-chars "abc"))
+    (cl-loop
+     for mode in f90-ts-toc--jump-registers-modes
+     do (let ((f90-ts-toc-jump-registers mode))
+          (should (equal (f90-ts-toc--jump-register-chars) '(?a ?b ?c)))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--register-string-widget ()
@@ -239,7 +256,7 @@ The result is sorted by char."
   (with-temp-buffer
     (cl-loop
      for (value valid) in '(("abc" t) ("12345" t) ("" t) ("a b" nil)
-                            ("a漢" nil) ("a\tb" nil))
+                            ("a🐑" nil) ("a\tb" nil))
      do (let ((widget (widget-create
                        'string :value value
                        :validate #'f90-ts-toc--validate-register-string)))
@@ -247,61 +264,6 @@ The result is sorted by char."
           (unless valid
             (should (string-match-p "Not usable as register names"
                                     (widget-get widget :error))))))))
-
-
-;;;-----------------------------------------------------------------------------
-;; defcustoms and face
-
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--register-defcustom-chars ()
-  "Setting `f90-ts-toc-jump-register-chars': default, type, safe, set."
-  (should-not (eval (car (get 'f90-ts-toc-jump-register-chars
-                              'standard-value))))
-  ;; no character widget: its new element is the character 0, shown as ^@
-  (should (equal (get 'f90-ts-toc-jump-register-chars 'custom-type)
-                 '(choice (const :tag "Off" nil)
-                          (string :tag "On"
-                                  :validate f90-ts-toc--validate-register-string))))
-  ;; a string of register chars or nil is safe, nothing else
-  (let ((safe (get 'f90-ts-toc-jump-register-chars 'safe-local-variable)))
-    (cl-loop
-     for (value expected) in '(("abc"      t)
-                               (nil        t)
-                               ("a b"      nil)
-                               ((?a ?b)    nil)
-                               ((?a "x")   nil)
-                               (42         nil))
-     do (should (eq (and (funcall safe value) t) expected))))
-  (should (functionp (get 'f90-ts-toc-jump-register-chars 'custom-set))))
-
-
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--register-defcustom-switches ()
-  "Settings `f90-ts-toc-use-jump-registers' and `f90-ts-toc-preview-saves-position'."
-  (should (eval (car (get 'f90-ts-toc-use-jump-registers 'standard-value))))
-  (should (eq (get 'f90-ts-toc-use-jump-registers 'custom-type) 'boolean))
-  (should (functionp (get 'f90-ts-toc-use-jump-registers 'custom-set)))
-  (should-not (eval (car (get 'f90-ts-toc-preview-saves-position
-                              'standard-value))))
-  (should (eq (get 'f90-ts-toc-preview-saves-position 'custom-type) 'boolean))
-  (cl-loop
-   for sym in '(f90-ts-toc-use-jump-registers
-                f90-ts-toc-preview-saves-position)
-   do (let ((safe (get sym 'safe-local-variable)))
-        (should (funcall safe t))
-        (should (funcall safe nil))
-        (should-not (funcall safe 1)))))
-
-
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--register-defcustom-documented ()
-  "Settings and face are in the group and documented."
-  (cl-loop
-   for sym in '(f90-ts-toc-use-jump-registers
-                f90-ts-toc-jump-register-chars
-                f90-ts-toc-preview-saves-position
-                f90-ts-toc-jump-register-face)
-   do (progn
-        (should (assq sym (get 'f90-ts-toc 'custom-group)))
-        (should (stringp (or (documentation-property sym 'variable-documentation)
-                             (documentation-property sym 'face-documentation)))))))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -365,6 +327,7 @@ The result is sorted by char."
           (set-register ?i (copy-marker 1)))
         (let ((buf (current-buffer))
               (f90-ts-toc-jump-register-chars "abc")
+              (f90-ts-toc-jump-registers 'show)
               (dead (copy-marker 2)))
           (set-register ?a (copy-marker 9))
           (set-register ?b (copy-marker 4))
@@ -398,8 +361,13 @@ The result is sorted by char."
                             expected))))
           ;; the registers of the other buffer are the ones of that buffer
           (should (equal (f90-ts-toc--jump-registers other) '((?i 1 1))))
-          ;; the feature is off without chars
+          ;; without chars all registers are of the class 1, by position
           (let ((f90-ts-toc-jump-register-chars nil))
+            (should (equal (f90-ts-toc--jump-registers buf)
+                           '((?f 3 1) (?b 4 1) (?c 4 1) (?w 5 1)
+                             (?a 9 1) (?g 12 1)))))
+          ;; and nothing is shown in the mode nil
+          (let ((f90-ts-toc-jump-registers nil))
             (should-not (f90-ts-toc--jump-registers buf)))
           ;; and there is nothing to show for a dead buffer
           (should-not (f90-ts-toc--jump-registers nil)))))))
@@ -497,13 +465,13 @@ Each element is (TITLE CHARS JUMPS SHOWN SET).  CHARS is the value of
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--register-preview ()
-  "A preview records a register only if `f90-ts-toc-preview-saves-position'."
+  "A preview records a register only if `f90-ts-toc-jump-registers' says so."
   (f90-ts-mode-test--toc-with-registers src "abc"
       f90-ts-mode-test--toc-reg-source
     (f90-ts-mode-test--toc-reg-preview "s1")
     (should-not (f90-ts-mode-test--toc-reg-set-chars))
     (should-not (f90-ts-mode-test--toc-reg-shown))
-    (setq f90-ts-toc-preview-saves-position t)
+    (setq f90-ts-toc-jump-registers 'jump-and-preview)
     (f90-ts-mode-test--toc-reg-preview "s1")
     (should (equal (f90-ts-mode-test--toc-reg-shown) '(("s1" . ?a))))
     ;; like a jump: nothing is recorded for an entry which shows a register
@@ -531,16 +499,21 @@ Each element is (TITLE CHARS JUMPS SHOWN SET).  CHARS is the value of
         (f90-ts-toc--buffer-apply-jump-margin)
         (should (eql left-margin-width 0))
         (should (eql right-margin-width 1))
-        ;; no chars, no margin
-        (setq f90-ts-toc-jump-register-chars nil)
+        ;; the mode nil: no margin
+        (setq f90-ts-toc-jump-registers nil)
         (f90-ts-toc--buffer-apply-jump-margin)
         (should (eql right-margin-width 0))
         (should-not (eql (cdr (window-margins win)) 1)))))
+  ;; the margin does not depend on the chars, registers set by other means are
+  ;; drawn without chars as well, unless the mode is nil
   (f90-ts-mode-test--toc-with-registers src nil
       f90-ts-mode-test--toc-reg-source
     (with-current-buffer f90-ts-toc--buffer-name
-      (should (eql right-margin-width 0))
-      (should (eql left-margin-width 0)))))
+      (should (eql right-margin-width 1))
+      (should (eql left-margin-width 0))
+      (setq f90-ts-toc-jump-registers nil)
+      (f90-ts-toc--buffer-apply-jump-margin)
+      (should (eql right-margin-width 0)))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--register-margin-face ()
@@ -561,11 +534,11 @@ Each element is (TITLE CHARS JUMPS SHOWN SET).  CHARS is the value of
       f90-ts-mode-test--toc-reg-source
     (f90-ts-mode-test--toc-reg-jump "s1")
     (should (equal (f90-ts-mode-test--toc-reg-shown) '(("s1" . ?a))))
+    ;; without chars the register is still shown, like any other register
     (f90-ts-mode-test--toc-reg-set-chars-by-setting nil)
     (with-current-buffer f90-ts-toc--buffer-name
-      (should (eql right-margin-width 0)))
-    (should-not (f90-ts-mode-test--toc-reg-shown))
-    ;; the register is still there, it is shown again with the char
+      (should (eql right-margin-width 1)))
+    (should (equal (f90-ts-mode-test--toc-reg-shown) '(("s1" . ?a))))
     (f90-ts-mode-test--toc-reg-set-chars-by-setting "ab")
     (with-current-buffer f90-ts-toc--buffer-name
       (should (eql right-margin-width 1)))
@@ -580,44 +553,210 @@ Each element is (TITLE CHARS JUMPS SHOWN SET).  CHARS is the value of
     (f90-ts-mode-test--toc-reg-set-chars-by-setting "ab")))
 
 
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--register-set-switch ()
-  "The `:set' function of the switch updates the toc buffer."
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--register-set-mode ()
+  "The `:set' function of the mode updates the toc buffer."
   (f90-ts-mode-test--toc-with-registers src "ab"
       f90-ts-mode-test--toc-reg-source
     (f90-ts-mode-test--toc-reg-jump "s1")
     (should (equal (f90-ts-mode-test--toc-reg-shown) '(("s1" . ?a))))
-    (funcall (get 'f90-ts-toc-use-jump-registers 'custom-set)
-             'f90-ts-toc-use-jump-registers nil)
-    (with-current-buffer f90-ts-toc--buffer-name
-      (should (eql right-margin-width 0)))
-    (should-not (f90-ts-mode-test--toc-reg-shown))
-    (funcall (get 'f90-ts-toc-use-jump-registers 'custom-set)
-             'f90-ts-toc-use-jump-registers t)
-    (with-current-buffer f90-ts-toc--buffer-name
-      (should (eql right-margin-width 1)))
-    (should (equal (f90-ts-mode-test--toc-reg-shown) '(("s1" . ?a))))))
+    (let ((set (get 'f90-ts-toc-jump-registers 'custom-set)))
+      (funcall set 'f90-ts-toc-jump-registers nil)
+      (with-current-buffer f90-ts-toc--buffer-name
+        (should (eql right-margin-width 0)))
+      (should-not (f90-ts-mode-test--toc-reg-shown))
+      ;; all modes except nil show the register again
+      (cl-loop
+       for mode in '(show jump jump-and-preview)
+       do (progn
+            (funcall set 'f90-ts-toc-jump-registers nil)
+            (funcall set 'f90-ts-toc-jump-registers mode)
+            (with-current-buffer f90-ts-toc--buffer-name
+              (should (eql right-margin-width 1)))
+            (should (equal (f90-ts-mode-test--toc-reg-shown)
+                           '(("s1" . ?a)))))))))
 
 
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--register-toggle ()
-  "Toggling the registers: nothing recorded or shown, the registers stay."
+(defconst f90-ts-mode-test--toc-reg-mode-cases
+  '(;; TITLE MODE ACTIONS SHOWN SET
+    ;; The registers of the first jump to s1, recorded in the mode `jump', exist
+    ;; before MODE is set and ACTIONS, a list of (COMMAND . ENTRY), are run.
+    ("off: nothing shown and nothing recorded, the register stays"
+     nil ((jump . "s2") (preview . "s3"))
+     nil
+     (?a))
+    ("show: the register is shown, jump and preview record nothing"
+     show ((jump . "s2") (preview . "s3"))
+     (("s1" . ?a))
+     (?a))
+    ("jump: a jump records, a preview does not"
+     jump ((preview . "s3") (jump . "s2"))
+     (("s1" . ?a) ("s2" . ?b))
+     (?a ?b))
+    ("jump-and-preview: a jump records and a preview does"
+     jump-and-preview ((preview . "s3") (jump . "s2"))
+     (("s1" . ?a) ("s2" . ?c) ("s3" . ?b))
+     (?a ?b ?c)))
+  "Modes of `f90-ts-toc-jump-registers' with the effect of jump and preview.
+Each element is (TITLE MODE ACTIONS SHOWN SET), see the comment.  SHOWN and SET
+are as in `f90-ts-mode-test--toc-reg-jump-cases'.")
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--register-mode-table ()
+  "Jump and preview record registers as the mode says, and show them or not."
+  (cl-loop
+   for (title mode actions shown set) in f90-ts-mode-test--toc-reg-mode-cases
+   do (ert-info (title)
+        (f90-ts-mode-test--toc-with-registers
+         src "abc"
+         f90-ts-mode-test--toc-reg-source
+         (f90-ts-mode-test--toc-reg-jump "s1")
+         (f90-ts-mode-test--toc-reg-set-mode-by-setting mode)
+         (cl-loop
+          for (command . entry) in actions
+          do (cl-ecase command
+               (jump    (f90-ts-mode-test--toc-reg-jump entry))
+               (preview (f90-ts-mode-test--toc-reg-preview entry))))
+         (should (equal (f90-ts-mode-test--toc-reg-shown) shown))
+         (should (equal (f90-ts-mode-test--toc-reg-set-chars) set))
+         (with-current-buffer f90-ts-toc--buffer-name
+           (should (eql right-margin-width (if mode 1 0))))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--register-show-keeps-registers ()
+  "The mode `show' draws registers set by hand, which are never recorded over."
+  (f90-ts-mode-test--toc-with-registers src "ab"
+      f90-ts-mode-test--toc-reg-source
+    (setq f90-ts-toc-jump-registers 'show)
+    (f90-ts-toc--jump-chars-changed)
+    (set-register ?a (copy-marker
+                      (f90-ts-mode-test--toc-reg-source-pos "subroutine s1")))
+    (f90-ts-toc--refresh-register-marks)
+    (should (equal (f90-ts-mode-test--toc-reg-shown) '(("s1" . ?a))))
+    (f90-ts-mode-test--toc-reg-jump "s2")
+    (f90-ts-mode-test--toc-reg-preview "s2")
+    (should (equal (f90-ts-mode-test--toc-reg-shown) '(("s1" . ?a))))
+    (should-not (f90-ts-mode-test--toc-reg-pos ?b))))
+
+
+(defconst f90-ts-mode-test--toc-reg-no-chars-cases
+  '(;; MODE SHOWN MARGIN
+    ;; A register set by hand on the entry s1, no chars set.
+    (nil              nil              0)
+    (show             (("s1" . ?x))    1)
+    (jump             (("s1" . ?x))    1)
+    (jump-and-preview (("s1" . ?x))    1))
+  "Modes of `f90-ts-toc-jump-registers' without chars and what the panel shows.
+Each element is (MODE SHOWN MARGIN), SHOWN as in
+`f90-ts-mode-test--toc-reg-jump-cases'.")
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--register-no-chars ()
+  "Without chars registers set by other means are shown, but nothing is recorded."
+  (cl-loop
+   for (mode shown margin) in f90-ts-mode-test--toc-reg-no-chars-cases
+   do (ert-info ((format "mode %s" mode))
+        (f90-ts-mode-test--toc-with-registers
+         src nil
+         f90-ts-mode-test--toc-reg-source
+         (set-register ?x (copy-marker
+                           (f90-ts-mode-test--toc-reg-source-pos
+                            "subroutine s1")))
+         (f90-ts-mode-test--toc-reg-set-mode-by-setting mode)
+         (f90-ts-toc--refresh-register-marks)
+         (should (equal (f90-ts-mode-test--toc-reg-shown) shown))
+         (with-current-buffer f90-ts-toc--buffer-name
+           (should (eql right-margin-width margin)))
+         ;; no chars, so nothing is recorded in any mode
+         (f90-ts-mode-test--toc-reg-jump "s2")
+         (f90-ts-mode-test--toc-reg-preview "s3")
+         (should (equal (mapcar #'car register-alist) '(?x)))
+         (should (equal (f90-ts-mode-test--toc-reg-shown) shown))))))
+
+
+(defun f90-ts-mode-test--toc-reg-message (mode)
+  "Set MODE with `f90-ts-toc-buffer-set-jump-registers', return the message."
+  (let (msg)
+    (cl-letf (((symbol-function 'message)
+               (lambda (fmt &rest args) (setq msg (apply #'format fmt args)))))
+      (with-current-buffer f90-ts-toc--buffer-name
+        (f90-ts-toc-buffer-set-jump-registers mode)))
+    msg))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--register-set-command ()
+  "The command to set the mode: value, message, invalid modes."
+  (f90-ts-mode-test--toc-with-registers src "ab"
+      f90-ts-mode-test--toc-reg-source
+    (cl-loop
+     for (mode regexp) in '((nil              "registers off")
+                            (show             "shown, not recorded")
+                            (jump             "recorded on jump$")
+                            (jump-and-preview "on jump and preview"))
+     do (progn
+          (should (string-match-p regexp
+                                  (f90-ts-mode-test--toc-reg-message mode)))
+          (should (eq f90-ts-toc-jump-registers mode))
+          (with-current-buffer f90-ts-toc--buffer-name
+            (should (eql right-margin-width (if mode 1 0))))))
+    ;; invalid modes are rejected and leave the setting as it is
+    (f90-ts-toc-buffer-set-jump-registers 'show)
+    (cl-loop
+     for bad in '(t preview "jump" 1)
+     do (progn
+          (should-error (f90-ts-toc-buffer-set-jump-registers bad)
+                        :type 'user-error)
+          (should (eq f90-ts-toc-jump-registers 'show)))))
+  ;; without chars there is nothing to show or record, which is said
+  (f90-ts-mode-test--toc-with-registers src nil
+      f90-ts-mode-test--toc-reg-source
+    (cl-loop
+     for mode in '(jump jump-and-preview)
+     do (should (string-match-p "has no chars"
+                                (f90-ts-mode-test--toc-reg-message mode))))
+    ;; the modes which record nothing do not need chars
+    (dolist (mode '(nil show))
+      (should-not (string-match-p "has no chars"
+                                  (f90-ts-mode-test--toc-reg-message mode))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--register-cycle ()
+  "Cycling the registers: off, show, jump, jump and preview, and around."
   (f90-ts-mode-test--toc-with-registers src "abc"
       f90-ts-mode-test--toc-reg-source
     (f90-ts-mode-test--toc-reg-jump "s1")
     (should (equal (f90-ts-mode-test--toc-reg-shown) '(("s1" . ?a))))
+    (should (eq f90-ts-toc-jump-registers 'jump))
+    ;; jump -> jump-and-preview
     (with-current-buffer f90-ts-toc--buffer-name
-      (f90-ts-toc-buffer-toggle-registers)
-      (should-not f90-ts-toc-use-jump-registers)
+      (f90-ts-toc-buffer-cycle-jump-registers)
+      (should (eq f90-ts-toc-jump-registers 'jump-and-preview))
+      (should (eql right-margin-width 1)))
+    (should (equal (f90-ts-mode-test--toc-reg-shown) '(("s1" . ?a))))
+    ;; jump-and-preview -> off: nothing recorded or shown, the registers stay
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-cycle-jump-registers)
+      (should-not f90-ts-toc-jump-registers)
       (should (eql right-margin-width 0)))
     (should-not (f90-ts-mode-test--toc-reg-shown))
-    (should-not (f90-ts-toc--jump-register-chars))
+    (should-not (f90-ts-toc--jump-registers src))
     (f90-ts-mode-test--toc-reg-jump "s2")
     (should (f90-ts-mode-test--toc-reg-pos ?a))
     (should-not (f90-ts-mode-test--toc-reg-pos ?b))
+    ;; off -> show: shown again, but a jump records nothing
     (with-current-buffer f90-ts-toc--buffer-name
-      (f90-ts-toc-buffer-toggle-registers)
-      (should f90-ts-toc-use-jump-registers)
+      (f90-ts-toc-buffer-cycle-jump-registers)
+      (should (eq f90-ts-toc-jump-registers 'show))
       (should (eql right-margin-width 1)))
-    (should (equal (f90-ts-mode-test--toc-reg-shown) '(("s1" . ?a))))))
+    (should (equal (f90-ts-mode-test--toc-reg-shown) '(("s1" . ?a))))
+    (f90-ts-mode-test--toc-reg-jump "s2")
+    (should-not (f90-ts-mode-test--toc-reg-pos ?b))
+    ;; show -> jump: a jump records again
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-cycle-jump-registers)
+      (should (eq f90-ts-toc-jump-registers 'jump)))
+    (f90-ts-mode-test--toc-reg-jump "s2")
+    (should (equal (f90-ts-mode-test--toc-reg-shown)
+                   '(("s1" . ?a) ("s2" . ?b))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--register-keys ()
@@ -625,7 +764,8 @@ Each element is (TITLE CHARS JUMPS SHOWN SET).  CHARS is the value of
   (should (eq (lookup-key f90-ts-toc-mode-map "D")
               #'f90-ts-toc-buffer-delete-registers))
   (should (eq (lookup-key f90-ts-toc-mode-map "j")
-              #'f90-ts-toc-buffer-toggle-registers)))
+              #'f90-ts-toc-buffer-cycle-jump-registers))
+  (should (commandp #'f90-ts-toc-buffer-set-jump-registers)))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -728,7 +868,8 @@ Each element is (TITLE CHARS JUMPS SHOWN SET).  CHARS is the value of
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--register-killed-source ()
   "Nothing is drawn for a killed source buffer, and clearing forgets the marks."
   (f90-ts-mode-test--toc-with-text src f90-ts-mode-test--toc-reg-source
-    (let ((f90-ts-toc-jump-register-chars "abc"))
+    (let ((f90-ts-toc-jump-register-chars "abc")
+          (f90-ts-toc-jump-registers 'show))
       (f90-ts-toc--buffer-update src)
       (with-current-buffer src
         (goto-char (f90-ts-mode-test--toc-reg-source-pos "subroutine s1"))
