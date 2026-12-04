@@ -494,16 +494,35 @@ functions of widgets do."
       widget)))
 
 
-(defcustom f90-ts-toc-use-jump-registers t
-  "If non-nil, the toc buffer records and shows registers.
-Registers are saved when jumping to entries, and the chars of the registers
-with a position in the source buffer are drawn in the right margin, see
-`f90-ts-toc-jump-register-chars', which also tells which chars are used.
-If nil, nothing is recorded, nothing is drawn and no margin is reserved, but
-the chars and all registers stay as they are.
-Toggle interactively with `f90-ts-toc-buffer-toggle-registers'."
-  :type 'boolean
-  :safe #'booleanp
+(defconst f90-ts-toc--jump-registers-modes '(nil show jump jump-and-preview)
+  "Values of `f90-ts-toc-jump-registers' in the order of cycling.")
+
+
+(defcustom f90-ts-toc-jump-registers 'jump
+  "Whether the toc buffer shows registers and when it records them.
+The chars of all registers with a position in the source buffer are drawn in
+the right margin, those of `f90-ts-toc-jump-register-chars' first.  Recording
+the jump history in these registers needs `f90-ts-toc-jump-register-chars',
+without chars nothing is recorded, whatever the mode is.
+The value is one of:
+ nil               Nothing is recorded, nothing is drawn and no margin is
+                   reserved, but the chars and all registers stay as they are.
+ `show'            Draw the existing registers, but never record any.
+ `jump'            Like `show', and register the entry when jumping to it
+                   with `f90-ts-toc-buffer-jump'.
+ `jump-and-preview'
+                   Like `jump', and `f90-ts-toc-buffer-preview' also
+                   registers the previewed entry.  This is handy when you scan
+                   the panel with \\[f90-ts-toc-buffer-preview] and want every
+                   previewed entry to be reachable afterwards via
+                   `jump-to-register'.  Previews of references are not
+                   recorded, only previews of entries shown in the toc buffer.
+Cycle interactively with `f90-ts-toc-buffer-cycle-jump-registers'."
+  :type '(choice (const :tag "Off" nil)
+                 (const :tag "Show registers only" show)
+                 (const :tag "Register on jump" jump)
+                 (const :tag "Register on jump and preview" jump-and-preview))
+  :safe (lambda (x) (memq x f90-ts-toc--jump-registers-modes))
   :set (lambda (sym val)
          (set-default sym val)
          (when (fboundp 'f90-ts-toc--jump-chars-changed)
@@ -512,8 +531,10 @@ Toggle interactively with `f90-ts-toc-buffer-toggle-registers'."
 
 
 (defcustom f90-ts-toc-jump-register-chars nil
-  "Register names for the toc jump history, as a string, or nil to disable.
+  "Register names for the toc jump history, as a string, or nil for none.
 Example: \"1234iop\" uses the registers 1, 2, 3, 4, i, o and p.
+Without names nothing is recorded, but `f90-ts-toc-jump-registers' still draws
+the registers set by other means.
 
 Each time `f90-ts-toc-buffer-jump' lands in the source buffer, the position
 is saved with `point-to-register' under the next char of the string, in
@@ -525,9 +546,9 @@ used for anything else.  Every char must satisfy `f90-ts-toc--register-char-p',
 which is graphic, one column wide and not a space.  Customize rejects other
 chars and duplicates are ignored.
 
-See also `f90-ts-toc-use-jump-registers'."
-  :type '(choice (const  :tag "Off" nil)
-                 (string :tag "On"
+See also `f90-ts-toc-jump-registers'."
+  :type '(choice (const  :tag "None" nil)
+                 (string :tag "Names"
                          :validate f90-ts-toc--validate-register-string))
   :safe (lambda (x)
           (or (null x)
@@ -537,18 +558,6 @@ See also `f90-ts-toc-use-jump-registers'."
          (set-default sym val)
          (when (fboundp 'f90-ts-toc--jump-chars-changed)
            (f90-ts-toc--jump-chars-changed)))
-  :group 'f90-ts-toc)
-
-
-(defcustom f90-ts-toc-preview-saves-position nil
-  "If non-nil, `f90-ts-toc-buffer-preview' also records the previewed entry.
-The position is saved into the jump history exactly like a jump, using the
-next char of `f90-ts-toc-jump-register-chars'.  This is handy when you scan
-the panel with \\[f90-ts-toc-buffer-preview] and want every previewed entry
-to be reachable afterwards via `jump-to-register'.  Reference previews are
-not recorded, only previews of entries shown in the toc buffer."
-  :type 'boolean
-  :safe #'booleanp
   :group 'f90-ts-toc)
 
 (provide 'f90-ts-toc-custom)

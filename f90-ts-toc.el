@@ -232,7 +232,7 @@ and `f90-ts-toc--stop'.")
   "C"                #'f90-ts-toc-buffer-comment-node-custom
   "w"                #'f90-ts-toc-buffer-narrow-node
   "D"                #'f90-ts-toc-buffer-delete-registers
-  "j"                #'f90-ts-toc-buffer-toggle-registers
+  "j"                #'f90-ts-toc-buffer-cycle-jump-registers
   "v"                #'f90-ts-toc-buffer-toggle-variables
   "i"                #'f90-ts-toc-buffer-toggle-interface-blocks
   "d"                #'f90-ts-toc-buffer-toggle-doc-comments
@@ -286,8 +286,17 @@ and `f90-ts-toc--stop'.")
      ["Cycle" f90-ts-toc-buffer-cycle-label-style])
     ["Show reference indicators" f90-ts-toc-buffer-toggle-refs-show
      :style toggle :selected f90-ts-toc-show-refs]
-    ["Record and show registers" f90-ts-toc-buffer-toggle-registers
-     :style toggle :selected f90-ts-toc-use-jump-registers]
+    ("Registers"
+     ["Off"                        (f90-ts-toc-buffer-set-jump-registers nil)
+      :style radio :selected (null f90-ts-toc-jump-registers)]
+     ["Show only"                  (f90-ts-toc-buffer-set-jump-registers 'show)
+      :style radio :selected (eq f90-ts-toc-jump-registers 'show)]
+     ["Record on jump"             (f90-ts-toc-buffer-set-jump-registers 'jump)
+      :style radio :selected (eq f90-ts-toc-jump-registers 'jump)]
+     ["Record on jump and preview" (f90-ts-toc-buffer-set-jump-registers 'jump-and-preview)
+      :style radio :selected (eq f90-ts-toc-jump-registers 'jump-and-preview)]
+     "---"
+     ["Cycle" f90-ts-toc-buffer-cycle-jump-registers])
     ["Show diagnostics" f90-ts-toc-buffer-toggle-diagnostics
      :style toggle :selected f90-ts-toc-show-diagnostics]
     ("Shorten long names"
@@ -402,8 +411,10 @@ The keys are the same as in `f90-ts-toc-mode-map'."
      f90-ts-toc-buffer-toggle-refs-show :transient t)
     ("j" (lambda ()
            (f90-ts-toc--transient-state
-            "Registers" f90-ts-toc-use-jump-registers))
-     f90-ts-toc-buffer-toggle-registers :transient t)
+            "Registers"
+            (and f90-ts-toc-jump-registers
+                 (symbol-name f90-ts-toc-jump-registers))))
+     f90-ts-toc-buffer-cycle-jump-registers :transient t)
     ("F" (lambda ()
            (f90-ts-toc--transient-state
             "Diagnostics" f90-ts-toc-show-diagnostics))

@@ -69,11 +69,10 @@ Comparing it with the current diagnostics tells whether the marks are stale, see
 The value of `f90-ts-toc-jump-register-chars' as a list of characters, with the
 ones not usable as register names dropped, see `f90-ts-toc--register-char-p',
 and duplicates removed (keeping the first occurrence).  A string or a list is
-accepted.  Return nil if the result is empty, which disables the feature, or
-if `f90-ts-toc-use-jump-registers' is nil.  All the rest of the feature,
-that is recording, drawing and the margin, depends on this function."
-  (when (and f90-ts-toc-use-jump-registers
-             (sequencep f90-ts-toc-jump-register-chars))
+accepted.  Return nil if the result is empty, then nothing can be recorded.
+This does not depend on `f90-ts-toc-jump-registers', which decides whether
+registers are recorded and drawn at all."
+  (when (sequencep f90-ts-toc-jump-register-chars)
     (cl-remove-duplicates
      (cl-remove-if-not #'f90-ts-toc--register-char-p
                        (append f90-ts-toc-jump-register-chars nil))
@@ -83,7 +82,7 @@ that is recording, drawing and the margin, depends on this function."
 (defun f90-ts-toc--jump-chars-changed ()
   "Update the toc buffer, if there is one, after the register settings changed.
 This is the `:set' function of `f90-ts-toc-jump-register-chars' and
-`f90-ts-toc-use-jump-registers'."
+`f90-ts-toc-jump-registers'."
   (when-let* ((toc (get-buffer f90-ts-toc--buffer-name)))
     (with-current-buffer toc
       (f90-ts-toc--buffer-apply-jump-margin)
@@ -202,27 +201,29 @@ Other values, such as text or numbers, are no positions."
 The elements are (CHAR POS CLASS).  Only registers with a marker are taken,
 see `f90-ts-toc--register-marker', the others are not positions.  CLASS is 0
 for a char of `f90-ts-toc-jump-register-chars' and 1 for any other register.
+Without chars all registers have the class 1.
 The list is sorted by class, then position, then char, so the first element in
-a range is the one to show.  Return nil if the feature is disabled or BUFFER
-is not live.  The registers are global, so this is the same whichever buffer
-is current."
-  (when-let* ((chars (f90-ts-toc--jump-register-chars))
-              ((buffer-live-p buffer)))
-    (sort (cl-loop
-           for (char . val) in register-alist
-           for marker = (f90-ts-toc--register-marker val)
-           when (and (characterp char)
-                     marker
-                     (eq (marker-buffer marker) buffer))
-           collect (list char (marker-position marker)
-                         (if (memq char chars) 0 1)))
-          ;; TODO: put into helper function
-          (lambda (a b)
-            (or (< (nth 2 a) (nth 2 b))
-                (and (= (nth 2 a) (nth 2 b))
-                     (or (< (nth 1 a) (nth 1 b))
-                         (and (= (nth 1 a) (nth 1 b))
-                              (< (car a) (car b))))))))))
+a range is the one to show.  Return nil if `f90-ts-toc-jump-registers' is nil
+or BUFFER is not live.  The registers are global, so this is the same whichever
+buffer is current."
+  (when (and f90-ts-toc-jump-registers
+             (buffer-live-p buffer))
+    (let ((chars (f90-ts-toc--jump-register-chars)))
+      (sort (cl-loop
+             for (char . val) in register-alist
+             for marker = (f90-ts-toc--register-marker val)
+             when (and (characterp char)
+                       marker
+                       (eq (marker-buffer marker) buffer))
+             collect (list char (marker-position marker)
+                           (if (memq char chars) 0 1)))
+            ;; TODO: put into helper function
+            (lambda (a b)
+              (or (< (nth 2 a) (nth 2 b))
+                  (and (= (nth 2 a) (nth 2 b))
+                       (or (< (nth 1 a) (nth 1 b))
+                           (and (= (nth 1 a) (nth 1 b))
+                                (< (car a) (car b)))))))))))
 
 
 (defun f90-ts-toc--register-in-ranges (registers ranges)
@@ -258,8 +259,10 @@ and the register is overwritten.  If RANGES already contain a register, for
 example of the entry itself or one set by hand, nothing happens: no new
 register is consumed, since the entry already shows its char, see
 `f90-ts-toc--buffer-update-jump-history-marks'.  Do nothing when the feature
-is disabled."
-  (when-let* ((chars  (f90-ts-toc--jump-register-chars))
+does not record, see `f90-ts-toc-jump-registers', or there are no chars."
+  (when-let* (((memq f90-ts-toc-jump-registers
+                    '(jump jump-and-preview)))
+              (chars  (f90-ts-toc--jump-register-chars))
               (mbuf   (marker-buffer marker))
               (ranges (or ranges
                           (list (cons (marker-position marker)
@@ -278,8 +281,8 @@ is disabled."
 
 
 (defun f90-ts-toc--buffer-apply-jump-margin ()
-  "Set the right margin of the toc buffer to fit the jump-history chars.
-When `f90-ts-toc-jump-register-chars' is non-nil, reserve one column in the
+  "Set the right margin of the toc buffer to fit the register chars.
+When `f90-ts-toc-jump-registers' is non-nil, reserve one column in the
 right margin for the chars drawn by
 `f90-ts-toc--buffer-update-jump-history-marks'; otherwise use no margin.  The
 left margin is always cleared: a leftover left margin (for example left over
@@ -287,10 +290,10 @@ from an earlier version that used the left margin) would shift the entry text
 right and strand the chars on the left, so it must be reset to zero here
 rather than echoed back.  Since `window-body-width' excludes the margin,
 reserving the right column also shortens the available text width of every
-line by one while any chars are set.  Windows already showing the buffer are
+line by one while registers are shown.  Windows already showing the buffer are
 updated with `set-window-margins' so the change is visible at once.  Must be
 called with the toc buffer as current buffer."
-  (let ((want (if (f90-ts-toc--jump-register-chars) 1 0)))
+  (let ((want (if f90-ts-toc-jump-registers 1 0)))
     (unless (and (eql left-margin-width 0)
                  (eql right-margin-width want))
       (setq-local left-margin-width  0
@@ -468,8 +471,8 @@ lines below it, see `f90-ts-toc--own-ranges'.  A register of
 line shows the first one in the source buffer, and for the same position the
 smallest char in ascii order, see `f90-ts-toc--jump-registers'.
 The chars have the face `f90-ts-toc-jump-register-face'.  Existing marks are
-removed first.  Nothing is drawn while the feature is disabled.  Must be
-called with the toc buffer as current buffer."
+removed first.  Nothing is drawn while `f90-ts-toc-jump-registers' is nil.
+Must be called with the toc buffer as current buffer."
   (remove-overlays (point-min) (point-max) 'f90-ts-toc-jump-history t)
   (let ((registers (f90-ts-toc--jump-registers f90-ts-toc--buffer-source)))
     (setq f90-ts-toc--buffer-drawn-registers registers)
