@@ -52,6 +52,7 @@
 ;; auxiliary stuff
 (require 'f90-ts-auxiliary)
 
+
 ;;;-----------------------------------------------------------------------------
 ;;; Xref backend
 
@@ -65,6 +66,8 @@
    (interface_statement (name) @def)
    (interface_statement (operator (operator_name) @def))
    (interface_statement (assignment \"=\" @def))
+   (binding_name (operator (operator_name) @def))
+   (binding_name (assignment \"=\" @def))
    (derived_type_definition (derived_type_statement (type_name) @def))
    (preproc_def name: (identifier) @def)
    (preproc_function_def name: (identifier) @def)"
@@ -77,6 +80,7 @@ and binds the relevant node to the capture name @def.
 The resulting captures are consumed by
 `f90-ts--xref-find-definitions' to locate definition positions.")
 
+
 (defconst f90-ts--xref-ref-query
   "[(identifier)
     (name)
@@ -86,11 +90,39 @@ The resulting captures are consumed by
     (operator_name)
     (user_defined_operator)
     (procedure_interface)
-   ] @ref"
+   ] @ref
+   (assignment_statement \"=\" @ref)
+   (assignment \"=\" @ref)
+   (logical_expression operator: _ @ref)
+   (math_expression operator: _ @ref)
+   (relational_expression operator: _ @ref)
+   (concatenation_expression operator: _ @ref)
+   (unary_expression operator: _ @ref)"
   "Query for xref for finding references of symbols captured by @ref.
 
 The query is very general and might find incorrect references.  There is
-also no consideration for the scope of a symbol.")
+also no consideration for the scope of a symbol.
+
+Intrinsic operators (+, ==, //, ...) and the assignment \"=\" are anonymous
+nodes in expressions and statements, hence they need their own patterns.
+Some of these patterns overlap with the generic clause above (for example
+user defined operators), so captured nodes must be deduplicated.")
+
+
+(defun f90-ts--xref-matching-nodes (query identifier)
+  "Return nodes captured by QUERY whose text equals IDENTIFIER.
+The comparison is case-insensitive.  Nodes captured more than once (by
+overlapping patterns) are returned only once, in buffer order."
+  (let ((id-lowcase (downcase identifier)))
+    (cl-delete-duplicates
+     (cl-loop
+      for node in (treesit-query-capture (treesit-buffer-root-node)
+                                         query nil nil t)
+      when (string= (downcase (treesit-node-text node t)) id-lowcase)
+      collect node)
+     :test #'treesit-node-eq
+     :from-end t)))
+
 
 (defun f90-ts--xref-find-definitions (identifier)
   "Find all definitions of IDENTIFIER in the current buffer.
@@ -107,15 +139,8 @@ This function:
 
 Return a list of xref-item instances suitable for consumption by
 `xref-backend-definitions'."
-  (let* ((id-lowcase (downcase identifier))
-         (scope (treesit-buffer-root-node))
-         (id-nodes (treesit-query-capture scope
-                                          f90-ts--xref-def-query
-                                          nil nil t)))
-    (cl-loop
-     for node in id-nodes
-     when (string= (downcase (treesit-node-text node t)) id-lowcase)
-     collect (f90-ts--xref-make-item node))))
+  (mapcar #'f90-ts--xref-make-item
+          (f90-ts--xref-matching-nodes f90-ts--xref-def-query identifier)))
 
 
 (defun f90-ts--xref-find-references (identifier)
@@ -133,15 +158,8 @@ for scope, shadowing, or semantic resolution.
 
 Return a list of xref-item instances suitable for
 `xref-backend-references'."
-  (let* ((id-lowcase (downcase identifier))
-         (scope (treesit-buffer-root-node))
-         (id-nodes (treesit-query-capture scope
-                                          f90-ts--xref-ref-query
-                                          nil nil t)))
-    (cl-loop
-     for node in id-nodes
-     when (string= (downcase (treesit-node-text node t)) id-lowcase)
-     collect (f90-ts--xref-make-item node))))
+  (mapcar #'f90-ts--xref-make-item
+          (f90-ts--xref-matching-nodes f90-ts--xref-ref-query identifier)))
 
 
 (defun f90-ts--xref-make-item (node)
@@ -165,6 +183,38 @@ search results."
      (xref-make-buffer-location (current-buffer) start))))
 
 
+(defun f90-ts--xref-operator-at-point ()
+  "Return the operator or assignment node at point, or nil.
+
+Operators are not symbols in the sense of `thing-at-point': for \".plus.\" it
+yields \"plus\" and for + nothing, while the syntax tree nodes have the text
+\".plus.\" and \"+\".  Handled are operator names in interface and generic
+statements, user defined operators in expressions, intrinsic operators in
+expressions (anonymous nodes in field operator) and the = of assignments."
+  (when-let* ((node (treesit-node-at (point))))
+    (let ((parent (treesit-node-parent node)))
+      (cond
+       ((member (treesit-node-type node)
+                '("operator_name" "user_defined_operator"))
+        node)
+       ;; anonymous tokens (the dots) inside a user defined operator
+       ((and parent
+             (member (treesit-node-type parent)
+                     '("operator_name" "user_defined_operator")))
+        parent)
+       ;; intrinsic operator in an expression
+       ((and parent
+             (member (treesit-node-type parent) f90-ts--node-op-expr-types)
+             (equal (treesit-node-field-name node) "operator"))
+        node)
+       ;; = of an assignment statement or of assignment(=)
+       ((and parent
+             (equal (treesit-node-type node) "=")
+             (member (treesit-node-type parent)
+                     '("assignment_statement" "assignment")))
+        node)))))
+
+
 (cl-defmethod xref-backend-identifier-at-point ((_backend (eql f90-ts)))
   "Return the identifier at point for the f90-ts backend.
 
@@ -172,9 +222,13 @@ This method is invoked by xref to determine the default symbol
 under the cursor when performing operations like
 `xref-find-definitions'.
 
-It uses `thing-at-point' with the symbol type and returns the
-result as a string, or nil if no symbol is found."
-  (thing-at-point 'symbol t))
+On operators and on the = of assignments the text of the corresponding
+syntax node is returned, for example \".plus.\" or \"+\".  Otherwise it uses
+`thing-at-point' with the symbol type and returns the result as a string,
+or nil if no symbol is found."
+  (if-let* ((op (f90-ts--xref-operator-at-point)))
+      (treesit-node-text op t)
+    (thing-at-point 'symbol t)))
 
 
 (cl-defmethod xref-backend-identifier-completion-table ((_backend (eql f90-ts)))
@@ -183,17 +237,16 @@ result as a string, or nil if no symbol is found."
 This method provides candidates for identifier completion in xref commands.
 It collects all identifier nodes from the tree-sitter syntax tree and returns
 their textual representations.
-Currently only named nodes with type \"identifier\" are captured.
-
-Duplicates are not explicitly removed, so callers may wish to handle
-deduplication if necessary."
+Identifiers and operator names (like + or .plus.) are captured.  Duplicate
+names are removed."
   (let ((id-nodes (treesit-query-capture
                    (treesit-buffer-root-node)
-                   '((identifier) @id)
+                   '([(identifier) (operator_name) (user_defined_operator)] @id)
                    nil nil t)))
-    (cl-loop
-     for node in id-nodes
-     collect (treesit-node-text node t))))
+    (delete-dups
+     (cl-loop
+      for node in id-nodes
+      collect (treesit-node-text node t)))))
 
 
 (cl-defmethod xref-backend-definitions ((_backend (eql f90-ts)) identifier)

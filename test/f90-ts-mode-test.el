@@ -933,26 +933,52 @@ LINE-ASSERT is the line number of the assertion."
                           sym line-assert sorted-expected actual-lines))))))
 
 
+(defun f90-ts-mode-test--xref-check-point-identifier (sym line-assert)
+  "Check that the xref identifier at point is SYM.
+LINE-ASSERT is the line number of the assertion.
+
+Only used for operators and assignment, where `thing-at-point' does not
+return the operator text and a dedicated lookup is needed."
+  (let ((actual (xref-backend-identifier-at-point (xref-find-backend))))
+    (unless (and (stringp actual)
+                 (string= (downcase actual) (downcase sym)))
+      (ert-fail (format "Identifier at point mismatch for '%s' at line %d: found %S"
+                        sym line-assert actual)))))
+
+
 (defun f90-ts-mode-test--xref-check-assertion (assertion)
   "Check parsed ASSERTION.
 ASSERTION is a 5-tuple (TYPE SYM EXPECTED-LINES TARGET-POS LINE-ASSERT)
-derived from !@def and !@ref statements."
+derived from !@def and !@ref statements.
+
+The symbol is searched on the code line.  Symbols which are not identifiers
+\(user defined operators like .someop., intrinsic operators like + or ==,
+and the assignment =) additionally check the xref identifier at point."
   (cl-destructuring-bind (type sym _ target-pos line-assert) assertion
     (save-excursion
       (goto-char target-pos)
-      (let ((regexp (cond
-                     ;; take .someop. symbols into account
-                     ((string-match-p "\\." sym) (regexp-quote sym))
-                     ;; take assignment into account, only looking for assignment(=)
-                     ((string= "=" sym) "(\\s-*=\\s-*)")
-                     ;; take overloaded operator into account, only looking for operator(+) and similar
-                     ((string-match-p "^\\Sw" sym) (concat "(\\s-*" (regexp-quote sym) "\\s-*)"))
-                     ;; standard identifier starting with a letter
-                     (t (concat "\\_<" (regexp-quote sym) "\\_>")))))
+      (let* ((user-op (string-match-p "\\." sym))
+             (word-like (and (not user-op)
+                             (string-match-p "\\`\\w" sym)))
+             (regexp (cond
+                      ;; take .someop. symbols into account
+                      (user-op (regexp-quote sym))
+                      ;; standard identifier starting with a letter
+                      (word-like (concat "\\_<" (regexp-quote sym) "\\_>"))
+                      ;; intrinsic operators and assignment: either as in
+                      ;; operator(+) and assignment(=), or standalone
+                      ;; surrounded by blanks as in expressions: a + b
+                      (t (concat "\\(?:(\\s-*" (regexp-quote sym) "\\s-*)"
+                                 "\\|\\s-" (regexp-quote sym) "\\s-\\)")))))
         (if (not (re-search-forward regexp (line-end-position) t))
             (ert-fail (format "Symbol '%s' not found on code line %d from assertion at line %d"
                               sym (line-number-at-pos) line-assert))
-          (backward-char 1)
+          ;; move point to the start of the symbol
+          (goto-char (match-beginning 0))
+          (unless word-like
+            (search-forward sym (line-end-position))
+            (goto-char (match-beginning 0))
+            (f90-ts-mode-test--xref-check-point-identifier sym line-assert))
           (pcase type
             ('def (f90-ts-mode-test--xref-verify-def assertion))
             ('ref (f90-ts-mode-test--xref-verify-ref assertion))))))))
@@ -1305,7 +1331,8 @@ Point is placed after the first \"[...]\" replacement."
  "f90-ts-mode-test"
  '("xref_misc.f90"
    "xref_interface.f90"
-   "xref_type.f90"))
+   "xref_type.f90"
+   "xref_operator.f90"))
 
 
 ;; complex indentation tests
