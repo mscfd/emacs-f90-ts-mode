@@ -23,8 +23,11 @@
 
 ;;; Commentary:
 
-;; Group, faces and user options of the toc panel.  The `:set' functions of
-;; some options call into the indicator and reference code if that is loaded.
+;; Group, faces and user options of the toc panel.  The options are split
+;; into the subgroups `f90-ts-toc-display', `f90-ts-toc-references',
+;; `f90-ts-toc-registers' and `f90-ts-toc-faces', all
+;; below `f90-ts-toc'.  The `:set' functions of some options call into
+;; the indicator and reference code if that is loaded.
 ;;
 ;; Part of the f90-ts toc panel, see `f90-ts-toc.el'.
 
@@ -32,8 +35,8 @@
 
 (require 'cl-lib)
 
-;; Back references to files later in the load order.  These are only used
-;; at run time, after everything is loaded.
+;; back references to files later in the load order, these are only used
+;; at run time, after everything is loaded
 (declare-function f90-ts-toc--project-description "f90-ts-toc-core")
 (declare-function f90-ts-toc--diagnostics-changed "f90-ts-toc-indicators")
 (declare-function f90-ts-toc--jump-chars-changed "f90-ts-toc-indicators")
@@ -47,74 +50,100 @@ This is optionally provided by `f90-ts-mode'."
   :group  'f90-ts)
 
 
+(defgroup f90-ts-toc-display nil
+  "Layout and appearance of the toc buffer."
+  :prefix "f90-ts-toc-"
+  :group  'f90-ts-toc)
+
+
+(defgroup f90-ts-toc-references nil
+  "References of toc entries, fetched via xref, and their projects."
+  :prefix "f90-ts-toc-"
+  :group  'f90-ts-toc)
+
+
+(defgroup f90-ts-toc-registers nil
+  "Jump history of the toc buffer in registers."
+  :prefix "f90-ts-toc-"
+  :group  'f90-ts-toc)
+
+
+(defgroup f90-ts-toc-faces nil
+  "Faces of the toc buffer."
+  :prefix "f90-ts-toc-"
+  :group  'f90-ts-toc)
+
+
+;; Faces
+
 (defface f90-ts-toc-procedure-face
   '((t :inherit font-lock-function-name-face :weight bold))
   "Face for procedure-like entries in toc buffer."
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces)
 
 
 (defface f90-ts-toc-type-face
   '((t :inherit font-lock-type-face :weight bold))
   "Face for type entries in toc buffer."
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces)
 
 
 (defface f90-ts-toc-module-face
   '((t :inherit font-lock-function-name-face :weight bold))
   "Face for module-like entries in toc buffer."
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces)
 
 
 (defface f90-ts-toc-variable-face
   '((t :inherit default))
   "Face for variable and other single statement entries in toc buffer."
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces)
 
 
 (defface f90-ts-toc-separator-face
   '((t :inherit shadow))
   "Face for the separator in toc buffer."
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces)
 
 
 (defface f90-ts-toc-header-face
   '((t :inherit font-lock-keyword-face :weight bold))
   "Face for the name of the source buffer in the header of the toc buffer.
 The line below it uses `f90-ts-toc-separator-face'."
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces)
 
 
 (defface f90-ts-toc-dimmed-face
   '((t :inherit shadow))
   "Face for entries outside the narrowed region of the source buffer.
 It is applied on top of the faces of the entries by overlays."
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces)
 
 
 (defface f90-ts-toc-filter-dimmed-face
   '((t :inherit f90-ts-toc-dimmed-face))
   "Face for entries not matching the filter if they are shown dimmed.
 See `f90-ts-toc-filter-dim'.  It is applied on top of the faces of the entries."
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces)
 
 
 (defface f90-ts-toc-filter-face
   '((t :inherit warning))
   "Face for the filter string in the filter line of the toc buffer.
 It is only used if there is a filter, so that an active filter is easy to see."
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces)
 
 
 (defface f90-ts-toc-filter-invalid-face
   '((t :inherit error :underline (:style wave)))
   "Face for a filter string which is not a valid regexp."
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces)
 
 
 (defface f90-ts-toc-match-face
   '((t :inherit match))
   "Face for the part of an entry name matching the filter in the toc buffer."
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces)
 
 
 (defface f90-ts-toc-position-face
@@ -123,7 +152,7 @@ It is only used if there is a filter, so that an active filter is easy to see."
 It is applied by an overlay to the line of the entry which belongs to point in
 the source buffer, if the filter shows that entry.  Otherwise the position is
 marked by `f90-ts-toc-position-between-face'."
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces)
 
 
 (defface f90-ts-toc-position-between-face
@@ -139,7 +168,7 @@ that entry are expanded, the last of its reference lines is marked, as they are
 shown below the entry.  If there is no entry above, the last line of the
 header is marked.  The underline is a double line,
 or a wave in Emacs before 30, which has no double line."
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces)
 
 
 (defface f90-ts-toc-ref-face
@@ -148,41 +177,22 @@ or a wave in Emacs before 30, which has no double line."
 Reference lines are shown below an expanded entry, see `f90-ts-toc-show-refs'.
 The faces `f90-ts-toc-ref-internal-face' and `f90-ts-toc-ref-external-face'
 inherit from it."
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces
+  :group 'f90-ts-toc-references)
 
 
 (defface f90-ts-toc-ref-internal-face
   '((t :inherit f90-ts-toc-ref-face))
   "Face for reference lines in the source buffer of the toc buffer."
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces
+  :group 'f90-ts-toc-references)
 
 
 (defface f90-ts-toc-ref-external-face
   '((t :inherit f90-ts-toc-ref-face :slant italic))
   "Face for reference lines in other files than the source of the toc buffer."
-  :group 'f90-ts-toc)
-
-
-(defcustom f90-ts-toc-indent 1
-  "Number of columns the toc buffer indents each level of the tree.
-It applies to entries and to their reference lines.  The panel picks up a new
-value the next time it is rendered, for example by refreshing it."
-  :type  'natnum
-  :group 'f90-ts-toc)
-
-
-(defcustom f90-ts-toc-ref-internal-prefix "\u2192"
-  "Prefix of reference lines in the source buffer of the toc buffer.
-It is followed by the name of the enclosing entry."
-  :type  'string
-  :group 'f90-ts-toc)
-
-
-(defcustom f90-ts-toc-ref-external-prefix "\u21b3"
-  "Prefix of reference lines in other files than the source of the toc buffer.
-It is followed by the file name and line number."
-  :type  'string
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces
+  :group 'f90-ts-toc-references)
 
 
 (defface f90-ts-toc-busy-face
@@ -190,48 +200,30 @@ It is followed by the file name and line number."
   "Face for the star after the source buffer name in the header of the toc buffer.
 The star is shown while expanded references are being refetched lazily, see
 `f90-ts-toc--buffer-show-busy', signalling that the TOC is still busy."
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces
+  :group 'f90-ts-toc-references)
 
 
 (defface f90-ts-toc-indicator-face
   '((t :inherit shadow))
   "Face for the reference indicator appended to an entry in the toc buffer.
 The indicator is the trailing expansion glyph with the cached reference count."
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces
+  :group 'f90-ts-toc-references)
 
 
 (defface f90-ts-toc-diagnostic-error-face
   '((t :inherit error :weight bold))
   "Face for error marks in the TOC left fringe.
 Used if `flymake-error-bitmap' does not name a face."
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces)
 
 
 (defface f90-ts-toc-diagnostic-warning-face
   '((t :inherit warning :weight bold))
   "Face for warning marks in the TOC left fringe.
 Used if `flymake-warning-bitmap' does not name a face."
-  :group 'f90-ts-toc)
-
-
-(defcustom f90-ts-toc-show-diagnostics t
-  "Whether to show Flymake errors and warnings in the TOC left fringe.
-An entry is marked if a diagnostic overlaps its source span, so a parent entry
-is marked as well if there is a diagnostic in one of its children.  Errors take
-precedence over warnings, notes are ignored.  The marks are the bitmaps of
-Flymake, see `flymake-error-bitmap' and `flymake-warning-bitmap', drawn in the
-left fringe, so they need a graphical display with a left fringe.  This works
-with any Flymake backend, including Eglot's LSP integration.  Flymake has no
-hook for new diagnostics, so the panel picks them up with the idle timer,
-see `f90-ts-toc-buffer-idle-delay'.
-Toggle interactively with `f90-ts-toc-buffer-toggle-diagnostics'."
-  :type 'boolean
-  :safe #'booleanp
-  :set (lambda (sym val)
-         (set-default sym val)
-         (when (fboundp 'f90-ts-toc--diagnostics-changed)
-           (f90-ts-toc--diagnostics-changed)))
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces)
 
 
 (defface f90-ts-toc-jump-register-face
@@ -244,33 +236,28 @@ The chars are shown in the right margin since Emacs can only draw arbitrary
 characters there, not in the strict fringe which takes bitmap symbols only.
 When the feature is on, one column is reserved in the right margin, which
 shortens the available text width of every line by one."
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-faces
+  :group 'f90-ts-toc-registers)
 
 
-(defcustom f90-ts-toc-contains-label "---contains---"
-  "Label of the separator shown in the toc buffer.
-It separates the entries before and after the separator keyword of a
-structure (in Fortran there is a `contains' statement), if there are entries
-after it.  If nil, no separator is shown."
-  :type '(choice (const :tag "No separator" nil) string)
-  :safe (lambda (x) (or (null x) (stringp x)))
-  :group 'f90-ts-toc)
+;; Display
 
 
-(defcustom f90-ts-toc-buffer-auto-sync t
-  "If non-nil the point in the toc buffer follows point in the source buffer."
-  :type 'boolean
-  :safe  #'booleanp
-  :group 'f90-ts-toc)
+(defcustom f90-ts-toc-indent 1
+  "Number of columns the toc buffer indents each level of the tree.
+It applies to entries and to their reference lines.  The panel picks up a new
+value the next time it is rendered, for example by refreshing it."
+  :type  'natnum
+  :group 'f90-ts-toc-display)
 
 
-(defcustom f90-ts-toc-buffer-idle-delay 0.5
-  "Seconds of idle time before the toc buffer follows the selected window.
-This covers switching to another source buffer, refreshing after edits and
-syncing point.  A change takes effect when the panel is (re)opened."
-  :type 'number
-  :safe (lambda (x) (and (numberp x) (> x 0)))
-  :group 'f90-ts-toc)
+(defcustom f90-ts-toc-buffer-width 40
+  "Width of toc buffer."
+  :type 'integer
+  :safe (lambda (x)
+          (and (integerp x)
+               (> x 0)))
+  :group 'f90-ts-toc-display)
 
 
 (defcustom f90-ts-toc-buffer-side 'left
@@ -280,8 +267,43 @@ visible panel.  Changing this option only takes effect when the panel is
 opened again."
   :type '(choice (const :tag "Left" left)
                  (const :tag "Right" right))
-  :safe (lambda (x) (memq x '(left right)))
-  :group 'f90-ts-toc)
+  :safe (lambda (x)
+          (memq x '(left right)))
+  :group 'f90-ts-toc-display)
+
+
+(defcustom f90-ts-toc-contains-label "---contains---"
+  "Label of the separator shown in the toc buffer.
+It separates the entries before and after the separator keyword of a
+structure (in Fortran there is a `contains' statement), if there are entries
+after it.  If nil, no separator is shown."
+  :type '(choice (const :tag "No separator" nil) string)
+  :safe (lambda (x)
+          (or (null x)
+              (stringp x)))
+  :group 'f90-ts-toc-display)
+
+
+(defconst f90-ts-toc--label-styles '(full short symbol)
+  "Values of `f90-ts-toc-label-style' in the order of cycling.")
+
+
+(defcustom f90-ts-toc-label-style 'short
+  "How the kind of an entry is shown in the toc buffer.
+With `full', the long label of the kind, for example \"subroutine: foo\".  With
+`short', the short label of the kind, for example \"sub: foo\".  With `symbol',
+a symbol character followed by one space, for example \"⚙ foo\".  This is the
+narrowest style.  A kind without symbol is shown abbreviated, and a kind
+without short label in full.
+The short labels and symbols are provided by the language backend and are
+customized there, for Fortran see `f90-ts-toc-fortran-labels'.
+Cycle interactively with `f90-ts-toc-buffer-cycle-label-style'."
+  :type '(choice (const :tag "Full labels" full)
+                 (const :tag "Short labels" short)
+                 (const :tag "Symbols" symbol))
+  :safe (lambda (x)
+          (memq x f90-ts-toc--label-styles))
+  :group 'f90-ts-toc-display)
 
 
 (defconst f90-ts-toc--shortening-modes '(truncate left right)
@@ -301,7 +323,7 @@ Cycle interactively with `f90-ts-toc-buffer-cycle-shortening'."
                  (const :tag "Shorten name from the right" right))
   :safe (lambda (x)
           (memq x f90-ts-toc--shortening-modes))
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-display)
 
 
 (defcustom f90-ts-toc-ellipsis "…"
@@ -321,14 +343,26 @@ like `*' if your font lacks the Unicode ones."
   :safe (lambda (x)
           (and (stringp x)
                (= (length x) 1)))
+  :group 'f90-ts-toc-display)
+
+
+;; Behavior
+
+
+(defcustom f90-ts-toc-buffer-auto-sync t
+  "If non-nil the point in the toc buffer follows point in the source buffer."
+  :type 'boolean
+  :safe  #'booleanp
   :group 'f90-ts-toc)
 
 
-(defcustom f90-ts-toc-buffer-width 40
-  "Width of toc buffer."
-  :type 'integer
+(defcustom f90-ts-toc-buffer-idle-delay 0.5
+  "Seconds of idle time before the toc buffer follows the selected window.
+This covers switching to another source buffer, refreshing after edits and
+syncing point.  A change takes effect when the panel is (re)opened."
+  :type 'number
   :safe (lambda (x)
-          (and (integerp x)
+          (and (numberp x)
                (> x 0)))
   :group 'f90-ts-toc)
 
@@ -371,26 +405,27 @@ Entries whose name does not match the filter are shown with
   :group 'f90-ts-toc)
 
 
-(defconst f90-ts-toc--label-styles '(full short symbol)
-  "Values of `f90-ts-toc-label-style' in the order of cycling.")
-
-
-(defcustom f90-ts-toc-label-style 'short
-  "How the kind of an entry is shown in the toc buffer.
-With `full', the long label of the kind, for example \"subroutine: foo\".  With
-`short', the short label of the kind, for example \"sub: foo\".  With `symbol',
-a symbol character followed by one space, for example \"⚙ foo\".  This is the
-narrowest style.  A kind without symbol is shown abbreviated, and a kind
-without short label in full.
-The short labels and symbols are provided by the language backend and are
-customized there, for Fortran see `f90-ts-toc-fortran-labels'.
-Cycle interactively with `f90-ts-toc-buffer-cycle-label-style'."
-  :type '(choice (const :tag "Full labels" full)
-                 (const :tag "Short labels" short)
-                 (const :tag "Symbols" symbol))
-  :safe (lambda (x)
-          (memq x f90-ts-toc--label-styles))
+(defcustom f90-ts-toc-show-diagnostics t
+  "Whether to show Flymake errors and warnings in the TOC left fringe.
+An entry is marked if a diagnostic overlaps its source span, so a parent entry
+is marked as well if there is a diagnostic in one of its children.  Errors take
+precedence over warnings, notes are ignored.  The marks are the bitmaps of
+Flymake, see `flymake-error-bitmap' and `flymake-warning-bitmap', drawn in the
+left fringe, so they need a graphical display with a left fringe.  This works
+with any Flymake backend, including Eglot's LSP integration.  Flymake has no
+hook for new diagnostics, so the panel picks them up with the idle timer,
+see `f90-ts-toc-buffer-idle-delay'.
+Toggle interactively with `f90-ts-toc-buffer-toggle-diagnostics'."
+  :type 'boolean
+  :safe #'booleanp
+  :set (lambda (sym val)
+         (set-default sym val)
+         (when (fboundp 'f90-ts-toc--diagnostics-changed)
+           (f90-ts-toc--diagnostics-changed)))
   :group 'f90-ts-toc)
+
+
+;;;; References
 
 
 (defcustom f90-ts-toc-show-refs nil
@@ -402,7 +437,7 @@ otherwise the indicators are not shown even if this option is on.
 Toggle interactively with `f90-ts-toc-buffer-toggle-refs-show'."
   :type 'boolean
   :safe #'booleanp
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-references)
 
 
 (defcustom f90-ts-toc-refs-function #'f90-ts-toc--refs-fetch
@@ -414,7 +449,7 @@ line with the declaration and the skipped references dropped.  The default,
 Bind this to a stub returning `xref-item' objects made with `xref-make'
 to exercise the reference display without an LSP server."
   :type 'function
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-references)
 
 
 (defcustom f90-ts-toc-project-function nil
@@ -433,7 +468,7 @@ that object is displayed in the TOC header."
                  (const :tag "project" project)
                  (const :tag "Projectile" projectile)
                  (function :tag "Custom project resolver"))
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-references)
 
 
 (defcustom f90-ts-toc-project-description-function
@@ -442,7 +477,7 @@ that object is displayed in the TOC header."
 It receives the object returned by `f90-ts-toc-project-function' and should
 return a string.  The default displays strings as-is."
   :type 'function
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-references)
 
 
 (defcustom f90-ts-toc-refs-refresh-delay 0.3
@@ -457,7 +492,24 @@ see `f90-ts-toc--refs-schedule-refresh-if-stale'."
   :safe (lambda (x)
           (and (numberp x)
                (>= x 0)))
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-references)
+
+
+(defcustom f90-ts-toc-ref-internal-prefix "\u2192"
+  "Prefix of reference lines in the source buffer of the toc buffer.
+It is followed by the name of the enclosing entry."
+  :type  'string
+  :group 'f90-ts-toc-references)
+
+
+(defcustom f90-ts-toc-ref-external-prefix "\u21b3"
+  "Prefix of reference lines in other files than the source of the toc buffer.
+It is followed by the file name and line number."
+  :type  'string
+  :group 'f90-ts-toc-references)
+
+
+;; Jump registers
 
 
 (defun f90-ts-toc--register-char-p (char)
@@ -523,7 +575,7 @@ Cycle interactively with `f90-ts-toc-buffer-cycle-jump-registers'."
          (set-default sym val)
          (when (fboundp 'f90-ts-toc--jump-chars-changed)
            (f90-ts-toc--jump-chars-changed)))
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-registers)
 
 
 (defcustom f90-ts-toc-jump-register-chars nil
@@ -554,7 +606,7 @@ See also `f90-ts-toc-jump-registers'."
          (set-default sym val)
          (when (fboundp 'f90-ts-toc--jump-chars-changed)
            (f90-ts-toc--jump-chars-changed)))
-  :group 'f90-ts-toc)
+  :group 'f90-ts-toc-registers)
 
 (provide 'f90-ts-toc-custom)
 
