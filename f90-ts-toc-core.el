@@ -1266,7 +1266,8 @@ buffer."
                            node
                            (f90-ts-toc-buffer-node-marker node)
                            (f90-ts-toc-buffer-node-doc-beg node)
-                           (f90-ts-toc-buffer-node-kind node)))
+                           (f90-ts-toc-buffer-node-kind node)
+                           (f90-ts-toc-buffer-node-span node)))
                         nodes)
                        pos)))
     ;; the copies of the filter share the markers of the original nodes
@@ -1290,45 +1291,71 @@ Must be called with the toc buffer as current buffer."
       (cons (line-beginning-position) (line-end-position)))))
 
 
-(defun f90-ts-toc--association-item (id marker doc kind)
+(defun f90-ts-toc--association-item (id marker doc kind &optional span)
   "Return the element for `f90-ts-toc--associated-entry' of an entry.
 ID identifies the entry, MARKER is its marker, DOC the start of its doc
-comments or nil, and KIND its kind.  The element is (ID MPOS DOC KIND), where
-MPOS is the position of MARKER, or nil if MARKER does not point anywhere."
-  (list id (and marker (marker-position marker)) doc kind))
+comments or nil, and KIND its kind.  SPAN is the span (BEG . END) of the
+entry, or nil, see `f90-ts-toc-buffer-node'.  It is used for the entries of
+non-struct kinds, which share the span of their statement.  The element is
+\(ID MPOS DOC KIND SPAN), where MPOS is the position of MARKER, or nil if
+MARKER does not point anywhere."
+  (list id (and marker (marker-position marker)) doc kind span))
 
 
 (defun f90-ts-toc--associated-entry (entries pos)
   "Find the entry in ENTRIES which is associated with source position POS.
 ENTRIES is a list in the order of the source of elements made by
-`f90-ts-toc--association-item', that is (ID MPOS DOC KIND), where MPOS is the
-marker position of the entry or nil, DOC the start of its doc comments or nil,
-and KIND its kind.  Entries without MPOS are ignored.  Return the ID of the
-associated entry, or nil if ENTRIES is empty.  The rules are described in
-`f90-ts-toc--buffer-associated-line'.
+`f90-ts-toc--association-item', that is (ID MPOS DOC KIND SPAN), where MPOS is
+the marker position of the entry or nil, DOC the start of its doc comments or
+nil, KIND its kind and SPAN its span or nil.  Entries without MPOS are
+ignored.  Return the ID of the associated entry, or nil if ENTRIES is empty.
+The rules are described in `f90-ts-toc--buffer-associated-line'.
 Must be called with the toc buffer as current buffer."
   (pcase-let* ((`(,bol . ,eol) (f90-ts-toc--source-line-bounds pos))
                ;; entries with a live marker, up to the line of POS.  Doc
                ;; comments are part of the entry, so it starts before its name.
                (eligible
                 (seq-take-while
-                 (pcase-lambda (`(,_ ,mpos ,doc ,_))
-                   (<= (or (and f90-ts-toc-include-doc-comments doc) mpos) eol))
+                 (pcase-lambda (`(,_ ,mpos ,doc . ,_))
+                   (<= (or (and f90-ts-toc-include-doc-comments
+                                doc)
+                           mpos)
+                       eol))
                  (seq-filter #'cadr entries)))
                ;; non-struct entries only count on the line of POS
                (on-line
                 (seq-filter
-                 (pcase-lambda (`(,_ ,mpos ,_ ,kind))
+                 (pcase-lambda (`(,_ ,mpos ,_ ,kind . ,_))
                    (and (f90-ts-toc--non-struct-kind-p kind) (>= mpos bol)))
                  eligible))
+               ;; A line of POS without a name of its own, which continues a
+               ;; statement (after `&', before the name, or a comment line
+               ;; inside of it), belongs to the entries of that statement.
+               ;; The last of them before POS is used, or the first one if the
+               ;; names all come later.
+               (statement
+                (and (null on-line)
+                     (seq-filter
+                      (pcase-lambda (`(,_ ,_ ,_ ,kind ,span))
+                        (and span
+                             (f90-ts-toc--non-struct-kind-p kind)
+                             (<= (car span) eol)
+                             (>= (cdr span) bol)))
+                      (seq-filter #'cadr entries))))
+               (continued
+                (and statement
+                     (or (car (last (seq-filter (lambda (e) (<= (nth 1 e) pos))
+                                                statement)))
+                         (car statement))))
                ;; the first one on the line also captures positions before it
                (winners
                 (append (take 1 on-line)
                         (seq-filter (lambda (e) (<= (nth 1 e) pos))
                                     (cdr on-line)))))
     ;; The last eligible entry wins.  Point before the first entry: use it.
-    (or (caar (last (seq-filter
-                     (pcase-lambda ((and entry `(,_ ,_ ,_ ,kind)))
+    (or (car continued)
+        (caar (last (seq-filter
+                     (pcase-lambda ((and entry `(,_ ,_ ,_ ,kind . ,_)))
                        (or (not (f90-ts-toc--non-struct-kind-p kind))
                            (memq entry winners)))
                      eligible)))

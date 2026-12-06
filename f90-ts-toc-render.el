@@ -869,7 +869,10 @@ marker position is on or before the line of POS.  Entries of the kinds in
 non-struct kinds, see `f90-ts-toc--non-struct-kind-p', only count if they are
 on the same source line as POS.  Among those, the entry is selected if POS
 is >= the marker position, except for the first one on the line which also
-captures positions before it on that line.
+captures positions before it on that line.  If no such entry is on the line,
+because it continues a statement, for example after `&', the line belongs to
+the entries of the statement whose span covers it: the last one before POS,
+or the first one if all names come later.
 If `f90-ts-toc-include-doc-comments' is non-nil, the doc comments before a
 structure belong to its entry, so a position there is associated with this
 entry.  See `f90-ts-toc--associated-entry'."
@@ -881,7 +884,8 @@ entry.  See `f90-ts-toc--associated-entry'."
     collect (f90-ts-toc--association-item
              bol marker
              (plist-get props 'f90-ts-toc-doc)
-             (plist-get props 'f90-ts-toc-kind)))
+             (plist-get props 'f90-ts-toc-kind)
+             (plist-get props 'f90-ts-toc-span)))
    pos))
 
 

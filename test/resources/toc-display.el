@@ -1402,6 +1402,58 @@ of its variables, and the toggle on it expands it again."
                      ,(concat "    ifc: " f90-ts-toc--fortran-unnamed-interface-name) "      subr: ext")))))
 
 
+(defconst f90-ts-mode-test--toc-continued-text
+  "module m
+  type t
+  contains
+    procedure :: x, &
+                 y
+    generic :: g => x, &
+                    y
+    procedure :: &
+                 w
+    final :: f1, &
+             ! comment
+             f2
+  end type
+end module
+"
+  "Type-bound statements which continue on following lines.")
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--real-grammar-continued-lines ()
+  "A continuation line belongs to the entry of its statement."
+  (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-continued-text
+    (let ((at (lambda (regexp)
+                (with-current-buffer src
+                  (f90-ts-mode-test--toc-pos regexp)))))
+      ;; names on the line: the one at point, as before
+      (should (equal (f90-ts-mode-test--toc-sync-at-pos
+                      src (funcall at "procedure :: \\(x\\)"))
+                     "proc: x"))
+      (should (equal (f90-ts-mode-test--toc-sync-at-pos
+                      src (funcall at "^ \\{17\\}\\(y\\)$"))
+                     "proc: y"))
+      ;; the line of a generic or procedure without a name of its own
+      (should (equal (f90-ts-mode-test--toc-sync-at-pos
+                      src (funcall at "^ \\{20\\}\\(y\\)$"))
+                     "gen: g"))
+      (should (equal (f90-ts-mode-test--toc-sync-at-pos
+                      src (funcall at "procedure :: \\(&\\)$"))
+                     "proc: w"))
+      ;; and the line before the name on it
+      (should (equal (f90-ts-mode-test--toc-sync-at-pos
+                      src (funcall at "^\\( \\{17\\}\\)w$"))
+                     "proc: w"))
+      ;; a comment inside of a statement: the last name before it
+      (should (equal (f90-ts-mode-test--toc-sync-at-pos
+                      src (funcall at "\\(! comment\\)"))
+                     "fin: f1"))
+      (should (equal (f90-ts-mode-test--toc-sync-at-pos
+                      src (funcall at "^ \\{13\\}\\(f2\\)$"))
+                     "fin: f2")))))
+
+
 (provide 'toc-display)
 
 ;;; toc-display.el ends here
