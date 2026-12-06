@@ -77,19 +77,19 @@ This is optionally provided by `f90-ts-mode'."
 ;; Faces
 
 (defface f90-ts-toc-procedure-face
-  '((t :inherit font-lock-function-name-face :weight bold))
+  '((t :inherit font-lock-function-name-face))
   "Face for procedure-like entries in toc buffer."
   :group 'f90-ts-toc-faces)
 
 
 (defface f90-ts-toc-type-face
-  '((t :inherit font-lock-type-face :weight bold))
+  '((t :inherit font-lock-type-face))
   "Face for type entries in toc buffer."
   :group 'f90-ts-toc-faces)
 
 
 (defface f90-ts-toc-module-face
-  '((t :inherit font-lock-function-name-face :weight bold))
+  '((t :inherit font-lock-function-name-face))
   "Face for module-like entries in toc buffer."
   :group 'f90-ts-toc-faces)
 
@@ -107,7 +107,7 @@ This is optionally provided by `f90-ts-mode'."
 
 
 (defface f90-ts-toc-header-face
-  '((t :inherit font-lock-keyword-face :weight bold))
+  '((t :inherit font-lock-keyword-face))
   "Face for the name of the source buffer in the header of the toc buffer.
 The line below it uses `f90-ts-toc-separator-face'."
   :group 'f90-ts-toc-faces)
