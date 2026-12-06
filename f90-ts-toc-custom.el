@@ -134,8 +134,10 @@ marked by `f90-ts-toc-position-between-face'."
 It is only used if the filter hides the entry of point in the source buffer,
 and replaces `f90-ts-toc-position-face' in that case.  It is applied by an
 overlay to the whole line of the entry above the position, so the underline
-shows that point is between that line and the next one.  If there is no entry
-above, the last line of the header is marked.  The underline is a double line,
+shows that point is between that line and the next one.  If the references of
+that entry are expanded, the last of its reference lines is marked, as they are
+shown below the entry.  If there is no entry above, the last line of the
+header is marked.  The underline is a double line,
 or a wave in Emacs before 30, which has no double line."
   :group 'f90-ts-toc)
 

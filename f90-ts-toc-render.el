@@ -944,22 +944,25 @@ overlays, see `f90-ts-toc--buffer-update-position-mark'."
 POS is a source position whose entry the filter hides, see
 `f90-ts-toc--buffer-hidden-position-p'.  The line is the one above where POS
 would be, see `f90-ts-toc--buffer-position-line', and nil if there is no line
-above it.  A hidden position line can land on a reference line of the previous
-expanded entry (it has no `f90-ts-toc-marker'); then the entry line itself is
-used, so that the mark sits on it, but never a line of the header.  With no
-entry line above, the last header line is used.  Must be called with the toc
-buffer as current buffer."
+above it.  That is an entry line or, if the references of the entry are
+expanded, their last line: the references belong to the entry and are shown
+below it, so the mark has to be below them.  Reference lines have no
+`f90-ts-toc-marker', but the property `f90-ts-toc-ref'.  Never a line of the
+header is used if there is an entry line.  With no entry line above, the last
+header line is used.  Must be called with the toc buffer as current buffer."
   (let ((bol   (f90-ts-toc--buffer-position-line pos))
         (start (f90-ts-toc--buffer-body-start)))
     (when (> bol (point-min))
       (or (car (cl-find-if
                 (lambda (line)
-                  (f90-ts-toc--line-get line 'f90-ts-toc-marker))
+                  (or (f90-ts-toc--line-get line 'f90-ts-toc-marker)
+                      (f90-ts-toc--line-get line 'f90-ts-toc-ref)))
                 (f90-ts-toc--lines start bol)
                 :from-end t))
           (save-excursion
             (goto-char start)
             (line-beginning-position 0))))))
+
 
 
 (defun f90-ts-toc--buffer-update-position-mark (pos)

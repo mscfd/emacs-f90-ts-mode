@@ -1454,6 +1454,36 @@ end module
                      "fin: f2")))))
 
 
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--real-grammar-between-mark-refs ()
+  "The in between mark is below the expanded references of the entry above."
+  (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-bound-text
+    (let ((pos (with-current-buffer src
+                 (f90-ts-mode-test--toc-pos "procedure, nopass")))
+          (text (lambda (line)
+                  (save-excursion
+                    (goto-char line)
+                    (string-trim (buffer-substring-no-properties
+                                  (line-beginning-position)
+                                  (line-end-position)))))))
+      (with-current-buffer f90-ts-toc--buffer-name
+        ;; only q is shown, the position is between the separator and it
+        (f90-ts-toc--set-filter "q" t)
+        (should (equal (funcall text (f90-ts-toc--buffer-between-mark-line pos))
+                       "---contains---"))
+        ;; reference lines of the entry above, they have no marker
+        (let ((inhibit-read-only t)
+              (qline (f90-ts-toc--buffer-position-line pos)))
+          (save-excursion
+            (goto-char qline)
+            (cl-loop
+             for name in '("ref1" "ref2")
+             do (insert (f90-ts-toc--ref-line '(separator) 3 (concat "L> " name)
+                                              'default nil "help" 'item)
+                        "\n"))))
+        (should (equal (funcall text (f90-ts-toc--buffer-between-mark-line pos))
+                       "L> ref2"))))))
+
+
 (provide 'toc-display)
 
 ;;; toc-display.el ends here
