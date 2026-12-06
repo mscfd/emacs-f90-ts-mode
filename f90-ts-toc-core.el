@@ -1309,7 +1309,9 @@ ENTRIES is a list in the order of the source of elements made by
 the marker position of the entry or nil, DOC the start of its doc comments or
 nil, KIND its kind and SPAN its span or nil.  Entries without MPOS are
 ignored.  Return the ID of the associated entry, or nil if ENTRIES is empty.
-The rules are described in `f90-ts-toc--buffer-associated-line'.
+The rules are described in `f90-ts-toc--buffer-associated-line'.  An entry of
+kind \"separator\" is only associated with a position on its own line, behind
+it the entry which holds it is.
 Must be called with the toc buffer as current buffer."
   (pcase-let* ((`(,bol . ,eol) (f90-ts-toc--source-line-bounds pos))
                ;; entries with a live marker, up to the line of POS.  Doc
@@ -1353,13 +1355,31 @@ Must be called with the toc buffer as current buffer."
                         (seq-filter (lambda (e) (<= (nth 1 e) pos))
                                     (cdr on-line)))))
     ;; The last eligible entry wins.  Point before the first entry: use it.
-    (or (car continued)
-        (caar (last (seq-filter
-                     (pcase-lambda ((and entry `(,_ ,_ ,_ ,kind . ,_)))
-                       (or (not (f90-ts-toc--non-struct-kind-p kind))
-                           (memq entry winners)))
-                     eligible)))
-        (caar entries))))
+    ;; A separator is only associated with positions on its own line.  Behind
+    ;; it, up to the next entry, the position belongs to the entry which holds
+    ;; the separator, that is the innermost entry before it whose span covers it.
+    (let ((winner (car (last (seq-filter
+                              (pcase-lambda ((and entry `(,_ ,_ ,_ ,kind . ,_)))
+                                (or (not (f90-ts-toc--non-struct-kind-p kind))
+                                    (memq entry winners)))
+                              eligible)))))
+      (or (car continued)
+          (when winner
+            (pcase-let ((`(,id ,mpos ,_ ,kind . ,_) winner))
+              (if (and (equal kind "separator")
+                       (not (<= bol mpos eol)))
+                  (or (car (car (last
+                                 (seq-filter
+                                  (pcase-lambda (`(,_ ,epos ,_ ,ekind ,span))
+                                    (and span
+                                         (not (equal ekind "separator"))
+                                         (< epos mpos)
+                                         (<= (car span) mpos)
+                                         (>= (cdr span) mpos)))
+                                  eligible))))
+                      id)
+                id)))
+          (caar entries)))))
 
 
 ;;;-----------------------------------------------------------------------------

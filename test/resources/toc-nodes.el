@@ -291,7 +291,7 @@ end module
         ;; separated from the doc block of s by an empty line, so it is no
         ;; doc comment of s
         (should (equal (f90-ts-mode-test--toc-sync-at-match src "first doc of s")
-                       "---contains---"))
+                       "mod: m"))
         ;; comment which is not adjacent to the doc block of f
         (should (equal (f90-ts-mode-test--toc-sync-at-match src "not adjacent")
                        "subr: s"))
