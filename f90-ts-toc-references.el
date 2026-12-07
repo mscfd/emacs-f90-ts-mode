@@ -31,7 +31,6 @@
 ;;; Code:
 
 (require 'cl-lib)
-(require 'treesit)
 (require 'hl-line)
 (require 'pulse)
 (require 'xref)
@@ -533,93 +532,6 @@ inherit the confinement of the entry above), and the entry commands signal
       (insert (mapconcat (lambda (line) (concat line "\n")) lines)))))
 
 
-(defvar f90-ts-toc--scratch-cache nil
-  "Hash table mapping file names to parsed scratch buffers, or nil.
-Bound by `f90-ts-toc--call-with-scratch-cache' so that each file is read and
-parsed at most once per reference collection.  A value of `:none' records a
-file that could not be read or parsed.")
-
-
-(defun f90-ts-toc--call-with-scratch-cache (fn)
-  "Call FN with a scratch cache bound, and kill its buffers afterwards.
-If a cache is already bound, just call FN."
-  (if f90-ts-toc--scratch-cache
-      (funcall fn)
-    (let ((f90-ts-toc--scratch-cache (make-hash-table :test #'equal)))
-      (unwind-protect (funcall fn)
-        (maphash (lambda (_file buf)
-                   (when (buffer-live-p buf) (kill-buffer buf)))
-                 f90-ts-toc--scratch-cache)))))
-
-
-(defun f90-ts-toc--scratch-buffer (file)
-  "Return a hidden buffer with a parser holding the contents of FILE.
-The language is the one of the current backend.
-Return nil if FILE cannot be read or parsed; no buffer is left behind then.
-The buffer runs no mode hooks.  The caller has to kill it."
-  (when-let* ((lang     (f90-ts-toc--lang))
-              (language (f90-ts-toc-lang-language lang))
-              ((treesit-language-available-p language))
-              ((file-readable-p file)))
-    (let ((buf (generate-new-buffer " *f90-ts-toc-scratch*" t)))
-      (condition-case nil
-          (with-current-buffer buf
-            (insert-file-contents file)
-            (treesit-parser-create language)
-            buf)
-        (error (kill-buffer buf)
-               nil)))))
-
-
-(defun f90-ts-toc--parsed-buffer (file)
-  "Return a buffer with a parser holding the contents of FILE, or nil.
-Prefer a buffer that already visits FILE.  Otherwise read FILE into a hidden
-scratch buffer, which runs no mode hooks, so no eglot, and never leaves a
-buffer behind in the buffer list; it is cached in `f90-ts-toc--scratch-cache'
-and killed by `f90-ts-toc--call-with-scratch-cache'."
-  (let ((visiting (find-buffer-visiting file)))
-    (if (and visiting
-             (with-current-buffer visiting (treesit-parser-list)))
-        visiting
-      (let ((cached (and f90-ts-toc--scratch-cache
-                         (gethash file f90-ts-toc--scratch-cache))))
-        (cond
-         ((eq cached :none) nil)
-         (cached cached)
-         (t
-          (let ((buf (f90-ts-toc--scratch-buffer file)))
-            (when f90-ts-toc--scratch-cache
-              (puthash file (or buf :none) f90-ts-toc--scratch-cache))
-            buf)))))))
-
-
-(defun f90-ts-toc--ref-statement-p (item pred)
-  "Return non-nil if the line of reference ITEM lies in a node satisfying PRED.
-PRED is called with the leaf node at the first non-blank character of the line
-and each of its ancestors.  The first non-blank character is used because
-`treesit-node-at' returns the node before point in leading whitespace, which
-is the previous line.  The file of ITEM is not visited: see
-`f90-ts-toc--parsed-buffer'."
-  (let* ((loc (xref-item-location item))
-         (file (f90-ts-toc--refs-file loc))
-         (line (and file
-                    (f90-ts-toc--refs-line loc)))
-         (buf  (and line
-                    (> line 0)
-                    (f90-ts-toc--parsed-buffer file))))
-    (when buf
-      (with-current-buffer buf
-        (save-excursion
-          (save-restriction
-            (widen)
-            (goto-char (point-min))
-            (forward-line (1- line))
-            (back-to-indentation)
-            (let ((node (treesit-node-at (point))))
-              (and node
-                   (treesit-parent-until node pred t)))))))))
-
-
 (defun f90-ts-toc--ref-valid-p (item entry-line src-file)
   "Return non-nil if ITEM is a valid reference.
 
@@ -632,8 +544,9 @@ ENTRY-LINE and SRC-FILE identify the declaration to exclude."
                    (or (null src-file)
                        (null file)
                        (file-equal-p file src-file))))
-         (not (f90-ts-toc--ref-statement-p
-               item (f90-ts-toc--ref-skip-predicate))))))
+         (not (and file
+                   (> line 0)
+                   (f90-ts-toc--ref-skip-p file line))))))
 
 
 (defun f90-ts-toc--ref-lessp (ref-a ref-b)
@@ -652,12 +565,12 @@ ENTRY-LINE and SRC-FILE identify the declaration to exclude."
 (defun f90-ts-toc--refs-collect (backend id entry-line &optional src-file)
   "Return filtered, sorted xref-items referencing ID under BACKEND.
 Drop the declaration itself and the references which the backend skips, see
-`f90-ts-toc--ref-skip-predicate'.
+`f90-ts-toc--ref-skip-p'.
 Sort by `xref-location-group' and the line, see `f90-ts-toc--refs-line'."
   (let ((items (xref-backend-references backend id)))
     (seq-sort
      #'f90-ts-toc--ref-lessp
-     (f90-ts-toc--call-with-scratch-cache
+     (f90-ts-toc--call-with-ref-session
       (lambda ()
         (seq-filter
          (lambda (item)

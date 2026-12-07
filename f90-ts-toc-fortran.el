@@ -41,6 +41,8 @@
 (require 'wid-edit)
 
 (require 'f90-ts-auxiliary)
+(require 'f90-ts-toc-lang)
+(require 'f90-ts-toc-treesit)
 (require 'f90-ts-mark-region)
 (require 'f90-ts-comment-region)
 
@@ -48,9 +50,9 @@
 ;;;-----------------------------------------------------------------------------
 ;; f90-ts-toc functions
 
-(declare-function f90-ts-toc-register-lang "treesit-toc-lang"
+(declare-function f90-ts-toc-register-lang "f90-ts-toc-lang"
                   (lang))
-(declare-function make-f90-ts-toc-lang "treesit-toc-lang"
+(declare-function make-f90-ts-toc-lang "f90-ts-toc-lang"
                   (&rest args))
 
 ;;;-----------------------------------------------------------------------------
@@ -125,7 +127,6 @@ evaluating it again.  This keeps the result `eq' as long as nothing changed."
     ("derived_type_definition" :face f90-ts-toc-type-face      :short "type" :symbol #x25eb  ; ◫
      :collapsed t)
     ("interface"               :face f90-ts-toc-procedure-face :short "ifc"  :symbol #x21c4  ; ⇄
-     :anonymous t
      :collapsed t)
     ("procedure_statement"     :face f90-ts-toc-procedure-face :short "proc" :symbol #x21a3  ; ↣
      :struct-p nil)
@@ -258,23 +259,58 @@ its short label."
 
 
 (defvar f90-ts-toc--fortran-kinds-cache nil
-  "Alist caching the kind table and keyed by `f90-ts-toc-fortran-labels'.
-It is used to compute and cache the merge of the default
-`f90-ts-toc--fortran-kind-table' and the customization variable
-`f90-ts-toc-fortran-labels' to allow overwriting the default.")
+  "List (LABELS QUERIES KINDS) caching the kind table.
+LABELS is the value of `f90-ts-toc-fortran-labels' and QUERIES the list returned
+by `f90-ts-toc--fortran-queries' the KINDS were computed from.  KINDS is the
+merge of the default `f90-ts-toc--fortran-kind-table', the :label of the
+queries and the customization variable `f90-ts-toc-fortran-labels' to allow
+overwriting the default.")
+
+
+(defun f90-ts-toc--fortran-kinds-add-labels (kinds queries)
+  "Return the kind table KINDS with the :label of the query specs QUERIES.
+A kind which has a :label already keeps it.  A query without kind in KINDS gets
+a kind which has only the :label.  Of several specifications with the same key
+the first one is used."
+  (let ((result (mapcar
+                 (lambda (entry)
+                   (let ((label (plist-get (cdr (assoc (car entry) queries))
+                                           :label)))
+                     (if (or (null label)
+                             (plist-member (cdr entry) :label))
+                         entry
+                       (cons (car entry)
+                             (append (cdr entry) (list :label label))))))
+                 kinds)))
+    (cl-loop
+     for (key . plist) in queries
+     for label = (plist-get plist :label)
+     when (and label
+               (not (assoc key result)))
+     do (setq result (append result (list (list key :label label)))))
+    result))
 
 
 (defun f90-ts-toc--fortran-kinds ()
   "Return the kind table of the Fortran backend, see `f90-ts-toc-lang'.
-This is `f90-ts-toc--fortran-kind-table' with the labels of
+This is `f90-ts-toc--fortran-kind-table' with the :label of the queries, see
+`f90-ts-toc--fortran-queries', and the :short and :symbol of
 `f90-ts-toc-fortran-labels'.
-The table is recomputed if defcustom `f90-ts-toc-fortran-labels' is changed."
-  (unless (eq (car f90-ts-toc--fortran-kinds-cache) f90-ts-toc-fortran-labels)
-    (setq f90-ts-toc--fortran-kinds-cache
-          (cons f90-ts-toc-fortran-labels
-                (f90-ts-toc--fortran-labels-merge f90-ts-toc--fortran-kind-table
-                                                  f90-ts-toc-fortran-labels))))
-  (cdr f90-ts-toc--fortran-kinds-cache))
+The table is recomputed if defcustom `f90-ts-toc-fortran-labels' is changed, or
+if the queries are.  The table must satisfy `eq' as long as neither changed."
+  (let ((queries (f90-ts-toc--fortran-queries))
+        (cache   f90-ts-toc--fortran-kinds-cache))
+    (unless (and cache
+                 (eq (nth 0 cache) f90-ts-toc-fortran-labels)
+                 (eq (nth 1 cache) queries))
+      (setq f90-ts-toc--fortran-kinds-cache
+            (list f90-ts-toc-fortran-labels
+                  queries
+                  (f90-ts-toc--fortran-labels-merge
+                   (f90-ts-toc--fortran-kinds-add-labels
+                    f90-ts-toc--fortran-kind-table queries)
+                   f90-ts-toc-fortran-labels))))
+    (nth 2 f90-ts-toc--fortran-kinds-cache)))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -375,20 +411,33 @@ These are `f90-ts-extra-comment-prefixes' and `f90-ts-comment-region-prefix'."
 ;;; Registration
 
 
+(defvar f90-ts-toc--fortran-spec
+  (make-f90-ts-toc-treesit-spec
+   :language       'fortran
+   :queries        #'f90-ts-toc--fortran-queries
+   ;; interface blocks without a generic name are listed too
+   :anonymous      '("interface")
+   :separator-pos  #'f90-ts-toc--fortran-separator-pos
+   :anonymous-name #'f90-ts-toc--fortran-anonymous-name
+   :comment-p      #'f90-ts-toc--fortran-comment-p
+   :ref-skip-p     #'f90-ts-toc--fortran-ref-skip-p)
+  "The `f90-ts-toc-treesit-spec' of the Fortran backend.
+It holds the query cache of the backend, which tests can reset.")
+
+
 (f90-ts-toc-register-lang
  (make-f90-ts-toc-lang
   :name             'fortran
   :modes            '(f90-ts-mode)
-  :language         'fortran
-  :queries          #'f90-ts-toc--fortran-queries
   :kinds            #'f90-ts-toc--fortran-kinds
   :separator-name   "contains"
   ;; no :identifier-chars required,
   ;; `f90-ts-mode-syntax-table' provides proper identifier boundaries
-  :separator-pos    #'f90-ts-toc--fortran-separator-pos
-  :anonymous-name   #'f90-ts-toc--fortran-anonymous-name
-  :comment-p        #'f90-ts-toc--fortran-comment-p
-  :ref-skip-p       #'f90-ts-toc--fortran-ref-skip-p
+  :tree-fn          (f90-ts-toc-treesit-tree-fn f90-ts-toc--fortran-spec)
+  :tree-stamp       #'treesit-buffer-root-node
+  :tree-stamp-equal #'f90-ts-toc-treesit-stamp-equal
+  :ref-skip-p       (f90-ts-toc-treesit-ref-skip-p f90-ts-toc--fortran-spec)
+  :with-ref-session #'f90-ts-toc-treesit-with-ref-session
   :referenceable-p  #'f90-ts-toc--fortran-referenceable-p
   :mark-region      #'f90-ts-toc--fortran-mark-region
   :comment-region   #'f90-ts-toc--fortran-comment-region

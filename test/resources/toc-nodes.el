@@ -174,7 +174,8 @@ start of their doc comments in DOC-BEG, and their span extends to line bounds.")
                   (f90-ts-mode-test--toc-line-of (cdr span)))))
         entries))
      (hash-table-values
-      (f90-ts-toc--tree-node-table
+      (f90-ts-toc-treesit--node-table
+       f90-ts-toc--fortran-spec
        (treesit-buffer-root-node))))))
 
 

@@ -75,7 +75,7 @@
   "Return the position in the source buffer to show for the entry at point.
 MARKER is the marker of the entry, see `f90-ts-toc--buffer-entry-marker'.
 For a structure that is the beginning of its line based span, see
-`f90-ts-toc--node-span-line-bounds'.  Entries of the kinds in
+the `span' of `f90-ts-toc-entry'.  Entries of the kinds in
 non-struct kinds, for example variables, keep the position of
 MARKER, since several of them can share one span."
   (let ((span (get-text-property (line-beginning-position) 'f90-ts-toc-span))
@@ -138,9 +138,9 @@ mark in the panel by `f90-ts-toc-position-face' is moved to that entry too."
 (defun f90-ts-toc--buffer-entry-span (&optional trimmed)
   "Return the span (BEG . END) of the entry on the current line.
 The span refers to the source buffer.  It is the line based span, see
-`f90-ts-toc--node-span-line-bounds', which is what the registers use.
+the `span' of `f90-ts-toc-entry', which is what the registers use.
 If TRIMMED is non-nil return the trimmed span instead, see
-`f90-ts-toc--node-span-trimmed', which is what the mark, narrow and
+the `trimmed' of `f90-ts-toc-entry', which is what the mark, narrow and
 comment operations use, consistent with the mark operation of the language.
 Signal a `user-error' if the line has no node, or if the source buffer was
 modified since the toc buffer was rendered, since then the span might be
@@ -915,7 +915,7 @@ All cached references become stale, and the expanded ones are fetched again."
       (user-error "Linked source buffer no longer live"))
     ;; invalidate the shared cache
     (with-current-buffer src
-      (setq f90-ts-toc--tree-cache-root nil))
+      (setq f90-ts-toc--tree-cache nil))
     ;; stale references are refetched lazily, see
     ;; `f90-ts-toc--refs-schedule-refresh-if-stale'
     (f90-ts-toc--project-changed (f90-ts-toc--project-key src))

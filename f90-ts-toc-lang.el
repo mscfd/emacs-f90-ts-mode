@@ -49,18 +49,10 @@
 (cl-defstruct f90-ts-toc-lang
   "Description of the language of the source buffers of the toc panel.
 NAME is a symbol which identifies the backend, MODES the list of major modes
-it serves (derived modes are served too), LANGUAGE the tree-sitter language.
+it serves (derived modes are served too).
 
-QUERIES are the query specifications, a list of elements (KEY . PLIST).  KEY is
-the string which names the kind.  PLIST has the :query (tree-sitter query
-string with the struct captured by the outer pattern and the name captured as
-:capture), the :label of the kind, and optionally :leaf and :parent.  :parent
-is a list of node types, if present an entry is only made if the parent of its
-struct node is of one of these types.
-QUERIES is a list or a function without arguments which returns a list.  The
-list must satisfy `eq' as long as the specifications did not change.
-
-KINDS is an alist mapping a kind (the key of a query specification) to a plist,
+KINDS is an alist mapping a kind (a string which names the sort of an entry,
+for example \"module\") to a plist,
 or a function without arguments which returns such an alist.  The alist must
 satisfy `eq' as long as it did not change, so that a function can cache it.
 The plist has the properties
@@ -75,7 +67,6 @@ The plist has the properties
              declaration of several names.  Such entries have no body, no
              separator and no doc comments, and are only associated with a
              position on their own line.  Default t.
-  :anonymous non-nil if the structure is listed even if no name was captured.
   :collapsed non-nil if entries of the kind are collapsed initially, or a
              predicate taking the node, see `f90-ts-toc--default-expanded-p'.
              The children of a collapsed entry are not shown.  Entries which
@@ -90,7 +81,9 @@ The plist has the properties
              `f90-ts-toc--buffer-group-children'.
   :group-p   non-nil for a group kind.  Its entries do not come from a query,
              they only gather others.  A group kind should have :struct-p nil.
-  :label     text of the entries of a group kind, see `f90-ts-toc--group-label'.
+  :label     label of the entries of the kind, which shows the name of an entry
+             as \"LABEL: NAME\", see `f90-ts-toc--entry-label'.  It is the text
+             of the entries of a group kind, see `f90-ts-toc--group-label'.
 
 SEPARATOR-NAME is the name of the separator shown in tooltips, for example
 \"contains\", default \"separator\".
@@ -102,28 +95,38 @@ what the syntax table of the source buffer treats as a symbol, the same as
 a language whose syntax table does not classify the identifier characters as
 word or symbol constituents.
 
+The tree slots deliver the sparse toc tree of a buffer:
+  TREE-FN (): return the sparse tree of the current buffer, see
+    `f90-ts-toc--tree-build' for its shape.  The buffer is widened when it is
+    called.  Positions are integers of the widened buffer.  Required.
+    A backend which builds the tree from a tree-sitter parse tree gets it from
+    `f90-ts-toc-treesit-tree-fn', another one makes `f90-ts-toc-entry' structs
+    from whatever source it has.
+  TREE-STAMP (): return a stamp which tells whether the buffer content, as far
+    as it matters for the tree, changed.  Default is
+    `buffer-chars-modified-tick'.  The buffer is widened when it is called.
+  TREE-STAMP-EQUAL (OLD NEW): non-nil if the stamps OLD and NEW belong to the
+    same tree.  Default is `equal'.
+The panel keeps the last tree together with its stamp, and only calls TREE-FN
+if the stamp changed.
+
 The function slots are:
-  SEPARATOR-POS (STRUCT-NODE STRUCT-P): position of the keyword which
-    separates the declarations of STRUCT-NODE from its procedures, or nil.
-  STRUCT-P is a predicate: it is non-nil for the nodes
-    which are structures themselves, whose own separator must be ignored.
-  ANONYMOUS-NAME (STRUCT-NODE): name for a structure without captured name, or
-    nil.
-  COMMENT-P (NODE): non-nil if NODE is a comment.
-  REF-SKIP-P (NODE): non-nil if a reference inside NODE is no real reference.
-    It is called for the leaf node of a reference and its ancestors.
+  REF-SKIP-P (FILE LINE): non-nil if the reference at the 1-based LINE of FILE
+    is no real reference.  FILE is not necessarily visited.
+  WITH-REF-SESSION (FN): call FN without arguments.  All the REF-SKIP-P calls
+    made while FN runs belong to one session, in which the backend may keep
+    what it needs between them, for example parsed files, and discard it
+    afterwards.  Default is `funcall'.
   REFERENCEABLE-P (KIND NAME): non-nil if an entry can have references.
   MARK-REGION (BEG END): mark the region.
   COMMENT-REGION (BEG END PREFIX): comment or uncomment the region, with the
     default prefix if PREFIX is nil.
   COMMENT-PREFIXES (): list of the comment prefixes to choose from.
-Missing function slots disable the feature, or use a neutral default.
-
-CACHE is used by the panel for data derived from QUERIES."
-  name modes language queries kinds separator-name identifier-chars
-  separator-pos anonymous-name comment-p ref-skip-p referenceable-p
-  mark-region comment-region comment-prefixes
-  cache)
+Missing function slots disable the feature, or use a neutral default."
+  name modes kinds separator-name identifier-chars
+  tree-fn tree-stamp tree-stamp-equal
+  ref-skip-p with-ref-session referenceable-p
+  mark-region comment-region comment-prefixes)
 
 
 (defvar f90-ts-toc--langs nil
@@ -185,12 +188,50 @@ buffer is the toc buffer, otherwise the one of the current buffer."
       (user-error "No toc backend for major mode %s" major-mode)))
 
 
-(defun f90-ts-toc--lang-queries (lang)
-  "Return the query specifications of LANG."
-  (let ((queries (f90-ts-toc-lang-queries lang)))
-    (if (functionp queries)
-        (funcall queries)
-      queries)))
+;;;-----------------------------------------------------------------------------
+;;; Tree
+
+(cl-defstruct f90-ts-toc-entry
+  "An entry of the sparse toc tree, see `f90-ts-toc--tree-build'.
+All positions are integers of the widened source buffer.
+KEY is the key of the kind, see `f90-ts-toc-lang'.
+NAME is the name of the entry, or nil for an anonymous one.
+POS is the start of the name, or of the structure if there is no name.
+SEPARATOR is the position of the keyword of the structure which separates its
+declarations from its procedures, or nil if there is none.
+SPAN is the span (BEG . END) of the structure used for the registers.  It
+starts at the beginning of the first line of the structure and ends at the end
+of its last line, where leading and trailing whitespace of the structure,
+including blank lines, is not part of it.  For non-struct kinds, see
+`f90-ts-toc--non-struct-kind-p', it is the trimmed span.
+TRIMMED is the trimmed span (BEG . END) of the structure, from its first to
+its last non-blank character, which the mark operations use.  An entry without
+TRIMMED, for example one made by hand, is treated as if TRIMMED were SPAN.
+DOC-BEG is the start of the doc comments before the structure, or nil.  Only
+structures have DOC-BEG, not the non-struct kinds."
+  key name pos separator span trimmed doc-beg)
+
+
+(defun f90-ts-toc--lang-tree-fn (lang)
+  "Return the tree function of LANG, or signal a `user-error' if it has none."
+  (or (f90-ts-toc-lang-tree-fn lang)
+      (user-error "Toc backend %s has no tree function"
+                  (f90-ts-toc-lang-name lang))))
+
+
+(defun f90-ts-toc--lang-stamp (lang)
+  "Return the current stamp of the tree of the current buffer for LANG.
+Call the slot `tree-stamp', default `buffer-chars-modified-tick'."
+  (funcall (or (f90-ts-toc-lang-tree-stamp lang)
+               #'buffer-chars-modified-tick)))
+
+
+(defun f90-ts-toc--lang-stamp-equal (lang old new)
+  "Return non-nil if the stamps OLD and NEW of LANG belong to the same tree.
+Call the slot `tree-stamp-equal', default `equal'."
+  (funcall (or (f90-ts-toc-lang-tree-stamp-equal lang)
+               #'equal)
+           old new))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -254,11 +295,6 @@ narrowed to.  They are only associated with point on their own line."
          (not (plist-get props :struct-p)))))
 
 
-(defun f90-ts-toc--anonymous-kind-p (kind)
-  "Return non-nil if the structure of KIND is listed without a name."
-  (and (f90-ts-toc--kind-prop kind :anonymous) t))
-
-
 ;;;-----------------------------------------------------------------------------
 ;;; Backend functions
 
@@ -274,29 +310,11 @@ If there is no backend or SLOT is nil, return DEFAULT."
        ,default)))
 
 
-(defun f90-ts-toc--separator-pos (struct-node struct-p)
-  "Return the position of the separator keyword of STRUCT-NODE, or nil.
-STRUCT-P is a predicate for nodes which are structures, see
-`f90-ts-toc-lang'."
-  (f90-ts-toc--lang-call separator-pos nil struct-node struct-p))
-
-
-(defun f90-ts-toc--anonymous-name (struct-node)
-  "Return a name for STRUCT-NODE, which has no captured name, or nil."
-  (f90-ts-toc--lang-call anonymous-name nil struct-node))
-
-
 (defun f90-ts-toc--separator-name ()
   "Return the name of the separator of the current backend, for tooltips."
   (or (and-let* ((lang (f90-ts-toc--lang)))
         (f90-ts-toc-lang-separator-name lang))
       "separator"))
-
-
-(defun f90-ts-toc--comment-node-p (node)
-  "Return non-nil if NODE is a comment."
-  (and node
-       (f90-ts-toc--lang-call comment-p nil node)))
 
 
 (defun f90-ts-toc--referenceable-p (kind name)
@@ -309,15 +327,19 @@ A separator is never referenceable."
          kind name)))
 
 
-(defun f90-ts-toc--ref-skip-predicate ()
-  "Return the predicate deciding which references to skip.
-See `f90-ts-toc-lang'.  It takes a node, and is called for the leaf node
-of a reference and its ancestors.  The backend is looked up now, not when
-the predicate is called, as that may happen in another buffer, for example
-a scratch buffer."
-  (or (and-let* ((lang (f90-ts-toc--lang)))
-        (f90-ts-toc-lang-ref-skip-p lang))
-      #'ignore))
+(defun f90-ts-toc--ref-skip-p (file line)
+  "Return non-nil if the reference at the 1-based LINE of FILE is to be skipped.
+This is the `ref-skip-p' of the current backend, see `f90-ts-toc-lang'.  If
+there is none, no reference is skipped."
+  (and (f90-ts-toc--lang-call ref-skip-p nil file line)
+       t))
+
+
+(defun f90-ts-toc--call-with-ref-session (thunk)
+  "Call THUNK without arguments, in a reference session of the current backend.
+See the `with-ref-session' slot of `f90-ts-toc-lang'.  The backend is looked up
+in the current buffer, which has to be the source buffer."
+  (f90-ts-toc--lang-call with-ref-session (funcall thunk) thunk))
 
 
 (defun f90-ts-toc--identifier-range (marker)

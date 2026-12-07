@@ -934,7 +934,7 @@ which is a buffer not visiting a file, the line number alone decides."
                                          (xref-file-location-line loc))))
                                items)
                        '(("other.f90" . 4)))))
-      (f90-ts-toc--call-with-scratch-cache
+      (f90-ts-toc--call-with-ref-session
        (lambda ()
          (let ((decl  (funcall item "a.f90" 4 "subroutine s"))
                (other (funcall item "other.f90" 4 "call f")))

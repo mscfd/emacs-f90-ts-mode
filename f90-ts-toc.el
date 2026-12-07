@@ -47,7 +47,8 @@
 ;;   f90-ts-toc-operations  entry commands, toggles, filter commands
 ;;   f90-ts-toc             transient menu, timer, mode and entry points
 ;;
-;;   f90-ts-toc-fortran     the Fortran backend
+;;   f90-ts-toc-treesit     tree-sitter engine of a backend, language neutral
+;;   f90-ts-toc-fortran     the Fortran backend, uses f90-ts-toc-treesit
 
 ;;; Code:
 
@@ -105,14 +106,14 @@
 ;;       |               +--------------------+
 ;;       |               | toc-core:          |
 ;;       |               | tree, entries,     |
-;;       |               | queries cache,     |
+;;       |               | tree cache,        |
 ;;       |               | labels             |
 ;;       |               +---+-------+----+---+
 ;;       |                   |       |    |
 ;;       v                   v       |    v
 ;;    +-------------------------+    |  +--------------------------------+
 ;;    | toc-auxiliary:          |<---+  |  toc-lang:                     |
-;;    | spans, node helpers,    |<------+  backend struct and registry   |
+;;    | spans, positions,       |<------+  backend struct and registry   |
 ;;    | ranges                  |       |  generic hook dispatchers      |
 ;;    +-----------+-------------+       +--------------------------------+
 ;;                                                                    ^
@@ -137,11 +138,19 @@
 ;;       | toc-fortran: FORTRAN BACKEND    |  two declared functions  .
 ;;       | queries, kinds, hook functions  +⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅⋅+
 ;;       | registration                    |
+;;       +----+----------------------------+
+;;            |
+;;            v
+;;       +---------------------------------+
+;;       | toc-treesit: TREE-SITTER ENGINE |  requires toc-lang and
+;;       | spec, queries, node table,      |  toc-auxiliary, no Fortran
+;;       | sparse tree (tree-fn)           |
 ;;       +---------------------------------+
 ;;
 ;;
-;; additionally: workarounds for treesitter related bugs via
-;;     f90-ts-toc-auxiliary --> f90-ts-workaround
+;; additionally: workarounds for tree-sitter core library bugs with the Fortran
+;; grammar via
+;;     f90-ts-toc-fortran --> f90-ts-workaround
 ;;
 ;;
 ;; Language backend structure:
@@ -151,17 +160,16 @@
 ;;  data slots:
 ;;      name             name of the backed
 ;;      modes            associated modes (like f90-ts-mode)
-;;      language         tree-sitter language
-;;      queries          queries for compute sparse tree from source buffer
 ;;      ...              other language specific stuff
-;;      cache            preprocessed queries  <--> core (queries-cache-get)
-;;                       (see f90-ts-toc-queries-cache)
+;;
+;;  tree slots:
+;;      tree-fn ()                             f90-ts-toc--tree-build           core
+;;      tree-stamp ()                          f90-ts-toc--tree-build           core
+;;      tree-stamp-equal (old new)             f90-ts-toc--tree-build           core
 ;;
 ;;  hook functions:
-;;      separator-pos (struct-node struct-p)   f90-ts-toc--separator-pos        core
-;;      anonymous-name (struct-node)           f90-ts-toc--anonymous-name       core
-;;      comment-p (node)                       (backend, identify comment node) operations
-;;      ref-skip-p (node)                      f90-ts-toc--ref-skip-predicate   references
+;;      ref-skip-p (file line)                 f90-ts-toc--ref-skip-p           references
+;;      with-ref-session (fn)                  f90-ts-toc--call-with-ref-session  references
 ;;      referenceable-p (kind name)            f90-ts-toc--referenceable-p      references
 ;;      mark-region (beg end)                  f90-ts-toc--mark-region          operations
 ;;      comment-region (beg end prefix)        f90-ts-toc--comment-region       operations
@@ -182,11 +190,11 @@
 ;;     generic API in toc-lang.el / toc-core.el:
 ;;       lang-require (can signal "No toc backend for major mode X")
 ;;       kind-prop, entry-face, group-kind-p, non-struct-kind-p,
-;;       anonymous-kind-p
-;;       queries-cache-get -> query-plist, capture-keys, tree-query
 ;;            |
 ;;            v
-;;     core: tree-build -> node table -> buffer nodes
+;;     core: tree-build --tree-fn--> sparse tree -> buffer nodes
+;;           (tree-fn of a treesit backend: f90-ts-toc-treesit, which turns
+;;            captures of the queries into node table and sparse tree)
 ;;            |
 ;;            |
 ;;            v

@@ -78,21 +78,27 @@ TEXT is the text which was inserted into an empty buffer."
   "A query specification which is not part of the toc queries.")
 
 
+(defun f90-ts-mode-test--toc-spec ()
+  "Return the `f90-ts-toc-treesit-spec' of the Fortran backend."
+  f90-ts-toc--fortran-spec)
+
+
 (defmacro f90-ts-mode-test--toc-with-fresh-cache (&rest body)
   "Run BODY in an `f90-ts-mode' buffer with an empty query cache.
-The query cache lives in the toc backend and not in a variable, so it cannot be
-let-bound.  It is emptied for BODY and the original cache is restored
-afterwards, so that redefined queries in BODY do not leak into other tests.
-The backend is looked up through the major mode, hence the mode buffer."
+The query cache lives in the spec of the toc backend and not in a variable, so
+it cannot be let-bound.  It is emptied for BODY and the original cache is
+restored afterwards, so that redefined queries in BODY do not leak into other
+tests.  The mode buffer is for the functions which find the backend through the
+major mode."
   (declare (indent 0))
   `(with-temp-buffer
      (f90-ts-mode)
-     (let* ((lang  (f90-ts-toc--lang-require))
-            (saved (f90-ts-toc-lang-cache lang)))
-       (setf (f90-ts-toc-lang-cache lang) nil)
+     (let* ((spec  (f90-ts-mode-test--toc-spec))
+            (saved (f90-ts-toc-treesit-spec-cache spec)))
+       (setf (f90-ts-toc-treesit-spec-cache spec) nil)
        (unwind-protect
            (progn ,@body)
-         (setf (f90-ts-toc-lang-cache lang) saved)))))
+         (setf (f90-ts-toc-treesit-spec-cache spec) saved)))))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -101,46 +107,60 @@ The backend is looked up through the major mode, hence the mode buffer."
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-queries-cache-reused ()
   "Queries, capture keys and compiled query are computed once and shared."
   (f90-ts-mode-test--toc-with-fresh-cache
-    (should (eq (f90-ts-toc--queries-cache-get)
-                (f90-ts-toc--queries-cache-get)))
-    (should (eq (f90-ts-toc--queries) (f90-ts-toc--queries)))
-    (should (eq (f90-ts-toc--capture-keys) (f90-ts-toc--capture-keys)))
-    (should (eq (f90-ts-toc--tree-query) (f90-ts-toc--tree-query)))
-    (should (equal (f90-ts-toc--queries)
-                   (append f90-ts--nav-queries f90-ts-toc--fortran-extra-queries)))
-    (should (equal (f90-ts-toc--capture-keys)
-                   (cl-loop
-                    for (key . plist) in (f90-ts-toc--queries)
-                    collect (cons (plist-get plist :capture) key))))))
+    (let ((spec (f90-ts-mode-test--toc-spec)))
+      (should (eq (f90-ts-toc-treesit--cache spec)
+                  (f90-ts-toc-treesit--cache spec)))
+      ;; the cache is the one of the spec
+      (should (eq (f90-ts-toc-treesit--cache spec)
+                  (f90-ts-toc-treesit-spec-cache spec)))
+      (should (eq (f90-ts-toc-treesit--queries spec)
+                  (f90-ts-toc-treesit--queries spec)))
+      (should (eq (f90-ts-toc-treesit--capture-keys spec)
+                  (f90-ts-toc-treesit--capture-keys spec)))
+      (should (eq (f90-ts-toc-treesit--query spec)
+                  (f90-ts-toc-treesit--query spec)))
+      (should (equal (f90-ts-toc-treesit--queries spec)
+                     (append f90-ts--nav-queries
+                             f90-ts-toc--fortran-extra-queries)))
+      (should (equal (f90-ts-toc-treesit--capture-keys spec)
+                     (cl-loop
+                      for (key . plist) in (f90-ts-toc-treesit--queries spec)
+                      collect (cons (plist-get plist :capture) key)))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-queries-cache-stale-extra ()
   "A changed `f90-ts-toc--fortran-extra-queries' rebuilds the cache and the query."
   (f90-ts-mode-test--toc-with-fresh-cache
-   (let* ((cache (f90-ts-toc--queries-cache-get))
-          (query (f90-ts-toc--tree-query)))
-    (should-not (f90-ts-toc--query-plist "module_alias"))
+   (let* ((spec  (f90-ts-mode-test--toc-spec))
+          (cache (f90-ts-toc-treesit--cache spec))
+          (query (f90-ts-toc-treesit--query spec)))
+    (should-not (f90-ts-toc-treesit--plist spec "module_alias"))
     (let ((f90-ts-toc--fortran-extra-queries
            (cons f90-ts-mode-test--toc-alias-spec f90-ts-toc--fortran-extra-queries)))
-      (should-not (eq cache (f90-ts-toc--queries-cache-get)))
-      (should (f90-ts-toc--query-plist "module_alias"))
-      (should (equal (alist-get 'name_alias (f90-ts-toc--capture-keys))
+      (should-not (eq cache (f90-ts-toc-treesit--cache spec)))
+      (should (f90-ts-toc-treesit--plist spec "module_alias"))
+      ;; the label of the panel is part of the kinds, which follow the queries
+      (should (equal (f90-ts-toc--kind-prop "module_alias" :label) "alias"))
+      (should (equal (alist-get 'name_alias
+                                (f90-ts-toc-treesit--capture-keys spec))
                      "module_alias"))
       ;; the compiled query was dropped with the old cache
-      (should-not (eq query (f90-ts-toc--tree-query))))
+      (should-not (eq query (f90-ts-toc-treesit--query spec))))
     ;; back to the original value: the alias is gone again
-    (should-not (f90-ts-toc--query-plist "module_alias"))
-    (should-not (assq 'name_alias (f90-ts-toc--capture-keys))))))
+    (should-not (f90-ts-toc-treesit--plist spec "module_alias"))
+    (should-not (f90-ts-toc--kind-prop "module_alias" :label))
+    (should-not (assq 'name_alias (f90-ts-toc-treesit--capture-keys spec))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-queries-cache-stale-nav ()
   "The cache goes by identity: a new list with equal content is rebuilt."
   (f90-ts-mode-test--toc-with-fresh-cache
-   (let* ((cache   (f90-ts-toc--queries-cache-get))
-          (queries (f90-ts-toc--queries)))
+   (let* ((spec    (f90-ts-mode-test--toc-spec))
+          (cache   (f90-ts-toc-treesit--cache spec))
+          (queries (f90-ts-toc-treesit--queries spec)))
     (let ((f90-ts--nav-queries (copy-sequence f90-ts--nav-queries)))
-      (should-not (eq cache (f90-ts-toc--queries-cache-get)))
-      (should (equal queries (f90-ts-toc--queries)))))))
+      (should-not (eq cache (f90-ts-toc-treesit--cache spec)))
+      (should (equal queries (f90-ts-toc-treesit--queries spec)))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-query-plist ()
@@ -152,14 +172,21 @@ The backend is looked up through the major mode, hence the mode buffer."
                       :query   "(module (module_statement (name) @name_duplicate))"))
          (f90-ts-toc--fortran-extra-queries
           (cons duplicate f90-ts-toc--fortran-extra-queries)))
-    (should (equal (plist-get (f90-ts-toc--query-plist "module") :label)
-                   "module"))
-    (should (equal (plist-get (f90-ts-toc--query-plist "procedure_statement")
-                              :parent)
-                   '("interface" "derived_type_procedures")))
-    (should-not (f90-ts-toc--query-plist "no_such_kind"))
-    ;; no conversion of symbols
-    (should-not (f90-ts-toc--query-plist 'module)))))
+    (let ((spec (f90-ts-mode-test--toc-spec)))
+      (should (equal (plist-get (f90-ts-toc-treesit--plist spec "module") :label)
+                     "module"))
+      (should (equal (plist-get (f90-ts-toc-treesit--plist
+                                 spec "procedure_statement")
+                                :parent)
+                     '("interface" "derived_type_procedures")))
+      (should-not (f90-ts-toc-treesit--plist spec "no_such_kind"))
+      ;; no conversion of symbols
+      (should-not (f90-ts-toc-treesit--plist spec 'module))
+      ;; the label of the panel comes from the kinds, not from the engine
+      (should (equal (f90-ts-toc--kind-prop "module" :label) "module"))
+      (should (equal (f90-ts-toc--kind-prop "procedure_statement" :label)
+                     "procedure"))
+      (should-not (f90-ts-toc--kind-prop "no_such_kind" :label))))))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -168,7 +195,7 @@ The backend is looked up through the major mode, hence the mode buffer."
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-combine-captures ()
   "Names are paired with the struct before them."
   ;; the nodes are replaced by strings, they are only passed on
-  (should (equal (f90-ts-toc--tree-combine-captures
+  (should (equal (f90-ts-toc-treesit--combine-captures
                   '((struct . "S1") (name_a . "N1")
                     (struct . "S2")
                     (struct . "S3") (name_b . "N2") (name_c . "N3")))
@@ -177,10 +204,10 @@ The backend is looked up through the major mode, hence the mode buffer."
                    (name_b "S3" "N2")
                    (name_c "S3" "N3"))))
   ;; captures before the first struct are dropped
-  (should (equal (f90-ts-toc--tree-combine-captures
+  (should (equal (f90-ts-toc-treesit--combine-captures
                   '((name_x . "X") (struct . "S")))
                  '((nil "S" nil))))
-  (should-not (f90-ts-toc--tree-combine-captures nil)))
+  (should-not (f90-ts-toc-treesit--combine-captures nil)))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -211,7 +238,8 @@ end module
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-entity-key ()
   "Key of an entity from capture symbol, anonymous kinds and parent."
   (f90-ts-mode-test--toc-with-root root f90-ts-mode-test--toc-entity-text
-    (let* ((keys   (f90-ts-toc--capture-keys))
+    (let* ((spec   (f90-ts-mode-test--toc-spec))
+           (keys   (f90-ts-toc-treesit--capture-keys spec))
            (module (car (f90-ts-mode-test--toc-nodes root "module")))
            (ifaces (f90-ts-mode-test--toc-nodes root "interface"))
            (procs  (f90-ts-mode-test--toc-nodes root "procedure_statement"))
@@ -229,21 +257,21 @@ end module
       (should in-iface)
       (should bound)
       ;; named by the capture symbol
-      (should (equal (f90-ts-toc--entity-key 'name_module module keys)
+      (should (equal (f90-ts-toc-treesit--entity-key spec 'name_module module keys)
                      "module"))
-      (should (equal (f90-ts-toc--entity-key 'name_interface (nth 0 ifaces) keys)
+      (should (equal (f90-ts-toc-treesit--entity-key spec 'name_interface (nth 0 ifaces) keys)
                      "interface"))
-      ;; no name: only the kinds in `f90-ts-toc--anonymous-kind-p' are listed
-      (should (equal (f90-ts-toc--entity-key nil (nth 1 ifaces) keys)
+      ;; no name: only the node types in the `anonymous' slot of the spec are listed
+      (should (equal (f90-ts-toc-treesit--entity-key spec nil (nth 1 ifaces) keys)
                      "interface"))
-      (should (equal (f90-ts-toc--entity-key nil (nth 2 ifaces) keys)
+      (should (equal (f90-ts-toc-treesit--entity-key spec nil (nth 2 ifaces) keys)
                      "interface"))
-      (should-not (f90-ts-toc--entity-key nil module keys))
+      (should-not (f90-ts-toc-treesit--entity-key spec nil module keys))
       ;; :parent: procedure statements count inside of an interface and as
       ;; type-bound procedures of a derived type
-      (should (equal (f90-ts-toc--entity-key 'name_iface_proc in-iface keys)
+      (should (equal (f90-ts-toc-treesit--entity-key spec 'name_iface_proc in-iface keys)
                      "procedure_statement"))
-      (should (equal (f90-ts-toc--entity-key 'name_iface_proc bound keys)
+      (should (equal (f90-ts-toc-treesit--entity-key spec 'name_iface_proc bound keys)
                      "procedure_statement"))
       ;; with another :parent the type-bound procedure is not listed
       (let ((f90-ts-toc--fortran-extra-queries
@@ -254,13 +282,13 @@ end module
                      :query   "(procedure_statement (procedure_kind) declarator: (method_name) @name_iface_proc)"
                      :leaf    t)
                    f90-ts-toc--fortran-extra-queries)))
-        (should (equal (f90-ts-toc--entity-key 'name_iface_proc in-iface
-                                               (f90-ts-toc--capture-keys))
+        (should (equal (f90-ts-toc-treesit--entity-key spec 'name_iface_proc in-iface
+                                               (f90-ts-toc-treesit--capture-keys spec))
                        "procedure_statement"))
-        (should-not (f90-ts-toc--entity-key 'name_iface_proc bound
-                                            (f90-ts-toc--capture-keys))))
+        (should-not (f90-ts-toc-treesit--entity-key spec 'name_iface_proc bound
+                                            (f90-ts-toc-treesit--capture-keys spec))))
       ;; a capture symbol without key is a bug of the queries
-      (should-error (f90-ts-toc--entity-key 'no_such_capture module keys)))))
+      (should-error (f90-ts-toc-treesit--entity-key spec 'no_such_capture module keys)))))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -268,10 +296,10 @@ end module
 
 (defun f90-ts-mode-test--toc-contains-pos (node groups)
   "Return the position of the `contains' of NODE, or nil.
-GROUPS is the table of `f90-ts-toc--tree-entity-groups', which decides which
-nodes are structures, as in `f90-ts-toc--tree-make-entries'.  Needs a buffer
-in `f90-ts-mode', since the backend is found through the major mode."
-  (f90-ts-toc--separator-pos node (lambda (n) (gethash n groups))))
+GROUPS is the table of `f90-ts-toc-treesit--entity-groups', which decides which
+nodes are structures, as in `f90-ts-toc-treesit--make-entries'."
+  (f90-ts-toc-treesit--separator-pos
+   (f90-ts-mode-test--toc-spec) node groups))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-contains-pos-nesting ()
@@ -285,7 +313,7 @@ in `f90-ts-mode', since the backend is found through the major mode."
               "    end subroutine\n"
               "  end subroutine\n"
               "end module\n")
-    (let* ((groups (f90-ts-toc--tree-entity-groups root))
+    (let* ((groups (f90-ts-toc-treesit--entity-groups (f90-ts-mode-test--toc-spec) root))
            (module (car (f90-ts-mode-test--toc-nodes root "module")))
            (subs   (f90-ts-mode-test--toc-nodes root "subroutine")))
       (should (= (length subs) 2))
@@ -307,7 +335,7 @@ in `f90-ts-mode', since the backend is found through the major mode."
               "    procedure :: p\n"
               "  end type\n"
               "end module\n")
-    (let ((groups (f90-ts-toc--tree-entity-groups root))
+    (let ((groups (f90-ts-toc-treesit--entity-groups (f90-ts-mode-test--toc-spec) root))
           (module (car (f90-ts-mode-test--toc-nodes root "module"))))
       (should-not (f90-ts-mode-test--toc-contains-pos module groups)))))
 
@@ -331,7 +359,7 @@ in `f90-ts-mode', since the backend is found through the major mode."
                       "  end subroutine\n"
                       "end module\n")))
     (f90-ts-mode-test--toc-with-root root text
-      (let* ((table (f90-ts-toc--tree-node-table root))
+      (let* ((table (f90-ts-toc-treesit--node-table (f90-ts-mode-test--toc-spec) root))
              (entries (lambda (type)
                         (mapcar (lambda (n) (gethash n table))
                                 (f90-ts-mode-test--toc-nodes root type))))
@@ -362,9 +390,9 @@ in `f90-ts-mode', since the backend is found through the major mode."
         (should (equal (f90-ts-toc-entry-span (nth 0 (car decls)))
                        (f90-ts-toc-entry-span (nth 1 (car decls)))))
         (should (equal (f90-ts-toc-entry-span (car (car decls)))
-                       (f90-ts-toc--node-span-trimmed decl-node)))
+                       (f90-ts-toc-treesit--node-span-trimmed decl-node)))
         ;; lines have neither contains nor doc comments, even if there is one
-        (should (f90-ts-toc--doc-start decl-node))
+        (should (f90-ts-toc-treesit--doc-start (f90-ts-mode-test--toc-spec) decl-node))
         (should-not (cl-some #'f90-ts-toc-entry-separator (car decls)))
         (should-not (cl-some #'f90-ts-toc-entry-doc-beg (car decls)))
         ;; structures have the doc comments
@@ -387,7 +415,7 @@ in `f90-ts-mode', since the backend is found through the major mode."
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-node-table-interfaces ()
   "Entries of interface blocks and of procedures inside of them."
   (f90-ts-mode-test--toc-with-root root f90-ts-mode-test--toc-entity-text
-    (let* ((table  (f90-ts-toc--tree-node-table root))
+    (let* ((table  (f90-ts-toc-treesit--node-table (f90-ts-mode-test--toc-spec) root))
            (ifaces (f90-ts-mode-test--toc-nodes root "interface"))
            (procs  (f90-ts-mode-test--toc-nodes root "procedure_statement"))
            (names  (lambda (node)
@@ -419,7 +447,7 @@ in `f90-ts-mode', since the backend is found through the major mode."
   "Type-bound procedures, generic bindings and finalizers are lines.
 Each name of a statement is an entry, they share the span of the statement."
   (f90-ts-mode-test--toc-with-root root f90-ts-mode-test--toc-bound-text
-    (let* ((table   (f90-ts-toc--tree-node-table root))
+    (let* ((table   (f90-ts-toc-treesit--node-table (f90-ts-mode-test--toc-spec) root))
            (entries (lambda (type)
                       (mapcar (lambda (n) (gethash n table))
                               (f90-ts-mode-test--toc-nodes root type))))
