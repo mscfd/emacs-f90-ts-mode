@@ -118,7 +118,7 @@ evaluating it again.  This keeps the result `eq' as long as nothing changed."
     ("submodule"               :face f90-ts-toc-module-face    :short "smod" :symbol #x26c0) ; ⛀
     ("subroutine"              :face f90-ts-toc-procedure-face :short "sub"  :symbol #x2735  ; ✵
      :collapsed t)
-    ("function"                :face f90-ts-toc-procedure-face :short "fun"  :symbol #x03bb  ; λ
+    ("function"                :face f90-ts-toc-procedure-face :short "fun"  :symbol #x1d453 ; 𝑓 (#x03bb = λ)
      :collapsed t)
     ("module_procedure"        :face f90-ts-toc-procedure-face :short "proc" :symbol #x2699  ; ⚙
      :collapsed t)
@@ -133,7 +133,7 @@ evaluating it again.  This keeps the result `eq' as long as nothing changed."
      :struct-p nil)
     ("final_statement"         :face f90-ts-toc-procedure-face :short "fin"  :symbol #x22a0  ; ⊠
      :struct-p nil)
-    ("variable_declaration"    :face f90-ts-toc-variable-face  :short "var"  :symbol #x03b1  ; α
+    ("variable_declaration"    :face f90-ts-toc-variable-face  :short "var"  :symbol #x03be  ; ξ (#x03b1 = α)
      :struct-p nil
      :group "variable_group")
     ("variable_group"          :face f90-ts-toc-variable-face  :short "vars" :symbol #x2261  ; ≡
