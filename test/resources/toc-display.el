@@ -803,14 +803,6 @@ subroutine declared inside an interface."
                (f90-ts-mode-test--toc-pos "^  interface$")))))
 
 
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--fold-key-binding ()
-  "The keys . and + are bound to the fold toggle."
-  (should (eq (lookup-key f90-ts-toc-mode-map ".")
-              'f90-ts-toc-buffer-toggle-fold))
-  (should (eq (lookup-key f90-ts-toc-mode-map "+")
-              'f90-ts-toc-buffer-toggle-fold)))
-
-
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--kind-predicates ()
   "`f90-ts-toc--non-struct-kind-p' reports the kinds which are a single line.
 Only the variable group has no line while it is expanded."

@@ -224,8 +224,8 @@ and `f90-ts-toc--stop'.")
   :doc "Keymap for `f90-ts-toc-mode'."
   "RET"              #'f90-ts-toc-buffer-jump
   "SPC"              #'f90-ts-toc-buffer-preview
-  "n"                #'next-line
   "p"                #'previous-line
+  "n"                #'next-line
   "g"                #'f90-ts-toc-buffer-refresh
   "m"                #'f90-ts-toc-buffer-mark-node
   "M"                #'f90-ts-toc-buffer-mark-node-with-doc
@@ -234,11 +234,9 @@ and `f90-ts-toc--stop'.")
   "w"                #'f90-ts-toc-buffer-narrow-node
   "D"                #'f90-ts-toc-buffer-delete-registers
   "j"                #'f90-ts-toc-buffer-cycle-jump-registers
-  "."                #'f90-ts-toc-buffer-toggle-fold
-  "+"                #'f90-ts-toc-buffer-toggle-fold
+  "TAB"              #'f90-ts-toc-buffer-toggle-fold
   ">"                #'f90-ts-toc-buffer-expand-subtree
   "<"                #'f90-ts-toc-buffer-collapse-subtree
-  "C-."              #'f90-ts-toc-buffer-collapse-subtree
   "Z"                #'f90-ts-toc-buffer-reset-folds
   "d"                #'f90-ts-toc-buffer-toggle-doc-comments
   "a"                #'f90-ts-toc-buffer-cycle-label-style
@@ -248,8 +246,8 @@ and `f90-ts-toc--stop'.")
   "r"                #'f90-ts-toc-buffer-toggle-regexp
   "x"                #'f90-ts-toc-buffer-filter-clear
   "f"                #'f90-ts-toc-buffer-toggle-filter-dim
-  "TAB"              #'f90-ts-toc-buffer-toggle-refs
-  "<backtab>"        #'f90-ts-toc-buffer-collapse-all-refs
+  "."                #'f90-ts-toc-buffer-toggle-refs
+  ","                #'f90-ts-toc-buffer-collapse-all-refs
   "R"                #'f90-ts-toc-buffer-toggle-refs-show
   "q"                #'f90-ts-toc-buffer-quit
   "?"                #'f90-ts-toc-transient
@@ -373,16 +371,18 @@ STATE is a boolean, shown as on or off, or a string shown as it is."
 (transient-define-prefix f90-ts-toc-transient ()
   "Transient menu for the F90-TS TOC side panel.
 The keys are the same as in `f90-ts-toc-mode-map'."
-  [["Entry"
-    ("RET" "Jump to entry"    f90-ts-toc-buffer-jump)
-    ("SPC" "Preview entry"    f90-ts-toc-buffer-preview :transient t)
-    ("TAB" "Toggle references" f90-ts-toc-buffer-toggle-refs :transient t)
-    ("<backtab>" "Collapse all references" f90-ts-toc-buffer-collapse-all-refs :transient t)
-    (">"   "Expand subtree"   f90-ts-toc-buffer-expand-subtree :transient t)
-    ("<"   "Collapse subtree" f90-ts-toc-buffer-collapse-subtree :transient t)
-    ("Z"   "Reset folds"      f90-ts-toc-buffer-reset-folds :transient t)
-    ("n"   "Next line"        next-line :transient t)
-    ("p"   "Previous line"    previous-line :transient t)]
+  [["Navigation"
+    ("RET" "Jump to entry"     f90-ts-toc-buffer-jump)
+    ("SPC" "Preview entry"     f90-ts-toc-buffer-preview :transient t)
+    ("p"   "Previous line"     previous-line :transient t)
+    ("n"   "Next line"         next-line :transient t)]
+   ["Tree"
+    ("TAB" "Toggle node children"    f90-ts-toc-buffer-toggle-fold :transient t)
+    (">"   "Expand subtree"    f90-ts-toc-buffer-expand-subtree :transient t)
+    ("<"   "Collapse subtree"  f90-ts-toc-buffer-collapse-subtree :transient t)
+    ("Z"   "Reset folds"       f90-ts-toc-buffer-reset-folds :transient t)
+    ("."   "Toggle references" f90-ts-toc-buffer-toggle-refs :transient t)
+    (","   "Collapse all references" f90-ts-toc-buffer-collapse-all-refs :transient t)]
    ["Node"
     ("m"   "Mark/unmark"      f90-ts-toc-buffer-mark-node)
     ("M"   "Mark/unmark with doc comments"
@@ -394,10 +394,6 @@ The keys are the same as in `f90-ts-toc-mode-map'."
     ("D"   "Delete registers in span"
      f90-ts-toc-buffer-delete-registers :transient t)]]
   [["Options"
-    ("." (lambda ()
-           (f90-ts-toc--transient-state
-            "Entry expanded" (f90-ts-toc--fold-at-point-p)))
-     f90-ts-toc-buffer-toggle-fold :transient t)
     ("d" (lambda ()
            (f90-ts-toc--transient-state
             "Preceding doc comments" f90-ts-toc-include-doc-comments))

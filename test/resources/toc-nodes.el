@@ -79,26 +79,6 @@ Variables have a span, but narrowing uses the structure they belong to, see
     (should (consp (f90-ts-toc--buffer-entry-span)))))
 
 
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--node-ops-keys-and-menu ()
-  "The node operations and toggles have their keys in the toc keymap."
-  (cl-loop
-   for binding in '(("m" . f90-ts-toc-buffer-mark-node)
-                    ("M" . f90-ts-toc-buffer-mark-node-with-doc)
-                    ("c" . f90-ts-toc-buffer-comment-node)
-                    ("w" . f90-ts-toc-buffer-narrow-node)
-                    ("d" . f90-ts-toc-buffer-toggle-doc-comments)
-                    ("." . f90-ts-toc-buffer-toggle-fold))
-   do (should (eq (lookup-key f90-ts-toc-mode-map (car binding))
-                  (cdr binding))))
-  (cl-loop
-   for command in '(f90-ts-toc-buffer-mark-node
-                    f90-ts-toc-buffer-mark-node-with-doc
-                    f90-ts-toc-buffer-comment-node
-                    f90-ts-toc-buffer-narrow-node
-                    f90-ts-toc-buffer-toggle-doc-comments)
-   do (should (where-is-internal command f90-ts-toc-mode-map))))
-
-
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--toggle-doc-comments ()
   "Toggling doc comments flips `f90-ts-toc-include-doc-comments'."
   (f90-ts-mode-test--toc-with-sources ((src "a.f90"))

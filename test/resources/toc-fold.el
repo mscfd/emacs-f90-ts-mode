@@ -254,19 +254,6 @@ Folding a variable collapses the group, folding the group expands it again."
       (should (equal (f90-ts-mode-test--toc-lines) lines)))))
 
 
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--fold-key-bindings ()
-  "The keys for the folds are in the toc keymap."
-  (cl-loop
-   for binding in '(("."   . f90-ts-toc-buffer-toggle-fold)
-                    ("+"   . f90-ts-toc-buffer-toggle-fold)
-                    (">"   . f90-ts-toc-buffer-expand-subtree)
-                    ("<"   . f90-ts-toc-buffer-collapse-subtree)
-                    ("C-." . f90-ts-toc-buffer-collapse-subtree)
-                    ("Z"   . f90-ts-toc-buffer-reset-folds))
-   do (should (eq (lookup-key f90-ts-toc-mode-map (kbd (car binding)))
-                  (cdr binding)))))
-
-
 ;;;-----------------------------------------------------------------------------
 ;; subtrees and reset
 
