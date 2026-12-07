@@ -235,7 +235,7 @@ once, the cached count is appended."
     (if state
         (let ((expanded (f90-ts-toc-refs-state-expanded state))
               (items    (f90-ts-toc-refs-state-items state)))
-          (format "%s %d" (if expanded "▾" "▸") (length items)))
+          (format "%s%d" (if expanded "▾" "▸") (length items)))
       "▸")))
 
 

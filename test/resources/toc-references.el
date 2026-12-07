@@ -262,7 +262,7 @@ expanding again uses the cache, and a prefix argument fetches again."
     (f90-ts-toc-buffer-toggle-refs)
     (should (equal (f90-ts-mode-test--toc-lines)
                    '("mod: m ▸" "  var: a ▸" "  var: b ▸" "  ---contains---"
-                     "  subr: s ▾ 5"
+                     "  subr: s ▾5"
                      "    → s"
                      "    → f"
                      "    ↳ alpha.f90:12"
@@ -270,11 +270,11 @@ expanding again uses the cache, and a prefix argument fetches again."
                      "    ↳ other.f90:3"
                      "    var: x ▸" "  fun: f ▸")))
     ;; point stays on the entry
-    (should (equal (f90-ts-mode-test--toc-current-line) "subr: s ▾ 5"))
+    (should (equal (f90-ts-mode-test--toc-current-line) "subr: s ▾5"))
     (should (equal f90-ts-mode-test--toc-xref-queries '("s")))
     ;; collapse: the count stays
     (f90-ts-toc-buffer-toggle-refs)
-    (should (equal (nth 4 (f90-ts-mode-test--toc-lines)) "  subr: s ▸ 5"))
+    (should (equal (nth 4 (f90-ts-mode-test--toc-lines)) "  subr: s ▸5"))
     (should (= (length (f90-ts-mode-test--toc-lines)) 7))
     ;; expand again from the cache
     (f90-ts-toc-buffer-toggle-refs)
@@ -296,7 +296,7 @@ expanding again uses the cache, and a prefix argument fetches again."
     (f90-ts-mode-test--toc-goto-match "other\\.f90:3")
     (f90-ts-toc-buffer-toggle-refs)
     (should (= (length (f90-ts-mode-test--toc-lines)) 7))
-    (should (equal (f90-ts-mode-test--toc-current-line) "subr: s ▸ 5"))))
+    (should (equal (f90-ts-mode-test--toc-current-line) "subr: s ▸5"))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-no-references ()
@@ -308,7 +308,7 @@ The `contains' line has no references and no indicator."
     (f90-ts-mode-test--toc-goto-line 1)
     (f90-ts-toc-buffer-toggle-refs)
     (should (equal (seq-take (f90-ts-mode-test--toc-lines) 2)
-                   '("mod: m ▾ 0" "  var: a ▸")))
+                   '("mod: m ▾0" "  var: a ▸")))
     (f90-ts-mode-test--toc-goto-match "contains")
     (should-error (f90-ts-toc-buffer-toggle-refs) :type 'user-error)
     ;; no query for the separator
@@ -335,7 +335,7 @@ The `contains' line has no references and no indicator."
     (f90-ts-toc-buffer-collapse-all-refs)
     (should (equal (f90-ts-mode-test--toc-lines)
                    '("mod: m ▸" "  var: a ▸" "  var: b ▸" "  ---contains---"
-                     "  subr: s ▸ 5" "    var: x ▸ 1" "  fun: f ▸")))
+                     "  subr: s ▸5" "    var: x ▸1" "  fun: f ▸")))
     ;; both were fetched once
     (should (equal (sort (copy-sequence f90-ts-mode-test--toc-xref-queries)
                          #'string<)
@@ -453,7 +453,7 @@ Stale references are dimmed, the refresh happens lazily, one entry per step."
     (f90-ts-mode-test--toc-goto-match "subr: s")
     (f90-ts-toc-buffer-toggle-refs)
     (should (equal f90-ts-mode-test--toc-xref-queries '("s" "s")))
-    (should (equal (f90-ts-mode-test--toc-current-line) "subr: s ▾ 5"))))
+    (should (equal (f90-ts-mode-test--toc-current-line) "subr: s ▾5"))))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -685,7 +685,7 @@ the face and the property of the dimmed entries, so that walking skips them."
       (f90-ts-toc--set-filter "s"))
     (let ((dimmed (f90-ts-mode-test--toc-nomatch-lines)))
       (should (member "mod: m ▸" dimmed))
-      (should-not (member "subr: s ▾ 5" dimmed))
+      (should-not (member "subr: s ▾5" dimmed))
       (cl-loop
        for text in f90-ts-mode-test--toc-ref-texts
        do (should-not (member text dimmed))))
@@ -697,7 +697,7 @@ the face and the property of the dimmed entries, so that walking skips them."
     (with-current-buffer f90-ts-toc--buffer-name
       (f90-ts-toc--set-filter "f"))
     (let ((dimmed (f90-ts-mode-test--toc-nomatch-lines)))
-      (should (member "subr: s ▾ 5" dimmed))
+      (should (member "subr: s ▾5" dimmed))
       (should-not (member "fun: f ▸" dimmed))
       (cl-loop
        for text in f90-ts-mode-test--toc-ref-texts
@@ -727,7 +727,7 @@ They have no marker, they are confined together with the entry above them."
     (f90-ts-mode-test--toc-goto-match "\\`\\s-*fun: f")
     (f90-ts-toc-buffer-narrow-node)
     (let ((dimmed (f90-ts-mode-test--toc-confine-dimmed-lines)))
-      (should (member "subr: s ▾ 5" dimmed))
+      (should (member "subr: s ▾5" dimmed))
       (cl-loop
        for text in f90-ts-mode-test--toc-ref-texts
        do (should (member text dimmed)))
@@ -736,7 +736,7 @@ They have no marker, they are confined together with the entry above them."
     (f90-ts-mode-test--toc-goto-match "\\`\\s-*subr: s")
     (f90-ts-toc-buffer-narrow-node)
     (let ((dimmed (f90-ts-mode-test--toc-confine-dimmed-lines)))
-      (should-not (member "subr: s ▾ 5" dimmed))
+      (should-not (member "subr: s ▾5" dimmed))
       (cl-loop
        for text in f90-ts-mode-test--toc-ref-texts
        do (should-not (member text dimmed)))
@@ -962,7 +962,7 @@ wherever in the line the reference is.  The module encloses it."
     (f90-ts-toc-buffer-toggle-refs)
     ;; the reference in the declaration is one of the module, not of b
     (should (equal (seq-subseq (f90-ts-mode-test--toc-lines) 4 7)
-                   '("  subr: s ▾ 2" "    → m" "    → s")))))
+                   '("  subr: s ▾2" "    → m" "    → s")))))
 
 
 (provide 'toc-references)
