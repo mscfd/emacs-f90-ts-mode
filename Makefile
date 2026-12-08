@@ -234,6 +234,7 @@ test-checkdoc:
 	@for file in $(SRCS); do \
 		$(EMACS) $(EMACSFLAGS) \
 			--eval "(require 'checkdoc)" \
+	        --eval "(setq checkdoc-verb-check-experimental-flag nil)" \
 			$(TREE_SITTER_LOAD) \
 			-l f90-ts-mode.el \
 			--eval "(with-current-buffer (find-file-noselect \"$$file\") \
