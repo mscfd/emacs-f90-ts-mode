@@ -386,8 +386,9 @@ other overlays, for example the position mark, hide their face for
   "Return the trimmed toc lines dimmed due to not match the filter regexp.
 This applies if `f90-ts-toc-filter-dim' is non-nil.  The lines are found by the
 text property `f90-ts-toc-nomatch', and each of them must also have
-`f90-ts-toc-filter-dimmed-face'.  Dimming outside the confine is not included,
-see `f90-ts-mode-test--toc-confine-dimmed-lines'."
+`f90-ts-toc-filter-dimmed-face' on its label, the suffix has a face of its own.
+Dimming outside the confine is not included,
+ see `f90-ts-mode-test--toc-confine-dimmed-lines'."
   (with-current-buffer f90-ts-toc--buffer-name
     (save-excursion
       (goto-char (f90-ts-toc--buffer-body-start))
@@ -395,10 +396,15 @@ see `f90-ts-mode-test--toc-confine-dimmed-lines'."
        until (eobp)
        when (get-text-property (point) 'f90-ts-toc-nomatch)
        collect (progn
+                 ;; the label has the face, not the suffix, which has the
+                 ;; face of its own, like the fold count
                  (should (memq 'f90-ts-toc-filter-dimmed-face
                                (ensure-list
-                                (get-text-property (1- (line-end-position))
-                                                   'face))))
+                                (get-text-property
+                                 (save-excursion
+                                   (skip-chars-forward " \t")
+                                   (point))
+                                 'face))))
                  (string-trim (buffer-substring-no-properties
                                (point) (line-end-position))))
        do (forward-line 1)))))

@@ -672,20 +672,22 @@ face of its own."
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-faces-filter ()
   "The filter dims the references of an entry like the entry itself.
-If the entry matches, its references keep their faces.  If it does not, they get
-the face and the property of the dimmed entries, so that walking skips them."
+If the entry is shown by the filter, its references keep their faces.  If it is
+dimmed, they get the face and the property of the dimmed entries, so that
+walking skips them.  A parent of a match is shown, so it is not dimmed."
   (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
     (f90-ts-mode-test--toc-xref-fill)
     (setq f90-ts-toc-filter-dim t)
     (f90-ts-mode-test--toc-open-selected src)
     (f90-ts-mode-test--toc-goto-line 5)
     (f90-ts-toc-buffer-toggle-refs)
-    ;; s matches: only the other entries are dimmed
+    ;; s matches: m is its parent, so only the entries beside s are dimmed
     (with-current-buffer f90-ts-toc--buffer-name
       (f90-ts-toc--set-filter "s"))
     (let ((dimmed (f90-ts-mode-test--toc-nomatch-lines)))
-      (should (member "mod: m ▸" dimmed))
+      (should-not (member "mod: m ▸" dimmed))
       (should-not (member "subr: s ▾5" dimmed))
+      (should (member "fun: f ▸" dimmed))
       (cl-loop
        for text in f90-ts-mode-test--toc-ref-texts
        do (should-not (member text dimmed))))
@@ -693,10 +695,12 @@ the face and the property of the dimmed entries, so that walking skips them."
                   (f90-ts-mode-test--toc-ref-faces "→ s")))
     (should (memq 'f90-ts-toc-ref-external-face
                   (f90-ts-mode-test--toc-ref-faces "↳ alpha.f90:12")))
-    ;; s does not match: its references are dimmed, in whatever file they are
+    ;; s does not match: its references are dimmed, in whatever file they are,
+    ;; the parent m of the match f is not
     (with-current-buffer f90-ts-toc--buffer-name
       (f90-ts-toc--set-filter "f"))
     (let ((dimmed (f90-ts-mode-test--toc-nomatch-lines)))
+      (should-not (member "mod: m ▸" dimmed))
       (should (member "subr: s ▾5" dimmed))
       (should-not (member "fun: f ▸" dimmed))
       (cl-loop
@@ -713,6 +717,51 @@ the face and the property of the dimmed entries, so that walking skips them."
     (should-not (f90-ts-mode-test--toc-nomatch-lines))
     (should (memq 'f90-ts-toc-ref-internal-face
                   (f90-ts-mode-test--toc-ref-faces "→ s")))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-faces-filter-folded ()
+  "The collapsed entry which a match is below is not dimmed, nor its references.
+The line of the entry stands for the match below it, which is not shown while
+the entry is collapsed.  The references belong to the entry, so they are not
+dimmed either.  The entries which do not lead to a match are dimmed."
+  (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
+    (f90-ts-mode-test--toc-xref-fill)
+    (setq f90-ts-toc-filter-dim t)
+    (f90-ts-mode-test--toc-open-selected src)
+    (f90-ts-mode-test--toc-goto-line 5)
+    (f90-ts-toc-buffer-toggle-refs)
+    ;; collapse s
+    (f90-ts-mode-test--toc-goto-match "\\`\\s-*subr: s")
+    (f90-ts-toc-buffer-toggle-fold)
+    ;; x is below s
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc--set-filter "x"))
+    (let ((dimmed (f90-ts-mode-test--toc-nomatch-lines)))
+      (should-not (cl-some (lambda (line)
+                             (string-prefix-p "mod: m" line))
+                           dimmed))
+      (should-not (cl-some (lambda (line)
+                             (string-prefix-p "subr: s" line))
+                           dimmed))
+      (should (cl-some (lambda (line)
+                         (string-prefix-p "fun: f" line))
+                       dimmed))
+      (cl-loop
+       for text in f90-ts-mode-test--toc-ref-texts
+       do (should-not (member text dimmed))))
+    ;; the fold is in effect: x has no line while s is collapsed
+    (should-not (cl-some (lambda (line)
+                           (string-match-p "var: x" line))
+                         (f90-ts-mode-test--toc-lines)))
+    ;; expanding s shows x, which is not dimmed
+    (f90-ts-mode-test--toc-goto-match "\\`\\s-*subr: s")
+    (f90-ts-toc-buffer-toggle-fold)
+    (should (cl-some (lambda (line)
+                       (string-match-p "var: x" line))
+                     (f90-ts-mode-test--toc-lines)))
+    (should-not (cl-some (lambda (line)
+                           (string-prefix-p "var: x" line))
+                         (f90-ts-mode-test--toc-nomatch-lines)))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--refs-faces-narrowed ()

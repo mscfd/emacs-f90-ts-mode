@@ -19,7 +19,7 @@
 ;; These subtests check folding the entries of the toc buffer: the initial
 ;; state of the kinds, the variable groups and interface blocks, the entries
 ;; which are not folded, the commands for subtrees, that folds survive a
-;; rebuild of the toc and that a filter suspends them.  The toc is built from
+;; rebuild of the toc and how they interact with a filter.  The toc is built from
 ;; the real grammar of `f90-ts-mode-test--toc-fold-text', and, unlike in the
 ;; other groups, the kinds say which entries are collapsed initially, see
 ;; `f90-ts-mode-test--toc-expand-all'.
@@ -386,17 +386,113 @@ the record of an earlier one would be used by the group which follows it."
 ;; filter and line suffix
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--fold-filter ()
-  "An active filter suspends the folds: no counts, no group lines."
-  (let ((f90-ts-toc--filter               "")
-        (f90-ts-toc--filter-is-regexp     nil)
-        (f90-ts-toc--filter-valid-pattern nil))
-    (f90-ts-mode-test--toc-fold-with-real src
-      (f90-ts-toc--set-filter "x")
-      (should (equal (f90-ts-mode-test--toc-lines)
-                     '("mod: m" "  ---contains---" "  subr: p" "    var: x")))
-      (f90-ts-toc--set-filter "")
-      (should (equal (f90-ts-mode-test--toc-lines)
-                     (f90-ts-mode-test--toc-fold-initial-lines))))))
+  "An active filter keeps the folds: a collapsed entry stands for what is below.
+It is kept if an entry below it matches, and shows the count of all its
+children.  It has to be expanded to show the matches.  Folding works while the
+filter is active, and the state is the same with and without the filter."
+  (f90-ts-mode-test--toc-fold-with-real src
+    (f90-ts-toc--set-filter "x")
+    ;; x is below the collapsed p, the count is that of all children of p
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m" "  subr: p +2")))
+    ;; expanding p shows the match, the interface block without a match is
+    ;; not shown
+    (f90-ts-mode-test--toc-fold-at 2)    ; "subr: p +2"
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m" "  subr: p" "    var: x")))
+    ;; the state stays when the filter is cleared
+    (f90-ts-toc--set-filter "")
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   (append (butlast (f90-ts-mode-test--toc-fold-initial-lines))
+                           '("  subr: p" "    var: x" "    ifc: interface +1"))))
+    ;; and a fold made without the filter is in effect with it
+    (f90-ts-mode-test--toc-fold-at 7)    ; collapse "subr: p"
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   (f90-ts-mode-test--toc-fold-initial-lines)))
+    (f90-ts-toc--set-filter "x")
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m" "  subr: p +2")))
+    (f90-ts-toc--set-filter "")
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   (f90-ts-mode-test--toc-fold-initial-lines)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--fold-filter-collapsed-match ()
+  "A collapsed entry with a match below it is kept, and can be expanded.
+The match is in the generic interface, which is collapsed.  Its line stands for
+the match.  Expanding it shows the match.  The separator does not match, it is hidden."
+  (f90-ts-mode-test--toc-fold-with-real src
+    (f90-ts-toc--set-filter "sub1")
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m" "  ifc: gen +1")))
+    (f90-ts-mode-test--toc-fold-at 2)    ; "ifc: gen +1"
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m" "  ifc: gen" "    proc: sub1")))
+    (f90-ts-mode-test--toc-fold-at 2)
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m" "  ifc: gen +1")))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--fold-filter-group ()
+  "The group of the matching variable can be collapsed while the filter is on.
+The variables of an expanded group are shown at the depth of the group.  The
+collapsed group has a line, which stands for the match and counts all its
+variables, not only the matching ones."
+  (f90-ts-mode-test--toc-fold-with-real src
+    ;; a regexp, since the name sub1 contains a b as well
+    (f90-ts-toc--set-filter-is-regexp t)
+    (f90-ts-toc--set-filter "^b$")
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m" "  var: b")))
+    (f90-ts-mode-test--toc-fold-at 2)    ; "var: b": collapse the group
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m" "  vars +2")))
+    (should (equal (f90-ts-mode-test--toc-current-line) "vars +2"))
+    (f90-ts-mode-test--toc-fold-at 2)    ; "vars +2": expand it again
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m" "  var: b")))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--fold-filter-dim ()
+  "Dimmed, the panel has the lines of the folds, the filter dims what it hides.
+Undimmed are the lines which the filter shows without dimming: the matching
+entries and the entries which lead to them, collapsed ones included.  Their
+folds can be toggled, which shows or hides the matches below them."
+  (f90-ts-mode-test--toc-fold-with-real src
+    (setq f90-ts-toc-filter-dim t)
+    ;; x is below the collapsed p: p is not dimmed, the entries without a
+    ;; match are, the lines are those of the folds
+    (f90-ts-toc--set-filter "x")
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   (f90-ts-mode-test--toc-fold-initial-lines)))
+    (should (equal (f90-ts-mode-test--toc-filter-dimmed-lines)
+                   '("var: a" "var: b" "ifc: gen +1" "var: c" "---contains---")))
+    ;; expanding p shows the match, the interface without a match is dimmed
+    (f90-ts-mode-test--toc-fold-at 7)    ; "subr: p +2"
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   (append (butlast (f90-ts-mode-test--toc-fold-initial-lines))
+                           '("  subr: p" "    var: x" "    ifc: interface +1"))))
+    (should (equal (f90-ts-mode-test--toc-filter-dimmed-lines)
+                   '("var: a" "var: b" "ifc: gen +1" "var: c" "---contains---"
+                     "ifc: interface +1")))
+    ;; the generic interface is collapsed, the match is shown through it, and
+    ;; expanding it shows the match itself
+    (f90-ts-toc--set-filter "sub1")
+    (should (equal (f90-ts-mode-test--toc-filter-dimmed-lines)
+                   '("var: a" "var: b" "var: c" "---contains---" "subr: p" "var: x"
+                     "ifc: interface +1")))
+    (f90-ts-mode-test--toc-fold-at 4)    ; "ifc: gen +1"
+    (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m" "  var: a" "  var: b" "  ifc: gen" "    proc: sub1"
+                     "  var: c" "  ---contains---" "  subr: p" "    var: x"
+                     "    ifc: interface +1")))
+    (should (equal (f90-ts-mode-test--toc-filter-dimmed-lines)
+                   '("var: a" "var: b" "var: c" "---contains---" "subr: p" "var: x"
+                     "ifc: interface +1")))
+    ;; nothing matches: everything is dimmed
+    (f90-ts-toc--set-filter "zzz")
+    (should (= (length (f90-ts-mode-test--toc-filter-dimmed-lines))
+               (length (f90-ts-mode-test--toc-lines))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--fold-line-suffix-concat ()

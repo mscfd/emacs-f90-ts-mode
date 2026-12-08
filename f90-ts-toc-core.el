@@ -569,10 +569,10 @@ for NODE, if the node is collapsed by default."
 
 (defun f90-ts-toc--visible-children (node)
   "Return the children of NODE which are shown.
-These are all children if NODE is expanded, and none otherwise.  An active
-filter suspends the folds, so that no match is hidden in a collapsed entry."
-  (and (or (f90-ts-toc--filter-pattern)
-           (f90-ts-toc--expanded-p node))
+These are all children if NODE is expanded, and none otherwise.  The folds
+matter with an active filter as well.  For these, only a visible entry can
+match, see `f90-ts-toc--filter-nodes'."
+  (and (f90-ts-toc--expanded-p node)
        (f90-ts-toc-buffer-node-children node)))
 
 
@@ -581,12 +581,10 @@ filter suspends the folds, so that no match is hidden in a collapsed entry."
 That is the case for a node of a kind with the property :hide-expanded, see
 `f90-ts-toc-lang', while it is expanded and has children: only its children are
 shown, at its own depth.  A collapsed node has a line, which shows the number
-of its children.  An active filter suspends the folds, so there the node is
-always expanded."
+of its children."
   (and (f90-ts-toc-buffer-node-children node)
        (f90-ts-toc--kind-prop (f90-ts-toc-buffer-node-kind node) :hide-expanded)
-       (or (f90-ts-toc--filter-pattern)
-           (f90-ts-toc--expanded-p node))
+       (f90-ts-toc--expanded-p node)
        t))
 
 
@@ -776,16 +774,17 @@ called with the toc buffer as current buffer.  This is a function of
 
 
 ;;;-----------------------------------------------------------------------------
-;;; toc buffer: filter
+;; toc buffer: filter
 
-
-;; The filter restricts the nodes before they are rendered.  An entry is shown
-;; if its name matches the filter, or if one of its descendants is shown, so
-;; that the parents of a match give the context.  While a filter is active the
-;; folds are suspended, see `f90-ts-toc--visible-children', so a match in a
-;; collapsed entry is shown.  A separator is shown if there is a shown entry in
-;; the section before it or in the section after it, see
-;; `f90-ts-toc--prune-separators'.
+;; The filter restricts the nodes before they are rendered, or, with
+;; `f90-ts-toc-filter-dim', decides which lines are dimmed.  An entry is shown
+;; if its line matches the filter, see `f90-ts-toc--filter-line-match-p'.
+;; Either its name matches, or (for a collapsed entry) an entry below it.  An
+;; entry is shown as well if one of its descendants is shown, so that the
+;; parents of a match give the context.  The folds stay in effect, see
+;; `f90-ts-toc--visible-children'.  A separator is an entry like any other, but
+;; it has no name: it is shown only if its label matches, and never because
+;; of its neighbours.
 (defun f90-ts-toc--regexp-error (text)
   "Return the error message if TEXT is an invalid regexp, otherwise nil.
 This is only a question if the filter is a regexp, see
@@ -832,15 +831,44 @@ This is a pure getter, the pattern is updated by
 
 
 (defun f90-ts-toc--filter-match-p (node regexp)
-  "Return non-nil if the name of toc buffer NODE matches REGEXP.
-Case is ignored.  A node without name does not match."
-  (let ((name (f90-ts-toc-buffer-node-name node))
+  "Return non-nil if toc buffer NODE matches REGEXP.
+Case is ignored.  A node matches through its name, a separator, which has no
+name, through its label.  A node without a name does not match."
+  (let ((name (if (f90-ts-toc--separator-kind-p
+                   (f90-ts-toc-buffer-node-kind node))
+                  (f90-ts-toc-buffer-node-label node)
+                (f90-ts-toc-buffer-node-name node)))
         (case-fold-search t))
     (and name
          (condition-case nil
              (string-match-p regexp name)
            (error nil))        ; e.g. regexp stack overflow
          t)))
+
+
+(defun f90-ts-toc--filter-subtree-match-p (nodes regexp)
+  "Return non-nil if a node of NODES or below matches REGEXP.
+The folds do not matter: a match below a collapsed entry is found, too, since
+the entry stands for what is below it."
+  (cl-loop
+   for node in nodes
+   thereis (or (f90-ts-toc--filter-match-p node regexp)
+               (f90-ts-toc--filter-subtree-match-p
+                (f90-ts-toc-buffer-node-children node) regexp))))
+
+
+(defun f90-ts-toc--filter-line-match-p (node regexp)
+  "Return non-nil if the line of toc buffer NODE matches REGEXP.
+That is so if the name of NODE matches.  A collapsed node with children stands
+for the entries below it, since their lines are not shown, so its line matches
+if any of them matches: it is kept by the filter and not dimmed, see
+`f90-ts-toc-filter-dim'.  An expanded node matches only through its name; its
+children are filtered on their own."
+  (or (f90-ts-toc--filter-match-p node regexp)
+      (and (f90-ts-toc-buffer-node-children node)
+           (not (f90-ts-toc--expanded-p node))
+           (f90-ts-toc--filter-subtree-match-p
+            (f90-ts-toc-buffer-node-children node) regexp))))
 
 
 (defun f90-ts-toc--node-path (node parent-path)
@@ -850,61 +878,53 @@ Case is ignored.  A node without name does not match."
                       (f90-ts-toc-buffer-node-name node)))))
 
 
-(defun f90-ts-toc--split-at-separators (nodes)
-  "Split the list NODES into blocks (SEPARATOR . REGULAR-NODES).
-Each block starts at a separator and holds the nodes up to the next one.  The
-first block has no separator (nil) and holds the nodes before the first one."
-  (nreverse
-   (mapcar (lambda (block)
-             (cons (car block) (nreverse (cdr block))))
-           (seq-reduce
-            (lambda (blocks node)
-              (if (f90-ts-toc--separator-kind-p
-                   (f90-ts-toc-buffer-node-kind node))
-                  (cons (list node) blocks)
-                (cons (cons (caar blocks) (cons node (cdar blocks)))
-                      (cdr blocks))))
-            nodes
-            (list (list nil))))))
-
-
-(defun f90-ts-toc--prune-separators (nodes)
-  "Return the list NODES without the separators which divide nothing.
-The separators divide NODES into sections.  A separator is kept if the section
-before it or the section after it holds a node, which is not a separator, and
-dropped otherwise.  So with a single separator it is kept if any other node is."
-  (let ((blocks (f90-ts-toc--split-at-separators nodes)))
-    (cl-mapcan (lambda (previous block)
-                 (append (and (car block)
-                              (or (cdr previous) (cdr block))
-                              (list (car block)))
-                         (cdr block)))
-               (cons nil blocks)
-               blocks)))
-
-
 (defun f90-ts-toc--filter-nodes (nodes regexp)
   "Return the list NODES of toc buffer nodes restricted to matches of REGEXP.
-A node is kept if its name matches or if it has a kept child.  Kept nodes are
-copies, with their children restricted in the same way, and the nodes of NODES
-are not changed.  The folds do not matter, see `f90-ts-toc--visible-children'.
-A separator is kept if the kept nodes have one before it or after it, up to the
-next separator, see `f90-ts-toc--prune-separators', and dropped otherwise.  A
-separator has no name, so it never matches.  The copies share the markers of
-the original nodes.  A group node has no name, so it is only kept for its
-children."
-  (f90-ts-toc--prune-separators
-   (cl-loop
-    for node in nodes
-    for kind = (f90-ts-toc-buffer-node-kind node)
-    for children = (f90-ts-toc--filter-nodes
-                    (f90-ts-toc-buffer-node-children node) regexp)
-    when (or children
-             (f90-ts-toc--separator-kind-p kind)
-             (f90-ts-toc--filter-match-p node regexp))
-    collect (let ((copy (copy-f90-ts-toc-buffer-node node)))
-              (setf (f90-ts-toc-buffer-node-children copy) children)
-              copy))))
+A node is kept if its line matches, see `f90-ts-toc--filter-line-match-p': the
+name matches, or, for a collapsed node with children, an entry below it, since
+its line stands for them.  A node is kept as well if one of its visible
+children is kept, so the parents of a match give the context.  The folds stay
+in effect: the children of a collapsed node are not looked at, so a match
+below a collapsed entry is only shown through the line of the entry, see
+`f90-ts-toc--visible-children'.  Kept nodes are copies, the visible children
+of an expanded one restricted in the same way, and the nodes of NODES are not
+changed.  The children of a collapsed copy are the original ones, since they
+are not shown anyway and the fold indicator counts them, see
+`f90-ts-toc--fold-count'.  A separator is kept only if its label matches, see
+`f90-ts-toc--filter-match-p'.  The copies share the markers of the original
+nodes.  A group node has no name, so it is only kept for its children."
+  (cl-loop
+   for node in nodes
+   for expanded = (f90-ts-toc--expanded-p node)
+   for children = (if expanded
+                      (f90-ts-toc--filter-nodes
+                       (f90-ts-toc--visible-children node) regexp)
+                    ;; a collapsed node shows the count of all its
+                    ;; entries, its children stay as they are
+                    (f90-ts-toc-buffer-node-children node))
+   when (or (and expanded children)
+            (f90-ts-toc--filter-line-match-p node regexp))
+   collect (let ((copy (copy-f90-ts-toc-buffer-node node)))
+             (setf (f90-ts-toc-buffer-node-children copy) children)
+             copy)))
+
+
+(defun f90-ts-toc--filter-shown-markers (nodes regexp)
+  "Return a hash table telling which lines the filter shows for REGEXP.
+These are the lines which `f90-ts-toc--filter-nodes' keeps, namely
+the matching entries, including the separators whose label matches, and their
+ancestors.  All lines associated with NODES and their descendents are
+filtered.  The keys of the table, indexed by marker, are the lines of the
+panel with REGEXP as filter and without `f90-ts-toc-filter-dim'.
+The table is empty if the filter shows no lines.  See
+`f90-ts-toc--buffer-render', which dims the other lines instead of
+removing them."
+  (let ((markers (make-hash-table :test #'eq)))
+    (cl-loop
+     for node in (f90-ts-toc--flatten-nodes
+                  (f90-ts-toc--filter-nodes nodes regexp))
+     do (puthash (f90-ts-toc-buffer-node-marker node) t markers))
+    markers))
 
 
 (defun f90-ts-toc--flatten-nodes (nodes)
@@ -930,11 +950,10 @@ The entry of POS is the one which is associated with POS without filter, see
 entry or a separator, and it is hidden if the filter does not show it, whether
 its parent is shown or not.  So the position of a hidden variable or of the gap
 behind a hidden procedure is hidden, too.  Without filter, nothing is hidden by
-it.  Nothing is hidden if filtered entries are dimmed, see
-`f90-ts-toc-filter-dim'.  Must be called with the toc buffer as current
-buffer."
-  (when-let* (((not f90-ts-toc-filter-dim))
-              (regexp (f90-ts-toc--filter-pattern))
+it.  Dimmed entries, see `f90-ts-toc-filter-dim', are hidden as well: point
+in the panel never stays on them.  Must be called with the toc buffer as
+current buffer."
+  (when-let* ((regexp (f90-ts-toc--filter-pattern))
               (nodes  (f90-ts-toc--flatten-nodes f90-ts-toc--buffer-nodes))
               (owner  (f90-ts-toc--associated-entry
                        (mapcar
@@ -1081,7 +1100,9 @@ Must be called with the toc buffer as current buffer."
   (let ((state (buffer-local-value 'f90-ts-toc--source-filter src)))
     (setq f90-ts-toc--filter               (or (car state) "")
           f90-ts-toc--filter-is-regexp     (cdr state)
-          f90-ts-toc--filter-valid-pattern nil)))
+          f90-ts-toc--filter-valid-pattern nil)
+    ;; the filter string is shown in the header, so it has to take effect
+    (f90-ts-toc--update-filter-pattern)))
 
 
 (provide 'f90-ts-toc-core)

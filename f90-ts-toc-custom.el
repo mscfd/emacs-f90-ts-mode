@@ -386,8 +386,14 @@ Toggle interactively with `f90-ts-toc-buffer-toggle-doc-comments'."
 
 (defcustom f90-ts-toc-filter-dim nil
   "If non-nil, entries not matching the filter are dimmed instead of removed.
-Entries whose name does not match the filter are shown with
-`f90-ts-toc-filter-dimmed-face'."
+All entries stay in the panel, with the folds as they are.  An entry which the
+filter would not show, see `f90-ts-toc--filter-shown-markers', is shown with
+`f90-ts-toc-filter-dimmed-face', and point cannot be put on it with the
+keyboard.  The undimmed lines are the same as the lines of the panel without
+dimming: the matching entries and the ancestors which lead to them.  So point
+can be moved onto them and their folds toggled, hiding or showing the matches
+below, as without dimming.  A separator is only undimmed if its label
+matches."
   :type 'boolean
   :safe #'booleanp
   :group 'f90-ts-toc)

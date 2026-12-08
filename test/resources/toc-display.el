@@ -587,34 +587,38 @@ below the header."
         (should-not (f90-ts-toc--group-kind-p f90-ts-toc--separator-kind))))))
 
 
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--prune-separators ()
-  "A separator is kept if the section before or after it has a regular node."
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--filter-separators ()
+  "A separator is kept by the filter only if its own label matches.
+Its neighbours do not matter.  A separator has no name, it matches through its
+label."
   (cl-flet ((reg  (name)
               (make-f90-ts-toc-buffer-node :kind "variable_declaration"
-                                           :name name))
-            (sep  ()
-              (make-f90-ts-toc-buffer-node :kind f90-ts-toc--separator-kind))
-            (same (nodes expected)
-              (and (= (length nodes) (length expected))
-                   (cl-every #'eq nodes expected))))
-    (let ((a (reg "a")) (b (reg "b"))
-          (s1 (sep)) (s2 (sep)) (s3 (sep)))
-      ;; nothing to divide
-      (should-not (f90-ts-toc--prune-separators nil))
-      (should-not (f90-ts-toc--prune-separators (list s1)))
-      (should-not (f90-ts-toc--prune-separators (list s1 s2)))
-      ;; one separator is kept if there is another node, before or after it
-      (should (same (f90-ts-toc--prune-separators (list a s1)) (list a s1)))
-      (should (same (f90-ts-toc--prune-separators (list s1 a)) (list s1 a)))
-      (should (same (f90-ts-toc--prune-separators (list a s1 b))
-                    (list a s1 b)))
-      ;; each section next to a separator counts, up to the next separator
-      (should (same (f90-ts-toc--prune-separators (list a s1 s2 b))
-                    (list a s1 s2 b)))
-      (should (same (f90-ts-toc--prune-separators (list s1 a s2 s3))
-                    (list s1 a s2)))
-      (should (same (f90-ts-toc--prune-separators (list a s1 b s2 s3))
-                    (list a s1 b s2))))))
+                                           :name name :label name))
+            (sep  (label)
+              (make-f90-ts-toc-buffer-node :kind f90-ts-toc--separator-kind
+                                           :label label))
+            (kept (nodes regexp)
+              (mapcar #'f90-ts-toc-buffer-node-label
+                      (f90-ts-toc--filter-nodes nodes regexp))))
+    (let ((a (reg "a")) (b (reg "b")) (s (sep "---contains---")))
+      ;; the label is matched, the case is ignored
+      (should (f90-ts-toc--filter-match-p s "contains"))
+      (should (f90-ts-toc--filter-match-p s "CONTAINS"))
+      (should-not (f90-ts-toc--filter-match-p s "^a$"))
+      ;; a node without name does not match
+      (should-not (f90-ts-toc--filter-match-p
+                   (make-f90-ts-toc-buffer-node :kind "variable_declaration")
+                   "a"))
+      ;; no neighbour keeps a separator, before or after it, or on both sides
+      (should (equal (kept (list a s b) "^a$") '("a")))
+      (should (equal (kept (list s a) "^a$") '("a")))
+      (should (equal (kept (list a s) "^a$") '("a")))
+      (should (equal (kept (list a s b) "^[ab]$") '("a" "b")))
+      ;; a matching separator is kept without any other node
+      (should (equal (kept (list s) "contains") '("---contains---")))
+      (should (equal (kept (list a s b) "contains") '("---contains---")))
+      (should-not (kept (list s) "^a$"))
+      (should-not (kept nil "a")))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--separator-in-middle ()
@@ -1469,10 +1473,11 @@ end module
                                   (line-beginning-position)
                                   (line-end-position)))))))
       (with-current-buffer f90-ts-toc--buffer-name
-        ;; only q is shown, the position is between the separator and it
+        ;; only q and its parents are shown, the separator is hidden: the
+        ;; position is below the type, which is the line above q
         (f90-ts-toc--set-filter "q" t)
         (should (equal (funcall text (f90-ts-toc--buffer-between-mark-line pos))
-                       "---contains---"))
+                       "type: t"))
         ;; reference lines of the entry above, they have no marker
         (let ((inhibit-read-only t)
               (qline (f90-ts-toc--buffer-position-line pos)))

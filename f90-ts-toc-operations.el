@@ -454,8 +454,7 @@ The panel keeps the focus, and point in the source buffer does not move."
 
 
 ;;;-----------------------------------------------------------------------------
-;;; toc buffer: toggle commands
-
+;; toc buffer: toggle commands
 
 ;; Folding, see `f90-ts-toc--expanded-p'.  The state of the nodes and the records
 ;; which keep it across rebuilds are in `f90-ts-toc-core'.
@@ -483,15 +482,15 @@ variables are adjacent, and is the number of lines shown if NODE is expanded."
 This is a function of `f90-ts-toc--line-suffix-functions'.  The count is the
 number of the direct children, the separator not included and the members of
 a group counted individually, see `f90-ts-toc--fold-count'.  It starts with a
-space.  Nothing is shown while a filter is active, since it suspends the folds."
+space.  The count is shown with an active filter as well."
   (when (and (f90-ts-toc-buffer-node-children node)
-             (not (f90-ts-toc--filter-pattern))
              (not (f90-ts-toc--expanded-p node)))
     (let ((n (f90-ts-toc--fold-count node)))
       (when (> n 0)
         (propertize (format " +%d" n)
                     'face      'f90-ts-toc-indicator-face
                     'help-echo (format "%d collapsed entries" n))))))
+
 
 ;; the fold indicator comes before the reference indicator
 (add-hook 'f90-ts-toc--line-suffix-functions #'f90-ts-toc--fold-line-suffix -50)
@@ -558,11 +557,8 @@ WHAT says what was done.  Render again, then put point on the line of NODE,
 which may be the only one left of what point was on, and tell the user."
   (f90-ts-toc--buffer-rerender t)
   (f90-ts-toc--buffer-goto-node node)
-  (message "F90-TS-TOC: %s %s%s"
-           (string-trim (f90-ts-toc-buffer-node-label node)) what
-           (if (f90-ts-toc--filter-pattern)
-               " (shown when the filter is cleared)"
-             "")))
+  (message "F90-TS-TOC: %s %s"
+           (string-trim (f90-ts-toc-buffer-node-label node)) what))
 
 
 (defun f90-ts-toc-buffer-toggle-fold ()
@@ -571,13 +567,16 @@ The children of a collapsed entry are not shown, with everything below them,
 but they keep their own state.  On a variable, the group which holds it is
 collapsed, since an expanded group has no line of its own.  On any other entry
 without children nothing is folded.  Initially entries are expanded
-or collapsed as their kind says, see `:collapsed' in `f90-ts-toc-lang'.  An
-active filter suspends all folds."
+or collapsed as their kind says, see `:collapsed' in `f90-ts-toc-lang'.  The
+folds stay in effect while a filter is active, so an entry can be expanded to
+look for matches below it."
   (interactive)
   (pcase-let ((`(,node . ,id) (f90-ts-toc--fold-target)))
     (let ((expand (not (f90-ts-toc--expanded-p node))))
       (f90-ts-toc--fold-set node id expand)
-      (f90-ts-toc--buffer-fold-done node (if expand "expanded" "collapsed")))))
+      (f90-ts-toc--buffer-fold-done node (if expand
+                                             "expanded"
+                                           "collapsed")))))
 
 
 (defun f90-ts-toc-buffer-expand-subtree ()
@@ -617,7 +616,9 @@ See `f90-ts-toc-include-doc-comments'."
         (not f90-ts-toc-include-doc-comments))
   (f90-ts-toc--buffer-sync-now)
   (message "F90-TS-TOC: doc comments %s"
-           (if f90-ts-toc-include-doc-comments "included" "not included")))
+           (if f90-ts-toc-include-doc-comments
+               "included"
+             "not included")))
 
 
 (defun f90-ts-toc-buffer-set-jump-registers (mode)
@@ -664,7 +665,9 @@ See `f90-ts-toc-show-diagnostics'."
   (setq f90-ts-toc-show-diagnostics (not f90-ts-toc-show-diagnostics))
   (f90-ts-toc--diagnostics-changed)
   (message "F90-TS-TOC: diagnostics %s"
-           (if f90-ts-toc-show-diagnostics "on" "off")))
+           (if f90-ts-toc-show-diagnostics
+               "on"
+             "off")))
 
 
 (defun f90-ts-toc-buffer-toggle-side ()
@@ -828,11 +831,13 @@ no more after RET.
 While the regexp is invalid, the text is coloured and the panel keeps the last
 valid filter; \\[f90-ts-toc--filter-minibuffer-exit] on an invalid regexp is refused with an error message.
 The names of the entries are compared ignoring case.  The parents of matching
-entries are shown as well.  If `f90-ts-toc-filter-dim' is non-nil, the other
-entries are dimmed instead of removed.  The filter string is a regexp if the
-checkbox in the filter line is set, see `f90-ts-toc-buffer-toggle-regexp'.
-Every source buffer has its own filter, which is saved while the toc buffer
-shows another buffer."
+entries are shown as well.  The folds stay in effect: an entry below a
+collapsed one matches only through the line of the entry which holds it, and
+an entry has to be expanded to see the matches below it.  If
+`f90-ts-toc-filter-dim' is non-nil, the other entries are dimmed instead of
+removed.  The filter string is a regexp if the checkbox in the filter line is
+set, see `f90-ts-toc-buffer-toggle-regexp'.  Every source buffer has its own
+filter, which is saved while the toc buffer shows another buffer."
   (interactive)
   (let ((toc-buf    (current-buffer))
         (old        f90-ts-toc--filter)

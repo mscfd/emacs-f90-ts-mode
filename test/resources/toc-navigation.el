@@ -97,7 +97,7 @@ is not there in that case."
                      f90-ts-mode-test--toc-all-lines))
       (f90-ts-toc--set-filter "x")
       (should (equal (f90-ts-mode-test--toc-lines)
-                     '("mod: m" "  ---contains---" "  subr: s" "    var: x")))
+                     '("mod: m" "  subr: s" "    var: x")))
       ;; the names are compared ignoring case
       (f90-ts-toc--set-filter "S")
       (should (equal (f90-ts-mode-test--toc-lines)
@@ -112,25 +112,29 @@ is not there in that case."
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--filter-contains ()
-  "The contains separator is shown if one regular entry of its parent is shown.
-It does not matter if that entry is before or after the separator."
+  "The contains separator is shown only if its own label matches the filter.
+The entries next to it do not matter, whether before or after the separator."
   (f90-ts-mode-test--toc-with-filter-state
     (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
       (with-current-buffer src (f90-ts-toc-buffer-open))
-      ;; only entries after the separator
+      ;; only entries after the separator, which does not match
       (f90-ts-toc--set-filter "f")
       (should (equal (f90-ts-mode-test--toc-lines)
-                     '("mod: m" "  ---contains---" "  fun: f")))
+                     '("mod: m" "  fun: f")))
       ;; only entries before the separator
-      (f90-ts-toc--set-filter "a")
-      (should (equal (f90-ts-mode-test--toc-lines)
-                     '("mod: m" "  var: a" "  ---contains---")))
-      ;; entries on both sides
       (f90-ts-toc--set-filter-is-regexp t)
+      (f90-ts-toc--set-filter "^a$")
+      (should (equal (f90-ts-mode-test--toc-lines)
+                     '("mod: m" "  var: a")))
+      ;; entries on both sides
       (f90-ts-toc--set-filter "^[af]$")
       (should (equal (f90-ts-mode-test--toc-lines)
-                     '("mod: m" "  var: a" "  ---contains---" "  fun: f")))
-      ;; the parent matches, but no child: the separator alone is dropped
+                     '("mod: m" "  var: a" "  fun: f")))
+      ;; the label of the separator matches: it is shown, and its parent
+      (f90-ts-toc--set-filter "^-+contains-+$")
+      (should (equal (f90-ts-mode-test--toc-lines)
+                     '("mod: m" "  ---contains---")))
+      ;; the parent matches, but no child: no separator
       (f90-ts-toc--set-filter "^m$")
       (should (equal (f90-ts-mode-test--toc-lines)
                      '("mod: m"))))))
@@ -168,7 +172,7 @@ It does not matter if that entry is before or after the separator."
           (should (eq (get-text-property pos 'keymap)
                       f90-ts-toc--filter-map))))
       (should (equal (f90-ts-mode-test--toc-lines)
-                     '("mod: m" "  ---contains---" "  subr: s" "    var: x"))))))
+                     '("mod: m" "  subr: s" "    var: x"))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--filter-invalid-regexp ()
@@ -254,12 +258,12 @@ That is the gap between a hidden entry and the next shown one."
       (with-current-buffer src (f90-ts-toc-buffer-open))
       (f90-ts-toc--set-filter "f")
       (should (equal (f90-ts-mode-test--toc-lines)
-                     '("mod: m" "  ---contains---" "  fun: f")))
+                     '("mod: m" "  fun: f")))
       ;; the end of the hidden subroutine is before the function: between the
-      ;; separator and the function
+      ;; module and the function, the separator is hidden as well
       (f90-ts-mode-test--toc-sync-at-match src "end subroutine")
       (should (equal (f90-ts-mode-test--toc-between-mark-text)
-                     "  ---contains---"))
+                     "mod: m"))
       ;; the shown function, and its end
       (f90-ts-mode-test--toc-sync-at-match src "end function")
       (should-not (f90-ts-mode-test--toc-between-mark-text)))))
@@ -296,8 +300,9 @@ That is the gap between a hidden entry and the next shown one."
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--filter-dim-lines ()
-  "With dimming no entry is removed, the ones not matching are dimmed.
-Dimmed are also the parents of matching entries and the separator."
+  "With dimming no entry is removed, the ones the filter does not show are dimmed.
+Not dimmed are the lines which the filter shows without dimming: the matching
+entries, their parents and the separators whose label matches."
   (f90-ts-mode-test--toc-with-filter-state
     (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
       (let ((f90-ts-toc-filter-dim t))
@@ -306,12 +311,19 @@ Dimmed are also the parents of matching entries and the separator."
         (should (equal (f90-ts-mode-test--toc-lines)
                        f90-ts-mode-test--toc-all-lines))
         (should-not (f90-ts-mode-test--toc-filter-dimmed-lines))
+        ;; x: its parents m and s are not dimmed, the separator is, as its label
+        ;; does not match: the lines which are not dimmed are the filtered ones
         (f90-ts-toc--set-filter "x")
         (should (equal (f90-ts-mode-test--toc-lines)
                        f90-ts-mode-test--toc-all-lines))
         (should (equal (f90-ts-mode-test--toc-filter-dimmed-lines)
-                       '("mod: m" "var: a" "var: b" "---contains---"
-                         "subr: s" "fun: f")))
+                       '("var: a" "var: b" "---contains---" "fun: f")))
+        ;; a: matches the variable a and the label of the separator
+        (f90-ts-toc--set-filter "a")
+        (should (equal (f90-ts-mode-test--toc-lines)
+                       f90-ts-mode-test--toc-all-lines))
+        (should (equal (f90-ts-mode-test--toc-filter-dimmed-lines)
+                       '("var: b" "subr: s" "var: x" "fun: f")))
         ;; nothing matches: everything is dimmed, nothing removed
         (f90-ts-toc--set-filter "zzz")
         (should (equal (f90-ts-mode-test--toc-lines)
@@ -320,39 +332,54 @@ Dimmed are also the parents of matching entries and the separator."
                    (length f90-ts-mode-test--toc-all-lines)))
         ;; clearing removes the dimming
         (f90-ts-toc-buffer-filter-clear)
-        (should-not (f90-ts-mode-test--toc-filter-dimmed-lines))
-        ))))
+        (should-not (f90-ts-mode-test--toc-filter-dimmed-lines))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--filter-dim-position-mark ()
-  "With dimming no entry is hidden, so there is never an in between mark."
+  "A dimmed entry is hidden like a removed one: the in between mark is used.
+Point in the panel never stays on a dimmed line, so the position is marked
+below the nearest line which is not dimmed."
   (f90-ts-mode-test--toc-with-filter-state
     (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
       (let ((f90-ts-toc-filter-dim t))
         (with-current-buffer src (f90-ts-toc-buffer-open))
         (f90-ts-toc--set-filter "s")
-        ;; function f does not match, but it is shown, so it is marked
+        ;; function f does not match, it is dimmed: the line above is marked
         (f90-ts-mode-test--toc-sync-at-match src "function f")
+        (should-not (f90-ts-mode-test--toc-normal-mark-text))
+        (should (equal (f90-ts-mode-test--toc-between-mark-text)
+                       "  subr: s"))
+        ;; the dimmed variables before the separator
+        (f90-ts-mode-test--toc-sync-at-match src "integer")
+        (should (equal (f90-ts-mode-test--toc-between-mark-text)
+                       "mod: m"))
+        ;; a shown entry has the normal mark
+        (f90-ts-mode-test--toc-sync-at-match src "subroutine s")
         (should-not (f90-ts-mode-test--toc-between-mark-text))
         (should (equal (f90-ts-mode-test--toc-normal-mark-text)
-                       "  fun: f"))
-        (f90-ts-mode-test--toc-sync-at-match src "integer")
-        (should-not (f90-ts-mode-test--toc-between-mark-text))))))
+                       "  subr: s"))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--filter-dim-walk ()
-  "Moving point jumps from one matching line to the next one, mouse excepted."
+  "Moving point jumps from one undimmed line to the next one, mouse excepted.
+The parents of matches are not dimmed, point stops on them."
   (f90-ts-mode-test--toc-with-filter-state
     (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
       (let ((f90-ts-toc-filter-dim t))
         (with-current-buffer src (f90-ts-toc-buffer-open))
         (f90-ts-toc--set-filter-is-regexp t)
-        ;; matches are a, x and f
+        ;; matches are a, x and f, parents of them are m and s, only b and the
+        ;; separator are dimmed
         (f90-ts-toc--set-filter "^[afx]$")
+        (should (equal (f90-ts-mode-test--toc-filter-dimmed-lines)
+                       '("var: b" "---contains---")))
         (with-current-buffer f90-ts-toc--buffer-name
           (goto-char (f90-ts-toc--buffer-body-start))
           (forward-line 1))
-        ;; forward over b, the separator and s
+        ;; forward over b and the separator, which are dimmed
+        ;; s is a parent of a match, point is not moved over it
+        (should (equal (f90-ts-mode-test--toc-move-line #'next-line)
+                       "subr: s"))
         (should (equal (f90-ts-mode-test--toc-move-line #'next-line)
                        "var: x"))
         (should (equal (f90-ts-mode-test--toc-move-line #'next-line)
@@ -361,9 +388,14 @@ Dimmed are also the parents of matching entries and the separator."
         (should (equal (f90-ts-mode-test--toc-move-line #'previous-line)
                        "var: x"))
         (should (equal (f90-ts-mode-test--toc-move-line #'previous-line)
-                       "var: a"))
-        ;; no matching line before a: point stays on a
+                       "subr: s"))
+        ;; over the separator and b to a
         (should (equal (f90-ts-mode-test--toc-move-line #'previous-line)
+                       "var: a"))
+        ;; m is a parent of the matches as well
+        (should (equal (f90-ts-mode-test--toc-move-line #'previous-line)
+                       "mod: m"))
+        (should (equal (f90-ts-mode-test--toc-move-line #'next-line)
                        "var: a"))
         ;; the mouse works on dimmed lines
         (should (equal (f90-ts-mode-test--toc-move-line #'next-line
@@ -383,10 +415,11 @@ Dimmed are also the parents of matching entries and the separator."
         (f90-ts-toc--buffer-refilter)
         (with-current-buffer f90-ts-toc--buffer-name
           (goto-char (f90-ts-toc--buffer-body-start)))
+        ;; the filter removes the entries now: b and the separator are gone
         (should (equal (f90-ts-mode-test--toc-move-line #'next-line)
                        "var: a"))
         (should (equal (f90-ts-mode-test--toc-move-line #'next-line)
-                       "---contains---"))))))
+                       "subr: s"))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--normal-position-mark ()
@@ -990,7 +1023,7 @@ Uses a fake click event on the toc window."
       (f90-ts-toc-buffer-toggle-regexp)
       (should f90-ts-toc--filter-is-regexp)
       (should (equal (f90-ts-mode-test--toc-lines)
-                     '("mod: m" "  var: a" "  ---contains---" "  fun: f")))
+                     '("mod: m" "  var: a" "  fun: f")))
       (should (string-suffix-p "[x] rx"
                                (nth 1 (f90-ts-mode-test--toc-header-lines))))
       ;; the flag is stored with the filter in the source buffer
@@ -1009,19 +1042,19 @@ Uses a fake click event on the toc window."
       (should-not f90-ts-toc-filter-dim)
       (f90-ts-toc--set-filter "x")
       (should (equal (f90-ts-mode-test--toc-lines)
-                     '("mod: m" "  ---contains---" "  subr: s" "    var: x")))
+                     '("mod: m" "  subr: s" "    var: x")))
       (should-not (f90-ts-mode-test--toc-filter-dimmed-lines))
       (f90-ts-toc-buffer-toggle-filter-dim)
       (should f90-ts-toc-filter-dim)
       (should (equal (f90-ts-mode-test--toc-lines)
                      f90-ts-mode-test--toc-all-lines))
+      ;; the entries which the filtered panel shows are not dimmed
       (should (equal (f90-ts-mode-test--toc-filter-dimmed-lines)
-                     '("mod: m" "var: a" "var: b" "---contains---"
-                       "subr: s" "fun: f")))
+                     '("var: a" "var: b" "---contains---" "fun: f")))
       (f90-ts-toc-buffer-toggle-filter-dim)
       (should-not f90-ts-toc-filter-dim)
       (should (equal (f90-ts-mode-test--toc-lines)
-                     '("mod: m" "  ---contains---" "  subr: s" "    var: x")))
+                     '("mod: m" "  subr: s" "    var: x")))
       (should-not (f90-ts-mode-test--toc-filter-dimmed-lines)))))
 
 
@@ -1035,7 +1068,7 @@ Uses a fake click event on the toc window."
     (should (equal f90-ts-toc--filter "x"))
     (should-not f90-ts-toc--filter-is-regexp)
     (should (equal (f90-ts-mode-test--toc-lines)
-                   '("mod: m" "  ---contains---" "  subr: s" "    var: x")))
+                   '("mod: m" "  subr: s" "    var: x")))
     (should (equal (buffer-local-value 'f90-ts-toc--source-filter src)
                    '("x" . nil)))
     (should (equal (car f90-ts-toc--filter-history) "x"))
@@ -1092,7 +1125,7 @@ Uses a fake click event on the toc window."
     (should (equal f90-ts-toc--filter "^[af]$"))
     (should f90-ts-toc--filter-is-regexp)
     (should (equal (f90-ts-mode-test--toc-lines)
-                   '("mod: m" "  var: a" "  ---contains---" "  fun: f")))
+                   '("mod: m" "  var: a" "  fun: f")))
     (should (equal (buffer-local-value 'f90-ts-toc--source-filter src)
                    '("^[af]$" . t)))))
 
@@ -1118,7 +1151,7 @@ Uses a fake click event on the toc window."
       (f90-ts-toc--filter-minibuffer-toggle-regexp))
     (should f90-ts-toc--filter-is-regexp)
     (should (equal (f90-ts-mode-test--toc-lines)
-                   '("mod: m" "  var: a" "  ---contains---" "  fun: f")))
+                   '("mod: m" "  var: a" "  fun: f")))
     (with-temp-buffer
       (f90-ts-toc--filter-minibuffer-toggle-regexp))
     (should-not f90-ts-toc--filter-is-regexp)
