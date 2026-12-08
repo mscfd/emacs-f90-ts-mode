@@ -106,7 +106,7 @@ property in `f90-ts-toc-lang'.")
 
 (defconst f90-ts-mode-test--toc-text-tree
   `(nil ((,(make-f90-ts-toc-entry
-            :key "module" :name "m" :pos 8 :separator 28
+            :key "module" :name "m" :pos 8
              :span '(1 . 133) :trimmed '(1 . 133)))
          ((,(make-f90-ts-toc-entry
              :key "variable_declaration" :name "a" :pos 23
@@ -114,6 +114,8 @@ property in `f90-ts-toc-lang'.")
            ,(make-f90-ts-toc-entry
              :key "variable_declaration" :name "b" :pos 26
              :span '(12 . 27) :trimmed '(12 . 27))))
+         ((,(f90-ts-toc-separator-entry
+             28 "---contains---" "contains" '(28 . 36) '(28 . 36))))
          ((,(make-f90-ts-toc-entry
              :key "subroutine" :name "s" :pos 50
              :span '(37 . 92) :trimmed '(39 . 92)))
@@ -153,7 +155,8 @@ For tests which change the source text before the tree is built."
             :key (f90-ts-toc-entry-key e)
             :name (f90-ts-toc-entry-name e)
             :pos (shift (f90-ts-toc-entry-pos e))
-            :separator (shift (f90-ts-toc-entry-separator e))
+            :label (f90-ts-toc-entry-label e)
+            :help (f90-ts-toc-entry-help e)
             :span (and span (cons (shift (car span))
                                   (shift (cdr span))))
             :trimmed (and trimmed (cons (shift (car trimmed))
@@ -195,7 +198,6 @@ user's customization.  All entries are expanded initially unless
   `(let* ((f90-ts-toc-indent                       2)
           (f90-ts-toc-include-doc-comments         nil)
           (f90-ts-toc-filter-dim                   nil)
-          (f90-ts-toc-contains-label               "---contains---")
           (f90-ts-toc-buffer-side                  'left)
           (f90-ts-toc-buffer-width                 40)
           (f90-ts-toc-name-shortening              'truncate)

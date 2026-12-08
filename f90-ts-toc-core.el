@@ -363,7 +363,7 @@ preserved while another buffer is shown in the toc buffer.")
 (cl-defstruct f90-ts-toc-buffer-node
   "A node in the toc buffer tree.
 KIND is the key of the kind, see `f90-ts-toc-lang',
-or \"separator\", which serves as a key.
+or `f90-ts-toc--separator-kind', which serves as a key.
 LABEL is the display string, HELP the (long) tooltip string.
 MARKER points into the source buffer.
 SPAN is the line based span (BEG . END) of the node in the source buffer, or
@@ -380,16 +380,23 @@ records when the tree is built, see `f90-ts-toc--fold-restore'."
 
 (defun f90-ts-toc--buffer-node-from-entry (entry &optional children)
   "Build a `f90-ts-toc-buffer-node' from ENTRY and CHILDREN.
-ENTRY is a `f90-ts-toc-entry'.
+ENTRY is a `f90-ts-toc-entry'.  The text of a separator is the label of ENTRY,
+the one of any other entry is made of its kind and name.
 The marker is created in the current buffer, which must be the source buffer."
-  (let* ((key  (f90-ts-toc-entry-key entry))
-         (name (f90-ts-toc-entry-name entry))
-         (pos  (f90-ts-toc-entry-pos entry)))
+  (let* ((key   (f90-ts-toc-entry-key entry))
+         (name  (f90-ts-toc-entry-name entry))
+         (pos   (f90-ts-toc-entry-pos entry))
+         (label (f90-ts-toc-entry-label entry))
+         (separator (f90-ts-toc--separator-kind-p key)))
     (make-f90-ts-toc-buffer-node
      :kind     key
-     :label    (f90-ts-toc--entry-short-label key name)
+     :label    (if separator
+                   label
+                 (f90-ts-toc--entry-short-label key name))
      :name     name
-     :help     (f90-ts-toc--entry-label key name)
+     :help     (if separator
+                   (or (f90-ts-toc-entry-help entry) label)
+                 (f90-ts-toc--entry-label key name))
      :marker   (set-marker (make-marker) pos)
      :span     (f90-ts-toc-entry-span entry)
      :trimmed  (or (f90-ts-toc-entry-trimmed entry)
@@ -397,32 +404,6 @@ The marker is created in the current buffer, which must be the source buffer."
      :doc-beg  (f90-ts-toc-entry-doc-beg entry)
      :face     (f90-ts-toc--entry-face key)
      :children (or children '()))))
-
-
-(defun f90-ts-toc--buffer-add-separator (entry child-nodes)
-  "Return CHILD-NODES of ENTRY, with a separator inserted at the keyword.
-The separator is placed before the first child located after the separator
-keyword of ENTRY.  Without separator, without a child after it, or if
-`f90-ts-toc-contains-label' is nil, return CHILD-NODES unchanged.
-The marker is created in the current buffer, which must be the source buffer."
-  (let* ((separator (f90-ts-toc-entry-separator entry))
-         (index    (and separator f90-ts-toc-contains-label
-                        (cl-position-if
-                         (lambda (node)
-                           (> (marker-position (f90-ts-toc-buffer-node-marker node))
-                              separator))
-                         child-nodes))))
-    (if (null index)
-        child-nodes
-      (append (cl-subseq child-nodes 0 index)
-              (list (make-f90-ts-toc-buffer-node
-                     :kind     "separator"
-                     :label    f90-ts-toc-contains-label
-                     :help     (f90-ts-toc--separator-name)
-                     :marker   (set-marker (make-marker) separator)
-                     :face     'f90-ts-toc-separator-face
-                     :children '()))
-              (nthcdr index child-nodes)))))
 
 
 (defun f90-ts-toc--group-label (kind)
@@ -443,8 +424,8 @@ otherwise the :label.  A group has no name, so there is nothing to append."
 
 (defun f90-ts-toc--buffer-make-group-node (group-kind children)
   "Return a node of GROUP-KIND with the nodes CHILDREN.
-Its marker is a copy of the one of the first child.  It has no span, like the
-separator, so the commands which need the extent of an entry do not apply.
+Its marker is a copy of the one of the first child.  It has no span, so the
+commands which need the extent of an entry do not apply.
 The marker is created in the source buffer, which is the one of the children."
   (let ((label (f90-ts-toc--group-label group-kind)))
     (make-f90-ts-toc-buffer-node
@@ -516,9 +497,7 @@ Return a tree of `f90-ts-toc-buffer-node' structs."
         ;; be defensive: only the first gets the children
         (cons (f90-ts-toc--buffer-node-from-entry
                (car entries)
-               (f90-ts-toc--buffer-add-separator
-                (car entries)
-                (f90-ts-toc--buffer-group-children child-nodes)))
+               (f90-ts-toc--buffer-group-children child-nodes))
               (mapcar #'f90-ts-toc--buffer-node-from-entry (cdr entries))))))))
 
 
@@ -804,8 +783,9 @@ called with the toc buffer as current buffer.  This is a function of
 ;; if its name matches the filter, or if one of its descendants is shown, so
 ;; that the parents of a match give the context.  While a filter is active the
 ;; folds are suspended, see `f90-ts-toc--visible-children', so a match in a
-;; collapsed entry is shown.  The separator is shown if at least one other entry
-;; of its parent is shown, before or after it.
+;; collapsed entry is shown.  A separator is shown if there is a shown entry in
+;; the section before it or in the section after it, see
+;; `f90-ts-toc--prune-separators'.
 (defun f90-ts-toc--regexp-error (text)
   "Return the error message if TEXT is an invalid regexp, otherwise nil.
 This is only a question if the filter is a regexp, see
@@ -870,32 +850,61 @@ Case is ignored.  A node without name does not match."
                       (f90-ts-toc-buffer-node-name node)))))
 
 
+(defun f90-ts-toc--split-at-separators (nodes)
+  "Split the list NODES into blocks (SEPARATOR . REGULAR-NODES).
+Each block starts at a separator and holds the nodes up to the next one.  The
+first block has no separator (nil) and holds the nodes before the first one."
+  (nreverse
+   (mapcar (lambda (block)
+             (cons (car block) (nreverse (cdr block))))
+           (seq-reduce
+            (lambda (blocks node)
+              (if (f90-ts-toc--separator-kind-p
+                   (f90-ts-toc-buffer-node-kind node))
+                  (cons (list node) blocks)
+                (cons (cons (caar blocks) (cons node (cdar blocks)))
+                      (cdr blocks))))
+            nodes
+            (list (list nil))))))
+
+
+(defun f90-ts-toc--prune-separators (nodes)
+  "Return the list NODES without the separators which divide nothing.
+The separators divide NODES into sections.  A separator is kept if the section
+before it or the section after it holds a node, which is not a separator, and
+dropped otherwise.  So with a single separator it is kept if any other node is."
+  (let ((blocks (f90-ts-toc--split-at-separators nodes)))
+    (cl-mapcan (lambda (previous block)
+                 (append (and (car block)
+                              (or (cdr previous) (cdr block))
+                              (list (car block)))
+                         (cdr block)))
+               (cons nil blocks)
+               blocks)))
+
+
 (defun f90-ts-toc--filter-nodes (nodes regexp)
   "Return the list NODES of toc buffer nodes restricted to matches of REGEXP.
 A node is kept if its name matches or if it has a kept child.  Kept nodes are
 copies, with their children restricted in the same way, and the nodes of NODES
 are not changed.  The folds do not matter, see `f90-ts-toc--visible-children'.
-The separator is kept if there is at least one other kept node in NODES, before
-or after it, and dropped otherwise.  The copies share the markers of the
-original nodes.  A group node has no name, so it is only kept for its children."
-  (let ((kept
-         (cl-loop
-          for node in nodes
-          for kind = (f90-ts-toc-buffer-node-kind node)
-          for children = (f90-ts-toc--filter-nodes
-                          (f90-ts-toc-buffer-node-children node) regexp)
-          when (or children
-                   (equal kind "separator")
-                   (f90-ts-toc--filter-match-p node regexp))
-          collect (let ((copy (copy-f90-ts-toc-buffer-node node)))
-                    (setf (f90-ts-toc-buffer-node-children copy) children)
-                    copy))))
-    ;; a separator on its own tells nothing
-    (if (cl-every (lambda (node)
-                    (equal (f90-ts-toc-buffer-node-kind node) "separator"))
-                  kept)
-        nil
-      kept)))
+A separator is kept if the kept nodes have one before it or after it, up to the
+next separator, see `f90-ts-toc--prune-separators', and dropped otherwise.  A
+separator has no name, so it never matches.  The copies share the markers of
+the original nodes.  A group node has no name, so it is only kept for its
+children."
+  (f90-ts-toc--prune-separators
+   (cl-loop
+    for node in nodes
+    for kind = (f90-ts-toc-buffer-node-kind node)
+    for children = (f90-ts-toc--filter-nodes
+                    (f90-ts-toc-buffer-node-children node) regexp)
+    when (or children
+             (f90-ts-toc--separator-kind-p kind)
+             (f90-ts-toc--filter-match-p node regexp))
+    collect (let ((copy (copy-f90-ts-toc-buffer-node node)))
+              (setf (f90-ts-toc-buffer-node-children copy) children)
+              copy))))
 
 
 (defun f90-ts-toc--flatten-nodes (nodes)
@@ -977,9 +986,9 @@ ENTRIES is a list in the order of the source of elements made by
 the marker position of the entry or nil, DOC the start of its doc comments or
 nil, KIND its kind and SPAN its span or nil.  Entries without MPOS are
 ignored.  Return the ID of the associated entry, or nil if ENTRIES is empty.
-The rules are described in `f90-ts-toc--buffer-associated-line'.  An entry of
-kind \"separator\" is only associated with a position on its own line, behind
-it the entry which holds it is.
+The rules are described in `f90-ts-toc--buffer-associated-line'.  A separator is
+only associated with a position on its own line, behind it the entry which
+holds it is.
 Must be called with the toc buffer as current buffer."
   (pcase-let* ((`(,bol . ,eol) (f90-ts-toc--source-line-bounds pos))
                ;; entries with a live marker, up to the line of POS.  Doc
@@ -1026,21 +1035,25 @@ Must be called with the toc buffer as current buffer."
     ;; A separator is only associated with positions on its own line.  Behind
     ;; it, up to the next entry, the position belongs to the entry which holds
     ;; the separator, that is the innermost entry before it whose span covers it.
+    ;; So a separator is a candidate even if it is not on the line, to hide the
+    ;; entries before it, which would else win, but it is not a winner then.
     (let ((winner (car (last (seq-filter
                               (pcase-lambda ((and entry `(,_ ,_ ,_ ,kind . ,_)))
                                 (or (not (f90-ts-toc--non-struct-kind-p kind))
+                                    (f90-ts-toc--separator-kind-p kind)
                                     (memq entry winners)))
                               eligible)))))
       (or (car continued)
           (when winner
             (pcase-let ((`(,id ,mpos ,_ ,kind . ,_) winner))
-              (if (and (equal kind "separator")
+              (if (and (f90-ts-toc--separator-kind-p kind)
                        (not (<= bol mpos eol)))
                   (or (car (car (last
                                  (seq-filter
                                   (pcase-lambda (`(,_ ,epos ,_ ,ekind ,span))
                                     (and span
-                                         (not (equal ekind "separator"))
+                                         (not (f90-ts-toc--non-struct-kind-p
+                                               ekind))
                                          (< epos mpos)
                                          (<= (car span) mpos)
                                          (>= (cdr span) mpos)))

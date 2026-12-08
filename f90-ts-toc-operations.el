@@ -472,7 +472,7 @@ variables are adjacent, and is the number of lines shown if NODE is expanded."
   (cl-loop
    for child in (f90-ts-toc-buffer-node-children node)
    for kind = (f90-ts-toc-buffer-node-kind child)
-   unless (equal kind "separator")
+   unless (f90-ts-toc--separator-kind-p kind)
    sum (if (f90-ts-toc--group-kind-p kind)
            (length (f90-ts-toc-buffer-node-children child))
          1)))

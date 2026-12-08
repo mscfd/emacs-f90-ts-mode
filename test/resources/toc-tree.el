@@ -18,7 +18,7 @@
 ;;
 ;; These subtests check the building blocks of the sparse toc tree, one by one:
 ;; the cache of the query specifications, pairing of captures, the key of an
-;; entity, the `contains' position and the entries of a struct node.  The
+;; entity, the separators and the entries of a struct node.  The
 ;; functions do not depend on the display options, so the tests do not use the
 ;; toc buffer.  The complete tree is checked in toc-display.el.
 ;;
@@ -295,11 +295,20 @@ end module
 ;; position of contains
 
 (defun f90-ts-mode-test--toc-contains-pos (node groups)
-  "Return the position of the `contains' of NODE, or nil.
+  "Return the position of the `contains' held by NODE, or nil.
 GROUPS is the table of `f90-ts-toc-treesit--entity-groups', which decides which
-nodes are structures, as in `f90-ts-toc-treesit--make-entries'."
-  (f90-ts-toc-treesit--separator-pos
-   (f90-ts-mode-test--toc-spec) node groups))
+nodes are structures.  The `contains' is held by the nearest structure above it,
+see `f90-ts-toc-treesit--separator-allowed-p'.  The current buffer is the one of
+the nodes."
+  (let ((separators (f90-ts-toc-treesit--separator-table
+                     (f90-ts-mode-test--toc-spec)
+                     (treesit-buffer-root-node) groups)))
+    (cl-loop
+     for sep being the hash-keys of separators using (hash-values entries)
+     when (treesit-node-eq
+           (treesit-parent-until sep (lambda (n) (gethash n groups)))
+           node)
+     return (f90-ts-toc-entry-pos (car entries)))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-contains-pos-nesting ()
@@ -344,7 +353,8 @@ nodes are structures, as in `f90-ts-toc-treesit--make-entries'."
 ;; entries of a struct node
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-node-table-entries ()
-  "Entries of structures and lines: names, span, contains and doc comments."
+  "Entries of structures and lines: names, span and doc comments.
+The separators are entries as well, see `f90-ts-mode-test--toc--tree-separator-entry'."
   (let ((text (concat "module m\n"
                       "  !> doc of v\n"
                       "  integer :: a, b\n"
@@ -370,16 +380,14 @@ nodes are structures, as in `f90-ts-toc-treesit--make-entries'."
              (decl-node (car (f90-ts-mode-test--toc-nodes
                               root "variable_declaration"))))
         ;; module, two variable declarations, type, type-bound procedure,
-        ;; subroutine
-        (should (= (hash-table-count table) 6))
+        ;; subroutine, and the two `contains' statements
+        (should (= (hash-table-count table) 8))
         ;; module
         (should (equal (mapcar #'f90-ts-toc-entry-key module) '("module")))
         (should (equal (mapcar #'f90-ts-toc-entry-name module) '("m")))
         (should (= (f90-ts-toc-entry-pos (car module))
                    (+ (f90-ts-mode-test--toc-text-pos text "module m")
                       (length "module "))))
-        (should (= (f90-ts-toc-entry-separator (car module))
-                   (f90-ts-mode-test--toc-nth-pos "contains" 1)))
         (should-not (f90-ts-toc-entry-doc-beg (car module)))
         ;; one struct node with two names: one entry each, in source order
         (should (equal (mapcar #'f90-ts-toc-entry-name (car decls)) '("a" "b")))
@@ -391,9 +399,8 @@ nodes are structures, as in `f90-ts-toc-treesit--make-entries'."
                        (f90-ts-toc-entry-span (nth 1 (car decls)))))
         (should (equal (f90-ts-toc-entry-span (car (car decls)))
                        (f90-ts-toc-treesit--node-span-trimmed decl-node)))
-        ;; lines have neither contains nor doc comments, even if there is one
+        ;; lines have no doc comments, even if there is one
         (should (f90-ts-toc-treesit--doc-start (f90-ts-mode-test--toc-spec) decl-node))
-        (should-not (cl-some #'f90-ts-toc-entry-separator (car decls)))
         (should-not (cl-some #'f90-ts-toc-entry-doc-beg (car decls)))
         ;; structures have the doc comments
         (should (equal (mapcar #'f90-ts-toc-entry-name type) '("t")))
@@ -404,12 +411,23 @@ nodes are structures, as in `f90-ts-toc-treesit--make-entries'."
           (should (equal (mapcar #'f90-ts-toc-entry-key bound)
                          '("procedure_statement")))
           (should (equal (mapcar #'f90-ts-toc-entry-name bound) '("p")))
-          (should-not (cl-some #'f90-ts-toc-entry-separator bound))
           (should-not (cl-some #'f90-ts-toc-entry-doc-beg bound)))
         ;; subroutine
         (should (equal (mapcar #'f90-ts-toc-entry-name sub) '("s")))
         (should-not (f90-ts-toc-entry-doc-beg (car sub)))
-        (should-not (f90-ts-toc-entry-separator (car sub)))))))
+        ;; the `contains' statements: the one of the type comes first
+        (let ((contains (f90-ts-mode-test--toc-nodes root "contains_statement")))
+          (should (= (length contains) 2))
+          (should (equal (mapcar (lambda (n)
+                                   (f90-ts-toc-entry-key (car (gethash n table))))
+                                 contains)
+                         (list f90-ts-toc--separator-kind
+                               f90-ts-toc--separator-kind)))
+          (should (equal (mapcar (lambda (n)
+                                   (f90-ts-toc-entry-pos (car (gethash n table))))
+                                 contains)
+                         (list (f90-ts-mode-test--toc-nth-pos "contains" 0)
+                               (f90-ts-mode-test--toc-nth-pos "contains" 1)))))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-node-table-interfaces ()
@@ -439,8 +457,7 @@ nodes are structures, as in `f90-ts-toc-treesit--make-entries'."
          for node in listed
          do (let ((entry (car (gethash node table))))
               (should (equal (f90-ts-toc-entry-key entry) "procedure_statement"))
-              (should-not (f90-ts-toc-entry-doc-beg entry))
-              (should-not (f90-ts-toc-entry-separator entry))))))))
+              (should-not (f90-ts-toc-entry-doc-beg entry))))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-node-table-type-bound ()
@@ -476,14 +493,310 @@ Each name of a statement is an entry, they share the span of the statement."
                                     (equal (f90-ts-toc-entry-key e) (cdr spec)))
                                   es))
                 (should (f90-ts-toc--non-struct-kind-p (cdr spec)))
-                (should-not (cl-some #'f90-ts-toc-entry-separator es))
                 (should (cl-every (lambda (e)
                                     (equal (f90-ts-toc-entry-span e)
                                            (f90-ts-toc-entry-span (car es))))
                                   es)))))
-      ;; the type has the position of its contains, the module has none
-      (should (= (f90-ts-toc-entry-separator (car (gethash type table)))
-                 (f90-ts-mode-test--toc-nth-pos "contains" 0))))))
+      ;; the `contains' of the type is a separator entry, with its position
+      (let ((contains (car (f90-ts-mode-test--toc-nodes
+                            root "contains_statement"))))
+        (should (= (f90-ts-toc-entry-pos (car (gethash contains table)))
+                   (f90-ts-mode-test--toc-nth-pos "contains" 0)))
+        (should (equal (f90-ts-toc-entry-key (car (gethash contains table)))
+                       f90-ts-toc--separator-kind)))
+      (should (gethash type table)))))
+
+
+;;;-----------------------------------------------------------------------------
+;; separators
+
+(defmacro f90-ts-mode-test--toc-with-separators (specs &rest body)
+  "Run BODY with SPECS as the separator specifications of the Fortran backend.
+SPECS is a list of property lists, see `f90-ts-toc-treesit-spec'.  The
+specifications and their compiled queries of the backend are restored
+afterwards, so that they do not leak into other tests."
+  (declare (indent 1))
+  `(let* ((sep-spec  (f90-ts-mode-test--toc-spec))
+          (sep-saved (f90-ts-toc-treesit-spec-separators sep-spec))
+          (sep-cache (f90-ts-toc-treesit-spec-separator-cache sep-spec)))
+     (setf (f90-ts-toc-treesit-spec-separators sep-spec) ,specs
+           (f90-ts-toc-treesit-spec-separator-cache sep-spec) nil)
+     (unwind-protect
+         (progn ,@body)
+       (setf (f90-ts-toc-treesit-spec-separators sep-spec) sep-saved
+             (f90-ts-toc-treesit-spec-separator-cache sep-spec) sep-cache))))
+
+
+(defun f90-ts-mode-test--toc-separator-table (root)
+  "Return the separator table of the Fortran backend under ROOT.
+It is made as in `f90-ts-toc-treesit--node-table'."
+  (let ((spec (f90-ts-mode-test--toc-spec)))
+    (f90-ts-toc-treesit--separator-table
+     spec root (f90-ts-toc-treesit--entity-groups spec root))))
+
+
+(defconst f90-ts-mode-test--toc-heading-spec
+  '(:name "heading"
+    :regexp "^!!!\\s-*\\(.+?\\)\\s-*$"
+    :own-line t)
+  "A separator specification for comments which are headings.")
+
+
+(defconst f90-ts-mode-test--toc-heading-text
+  (concat "module m\n"
+          "  !!! types\n"
+          "  type t\n"
+          "    integer :: i  !!! trailing\n"
+          "  end type\n"
+          "end module\n")
+  "Source with a heading comment before a type and a trailing comment.")
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-separator-entry ()
+  "The `contains' statement is a separator entry with its own span."
+  (let ((text (concat "module m\n"
+                      "  integer :: a\n"
+                      "contains\n"
+                      "  subroutine s\n"
+                      "  end subroutine\n"
+                      "end module\n")))
+    (f90-ts-mode-test--toc-with-root root text
+      (let* ((seps  (f90-ts-mode-test--toc-separator-table root))
+             (node  (car (f90-ts-mode-test--toc-nodes root "contains_statement")))
+             (entry (car (gethash node seps)))
+             (pos   (f90-ts-mode-test--toc-text-pos text "contains")))
+        (should (= (hash-table-count seps) 1))
+        (should (equal (f90-ts-toc-entry-key entry) f90-ts-toc--separator-kind))
+        (should (equal (f90-ts-toc-entry-label entry) "---contains---"))
+        (should (equal (f90-ts-toc-entry-help entry) "contains"))
+        (should-not (f90-ts-toc-entry-name entry))
+        (should (= (f90-ts-toc-entry-pos entry) pos))
+        (should (equal (f90-ts-toc-entry-span entry)
+                       (cons pos (+ pos (length "contains")))))
+        (should (equal (f90-ts-toc-entry-trimmed entry)
+                       (f90-ts-toc-entry-span entry)))
+        (should-not (f90-ts-toc-entry-doc-beg entry))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-separator-nesting ()
+  "A separator is a sibling of the entries it separates, under the holder."
+  (f90-ts-mode-test--toc-with-root root
+      (concat "module m\n"
+              "contains\n"
+              "  subroutine s\n"
+              "  contains\n"
+              "    subroutine inner\n"
+              "    end subroutine\n"
+              "  end subroutine\n"
+              "end module\n")
+    (let* ((tree   (f90-ts-toc-treesit--sparse (f90-ts-mode-test--toc-spec) root))
+           (module (car (cdr tree)))
+           (keys   (lambda (node)
+                     (mapcar (lambda (child)
+                               (f90-ts-toc-entry-key (car (car child))))
+                             (cdr node)))))
+      ;; the module holds its `contains' and the subroutine, which holds its own
+      (should (equal (funcall keys module)
+                     (list f90-ts-toc--separator-kind "subroutine")))
+      (should (equal (funcall keys (nth 1 (cdr module)))
+                     (list f90-ts-toc--separator-kind "subroutine"))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-separator-none ()
+  "Without separator specifications there are no separators."
+  (f90-ts-mode-test--toc-with-separators nil
+    (f90-ts-mode-test--toc-with-root root
+        (concat "module m\n"
+                "contains\n"
+                "  subroutine s\n"
+                "  end subroutine\n"
+                "end module\n")
+      (should (= (hash-table-count (f90-ts-mode-test--toc-separator-table root))
+                 0))
+      (let* ((spec  (f90-ts-mode-test--toc-spec))
+             (table (f90-ts-toc-treesit--node-table spec root)))
+        (should (= (hash-table-count table) 2))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-separator-heading ()
+  "A comment which matches :regexp is a separator, labeled by its group 1."
+  (f90-ts-mode-test--toc-with-separators
+      (list f90-ts-mode-test--toc-heading-spec)
+    (f90-ts-mode-test--toc-with-root root f90-ts-mode-test--toc-heading-text
+      (let* ((seps  (f90-ts-mode-test--toc-separator-table root))
+             (entry (car (car (hash-table-values seps)))))
+        ;; the trailing comment is no heading, it is not on a line of its own
+        (should (= (hash-table-count seps) 1))
+        (should (equal (f90-ts-toc-entry-label entry) "types"))
+        ;; the tooltip is the label by default
+        (should-not (f90-ts-toc-entry-help entry))
+        (should (= (f90-ts-toc-entry-pos entry)
+                   (f90-ts-mode-test--toc-text-pos
+                    f90-ts-mode-test--toc-heading-text "!!! types")))
+        (should (equal (f90-ts-toc-entry-key entry)
+                       f90-ts-toc--separator-kind))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-separator-ends-doc ()
+  "A heading comment is not a doc comment, and ends the doc comments."
+  (let ((spec (f90-ts-mode-test--toc-spec)))
+    ;; without separators the heading is the doc comment of the type
+    (f90-ts-mode-test--toc-with-separators nil
+      (f90-ts-mode-test--toc-with-root root f90-ts-mode-test--toc-heading-text
+        (let* ((table (f90-ts-toc-treesit--node-table spec root))
+               (type  (car (f90-ts-mode-test--toc-nodes
+                            root "derived_type_definition"))))
+          (should (= (f90-ts-toc-entry-doc-beg (car (gethash type table)))
+                     (f90-ts-mode-test--toc-text-pos
+                      f90-ts-mode-test--toc-heading-text "!!! types"))))))
+    ;; with the heading as separator the type has no doc comments
+    (f90-ts-mode-test--toc-with-separators
+        (list f90-ts-mode-test--toc-heading-spec)
+      (f90-ts-mode-test--toc-with-root root f90-ts-mode-test--toc-heading-text
+        (let* ((table (f90-ts-toc-treesit--node-table spec root))
+               (type  (car (f90-ts-mode-test--toc-nodes
+                            root "derived_type_definition")))
+               (seps  (f90-ts-mode-test--toc-separator-table root)))
+          (should-not (f90-ts-toc-entry-doc-beg (car (gethash type table))))
+          (should-not (f90-ts-toc-treesit--doc-start spec type seps))
+          (should (f90-ts-toc-treesit--doc-start spec type)))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-separator-in ()
+  "The :in property lists the keys of the entries which may hold the separator."
+  (cl-loop
+   for (in count)
+   in '((("module")                  1)
+        (("derived_type_definition") 0)
+        ((:root)                      0)
+        (nil                          1))
+   do (f90-ts-mode-test--toc-with-separators
+          (list (append f90-ts-mode-test--toc-heading-spec
+                        (and in (list :in in))))
+        (f90-ts-mode-test--toc-with-root root f90-ts-mode-test--toc-heading-text
+          (ert-info ((format "in %S" in))
+            (should (= (hash-table-count
+                        (f90-ts-mode-test--toc-separator-table root))
+                       count)))))))
+
+
+(defconst f90-ts-mode-test--toc-rule-spec
+  '(:name "rule"
+    :regexp "![=]\\{5,\\}"
+    :own-line t)
+  "A separator specification for comments like !==========")
+
+
+(defconst f90-ts-mode-test--toc-rule-text
+  (concat "module m\n"
+          "!==========\n"
+          "contains\n"
+          "  subroutine s\n"
+          "  end subroutine\n"
+          "end module\n")
+  "Source with a rule comment before the contains statement.")
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-separator-specs ()
+  "The first specification which accepts a node wins; label, predicate, query."
+  (let ((text f90-ts-mode-test--toc-rule-text))
+    (cl-flet ((label-of (specs)
+                (f90-ts-mode-test--toc-with-separators specs
+                  (f90-ts-mode-test--toc-with-root root text
+                    (let ((seps (f90-ts-mode-test--toc-separator-table root)))
+                      (and (= (hash-table-count seps) 1)
+                           (f90-ts-toc-entry-label
+                            (car (car (hash-table-values seps))))))))))
+      ;; first one wins
+      (should (equal (label-of '((:name "a" :type "contains_statement" :label "A")
+                                 (:name "b" :type "contains_statement" :label "B")))
+                     "A"))
+      ;; no :label: the text of the node
+      (should (equal (label-of '((:name "a" :type "contains_statement")))
+                     "contains"))
+      ;; :label as function of the node
+      (should (equal (label-of
+                      (list (list :name "a" :type "contains_statement"
+                                  :label (lambda (node)
+                                           (upcase (treesit-node-text node t))))))
+                     "CONTAINS"))
+      ;; a predicate which refuses: the next specification is tried
+      (should (equal (label-of
+                      (list (list :name "a" :type "contains_statement"
+                                  :predicate #'ignore :label "A")
+                            '(:name "b" :type "contains_statement" :label "B")))
+                     "B"))
+      ;; a raw query with the node captured as @sep
+      (should (equal (label-of '((:name "a" :label "Q"
+                                  :query "(contains_statement) @sep")))
+                     "Q"))
+      ;; :regexp which does not match
+      (should-not (label-of '((:name "a" :type "contains_statement"
+                               :regexp "^nothing$"))))
+      ;; a list of types: every node of these types is a separator, here the
+      ;; comment as well as the contains statement
+      (f90-ts-mode-test--toc-with-separators
+          '((:name "a" :label "A" :type ("comment" "contains_statement")))
+        (f90-ts-mode-test--toc-with-root root text
+          (let ((seps (f90-ts-mode-test--toc-separator-table root)))
+            (should (= (hash-table-count seps) 2))
+            (should (equal (f90-ts-toc-entry-label
+                            (car (gethash (car (f90-ts-mode-test--toc-nodes
+                                                root "contains_statement"))
+                                          seps)))
+                           "A"))))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-separator-rule-comment ()
+  "A comment is a separator if its text matches :regexp, :type is comment then."
+  (cl-flet ((entries-of (specs)
+              (f90-ts-mode-test--toc-with-separators specs
+                (f90-ts-mode-test--toc-with-root root
+                    f90-ts-mode-test--toc-rule-text
+                  (mapcar #'car (hash-table-values
+                                 (f90-ts-mode-test--toc-separator-table root)))))))
+    ;; no :label: the text of the comment, the regexp has no group
+    (let ((entries (entries-of (list f90-ts-mode-test--toc-rule-spec))))
+      (should (= (length entries) 1))
+      (should (equal (f90-ts-toc-entry-label (car entries)) "!=========="))
+      (should (= (f90-ts-toc-entry-pos (car entries))
+                 (f90-ts-mode-test--toc-text-pos
+                  f90-ts-mode-test--toc-rule-text "!=========="))))
+    ;; with a :label
+    (should (equal (mapcar #'f90-ts-toc-entry-label
+                           (entries-of (list (append f90-ts-mode-test--toc-rule-spec
+                                                     '(:label "-- rule --")))))
+                   (list "-- rule --")))
+    ;; four = are not a rule
+    (f90-ts-mode-test--toc-with-separators
+        (list (list :name "rule" :regexp "![=]\\{5,\\}"))
+      (f90-ts-mode-test--toc-with-root root "module m\n!====\ncontains\nend module\n"
+        (should (= (hash-table-count
+                    (f90-ts-mode-test--toc-separator-table root))
+                   0))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-separator-rule-order ()
+  "A rule comment and the contains statement are siblings in source order."
+  (f90-ts-mode-test--toc-with-separators
+      (list f90-ts-mode-test--toc-rule-spec
+            '(:name "contains" :type "contains_statement"
+              :label "---contains---"))
+    (f90-ts-mode-test--toc-with-root root f90-ts-mode-test--toc-rule-text
+      (let* ((tree   (f90-ts-toc-treesit--sparse
+                      (f90-ts-mode-test--toc-spec) root))
+             (module (car (cdr tree))))
+        (should (equal (mapcar (lambda (child)
+                                 (f90-ts-toc-entry-key (car (car child))))
+                               (cdr module))
+                       (list f90-ts-toc--separator-kind
+                             f90-ts-toc--separator-kind
+                             "subroutine")))
+        ;; the rule has no label of its own, so it is the text of the comment
+        (should (equal (mapcar (lambda (child)
+                                 (f90-ts-toc-entry-label (car (car child))))
+                               (cdr module))
+                       (list "!==========" "---contains---" nil)))))))
 
 
 (provide 'toc-tree)

@@ -292,8 +292,7 @@ The toc buffer is updated by the `:set' function."
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--register-own-ranges ()
   "Own ranges of lines: the span without the spans of the lines below."
   ;; lines of a toc buffer: (POS . PLIST); a reference line has no span and
-  ;; no depth, the line of the separator before the contained procedures has
-  ;; a depth only
+  ;; no depth, a line with a depth only has no span of its own
   (let ((lines (list (cons 1  '(f90-ts-toc-depth 0 f90-ts-toc-span (1 . 100)))
                      (cons 10 '(f90-ts-toc-depth 1 f90-ts-toc-span (10 . 20)))
                      (cons 20 '(f90-ts-toc-ref t))
@@ -956,9 +955,10 @@ Each element is (MODE SHOWN MARGIN), SHOWN as in
             ("comma after y"         ,(1+ y) "y")
             ("at z"                  ,z      "z")
             ("newline after z"       ,(1+ z) "z")
+            ;; the contains line is the one of the separator, which has no name
             ("next line"
              ,(f90-ts-mode-test--toc-reg-source-pos "contains")
-             "m"))
+             nil))
        do (ert-info (title)
             (set-register ?f (copy-marker pos))
             (f90-ts-toc--refresh-register-marks)

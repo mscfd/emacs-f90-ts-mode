@@ -30,9 +30,12 @@
 ;;
 ;; The engine turns the captures of the queries into `f90-ts-toc-entry'
 ;; structs, which only hold positions, and nests them by the structure of the
-;; parse tree.  `f90-ts-toc-treesit-tree-fn' makes the `tree-fn' of a
-;; `f90-ts-toc-lang' from a spec, and `f90-ts-toc-treesit-stamp-equal'
-;; compares the root nodes used as `tree-stamp'.
+;; parse tree.  The separators, which divide the children of an entry in
+;; sections, are selected from the parse tree the same way, by node type and
+;; predicates, see the `separators' slot of the spec.
+;; `f90-ts-toc-treesit-tree-fn' makes the `tree-fn' of a `f90-ts-toc-lang'
+;; from a spec, and `f90-ts-toc-treesit-stamp-equal' compares the root nodes
+;; used as `tree-stamp'.
 ;;
 ;; Part of the f90-ts toc panel, see `f90-ts-toc.el'.
 
@@ -70,23 +73,42 @@ change.
 ANONYMOUS is the list of the node types, which are also the keys, of the
 structures which are listed even if no name was captured.
 
+SEPARATORS are the specifications of the separators, a list of property lists.
+A separator is a node of the parse tree which divides the entries held by the
+nearest entry above it in sections, like the `contains' statement of Fortran,
+or a comment which is a heading.  The properties are
+  :name       string which names the specification.
+  :type       node type, or list of node types, of the separator nodes.
+  :query      instead of :type a query with the node captured as @sep.
+  :regexp     regexp which the text of the node must match.  Without :type the
+              nodes are comments.
+  :predicate  function with the node as argument, which must return non-nil.
+              It is called before :regexp is tried.
+  :label      what is shown in the toc buffer: a string, an integer for a group
+              of :regexp, a function with the node which returns the string.
+              Default is group 1 of :regexp if there is one, else the text.
+  :help       the tooltip, default the label.
+  :in         list of the keys of the entries which may hold the separator, and
+              :root for no entry.  Default is any entry which is a structure.
+  :own-line   non-nil: the node must be the first thing on its line.
+The specifications are tried in order, the first one which accepts a node wins.
+SEPARATORS is a list or a function without arguments which returns a list.  The
+list must satisfy `eq' as long as the specifications did not change.
+
 The hooks, which are given raw nodes, are
-  SEPARATOR-POS (STRUCT-NODE STRUCT-P): position of the keyword which separates
-    the declarations of STRUCT-NODE from its procedures, or nil.  STRUCT-P is a
-    predicate which is non-nil for the nodes which are structures themselves,
-    whose own separator must be ignored.
   ANONYMOUS-NAME (STRUCT-NODE): name of a structure without captured name, or
     nil.
   COMMENT-P (NODE): non-nil if NODE is a comment.
   REF-SKIP-P (NODE): non-nil if a reference inside NODE is no real reference.
     It is called for the leaf node of a reference and its ancestors.
-A missing hook is a neutral default: no separator, no name, no comment, no
-reference is skipped.
+A missing hook is a neutral default: no name, no comment, no reference is
+skipped.
 
-CACHE is used by the engine for data derived from QUERIES."
-  language queries anonymous
-  separator-pos anonymous-name comment-p ref-skip-p
-  cache)
+CACHE is used by the engine for data derived from QUERIES, SEPARATOR-CACHE for
+the compiled queries of SEPARATORS."
+  language queries anonymous separators
+  anonymous-name comment-p ref-skip-p
+  cache separator-cache)
 
 
 (cl-defstruct f90-ts-toc-treesit-cache
@@ -263,7 +285,7 @@ FIRST is the earlier node.  There must be no empty line in between."
          (line-beginning-position)))))
 
 
-(defun f90-ts-toc-treesit--doc-start (spec node)
+(defun f90-ts-toc-treesit--doc-start (spec node &optional separators)
   "Return the start of the doc comments before NODE, or nil.
 The comments are recognized by the hook of SPEC.  The doc comments are
 determined by the previous siblings of NODE, see
@@ -271,6 +293,9 @@ determined by the previous siblings of NODE, see
 a doc comment, even if there is an empty line between it and NODE.  Further
 comments before it are doc comments as well, but only if there is no empty line
 between any two of them.  Trailing comments of a statement are not doc comments.
+A comment which is a separator ends the doc comments, it is not one itself and
+neither are the comments before it.  SEPARATORS is the table of
+`f90-ts-toc-treesit--separator-table', or nil.
 Return the start of the first (topmost) doc comment.  The restriction of the
 buffer is ignored."
   (save-excursion
@@ -284,6 +309,8 @@ buffer is ignored."
        while (and cur
                   (f90-ts-toc-treesit--comment-p spec cur)
                   (f90-ts-toc-treesit--comment-starts-line-p cur)
+                  (not (and separators
+                            (gethash cur separators)))
                   (or (null last)
                       (f90-ts-toc-treesit--comments-adjacent-p cur last)))
        finally return (when last
@@ -361,20 +388,11 @@ This is the hook of SPEC."
     (funcall fn struct-node)))
 
 
-(defun f90-ts-toc-treesit--separator-pos (spec struct-node groups)
-  "Return the position of the separator of STRUCT-NODE, or nil.
-This is the hook of SPEC.  GROUPS is the table of
-`f90-ts-toc-treesit--entity-groups', which tells the hook which nodes are
-structures."
-  (when-let* ((fn (f90-ts-toc-treesit-spec-separator-pos spec)))
-    (funcall fn struct-node (lambda (node) (gethash node groups)))))
-
-
 (defun f90-ts-toc-treesit--entity-groups (spec root)
   "Group the toc entities for SPEC under ROOT per struct node.
 Return a hash table mapping each struct node to its specs, a list
 of (KEY NAME POS) without duplicates, in reverse capture order.  The grouping
-is done first, as the separator hook needs to know all struct nodes.
+is done first, as a separator needs to know the entry which holds it.
 ROOT must be the root node of the widened buffer, see
 `f90-ts-toc-treesit--node-table'."
   (let ((capture-keys (f90-ts-toc-treesit--capture-keys spec))
@@ -397,24 +415,23 @@ ROOT must be the root node of the widened buffer, see
      finally return groups)))
 
 
-(defun f90-ts-toc-treesit--make-entries (spec struct-node specs groups)
+(defun f90-ts-toc-treesit--make-entries (spec struct-node specs separators)
   "Return the list of `f90-ts-toc-entry' structs for STRUCT-NODE.
-SPECS is the list of specs of STRUCT-NODE in GROUPS, in reverse order, see
-`f90-ts-toc-treesit--entity-groups'.  Span, separator position and start of doc
-comment only depend on STRUCT-NODE, so they are computed once and not per
-entry.  Only structures, not non-struct kinds, can have a separator or doc
-comments, so those are skipped for non-struct kinds.
+SPECS is the list of specs of STRUCT-NODE, in reverse order, see
+`f90-ts-toc-treesit--entity-groups'.  Span and start of doc comment only depend
+on STRUCT-NODE, so they are computed once and not per entry.  Only structures,
+not non-struct kinds, can have doc comments, so those are skipped for non-struct
+kinds.  SEPARATORS is the table of `f90-ts-toc-treesit--separator-table', which
+ends the doc comments.
 The buffer must be widened, see `f90-ts-toc-treesit--node-table'.  SPEC is the
 `f90-ts-toc-treesit-spec'."
   (let* ((structure-p (cl-notevery
                        (lambda (entry-spec)
                          (f90-ts-toc--non-struct-kind-p (car entry-spec)))
                        specs))
-         (separator (and structure-p
-                         (f90-ts-toc-treesit--separator-pos
-                          spec struct-node groups)))
          (doc-beg   (and structure-p
-                         (f90-ts-toc-treesit--doc-start spec struct-node)))
+                         (f90-ts-toc-treesit--doc-start
+                          spec struct-node separators)))
          (trimmed   (f90-ts-toc-treesit--node-span-trimmed struct-node))
          (span      (if structure-p
                         (f90-ts-toc-treesit--node-span-line-bounds struct-node)
@@ -425,31 +442,164 @@ The buffer must be widened, see `f90-ts-toc-treesit--node-table'.  SPEC is the
               :key key
               :name name
               :pos pos
-              :separator separator
               :span span
               :trimmed trimmed
               :doc-beg (and (not (f90-ts-toc--non-struct-kind-p key))
                             doc-beg)))))
 
 
+;;;-----------------------------------------------------------------------------
+;; Separators
+;;
+;; A separator is selected from the parse tree by node type and predicates,
+;; see the `separators' slot of `f90-ts-toc-treesit-spec'.
+;; It becomes an entry of its own, so the sparse tree puts it among the siblings
+;; it separates, under the nearest entry above it.
+;; The main example are "contains_statement" nodes in fortran, which are visually
+;; helpful dividers in a toc.
+
+(defun f90-ts-toc-treesit--separator-specs (spec)
+  "Return the separator specifications of SPEC, see its `separators' slot."
+  (let ((specs (f90-ts-toc-treesit-spec-separators spec)))
+    (if (functionp specs)
+        (funcall specs)
+      specs)))
+
+
+(defun f90-ts-toc-treesit--separator-query-string (sep)
+  "Return the query string of the separator specification SEP.
+The nodes are captured as @sep."
+  (or (plist-get sep :query)
+      (let ((types (ensure-list (or (plist-get sep :type)
+                                    (and (plist-get sep :regexp)
+                                         "comment")))))
+        (unless types
+          (error "Toc separator %s has no :type, :regexp or :query"
+                 (plist-get sep :name)))
+        (format "[%s] @sep"
+                (mapconcat (lambda (type)
+                             (format "(%s)" type))
+                           types " ")))))
+
+
+(defun f90-ts-toc-treesit--separators-compiled (spec)
+  "Return the list of (SEP . QUERY) of the separator specifications of SPEC.
+SEP is the specification and QUERY its compiled query.  They are kept in the
+`separator-cache' of SPEC, which is stale as soon as the specifications are
+another list, see `f90-ts-toc-treesit--cache'."
+  (let ((specs (f90-ts-toc-treesit--separator-specs spec))
+        (cache (f90-ts-toc-treesit-spec-separator-cache spec)))
+    (if (and cache
+             (eq (car cache) specs))
+        (cdr cache)
+      (let ((compiled
+             (mapcar (lambda (sep)
+                       (cons sep
+                             (treesit-query-compile
+                              (f90-ts-toc-treesit-spec-language spec)
+                              (f90-ts-toc-treesit--separator-query-string sep))))
+                     specs)))
+        (setf (f90-ts-toc-treesit-spec-separator-cache spec)
+              (cons specs compiled))
+        compiled))))
+
+
+(defun f90-ts-toc-treesit--separator-label (sep node)
+  "Return the label of NODE as a separator of the specification SEP, or nil.
+Nil means that NODE is no separator of SEP: :predicate or :regexp do not accept
+it, or no label is found."
+  (let ((text   (treesit-node-text node t))
+        (regexp (plist-get sep :regexp))
+        (pred   (plist-get sep :predicate))
+        (label  (plist-get sep :label)))
+    (and (or (null pred)
+             (funcall pred node))
+         (or (null regexp)
+             (string-match regexp text))
+         (pcase label
+           ((pred stringp)   label)
+           ((pred integerp)  (match-string label text))
+           ((pred functionp) (funcall label node))
+           (_ (string-trim (or (and regexp (match-string 1 text))
+                               text)))))))
+
+
+(defun f90-ts-toc-treesit--separator-allowed-p (sep node groups)
+  "Return non-nil if NODE may be a separator of the specification SEP.
+The entry which holds NODE is the nearest ancestor which is a struct node in
+GROUPS, see `f90-ts-toc-treesit--entity-groups'.  It must be a structure, so
+a comment inside of a declaration does not make an entry of the declaration,
+and its key must be in :in of SEP, if there is one.  If there is no such entry,
+:root must be in :in, or :in missing.  With :own-line NODE must be the first
+thing on its line."
+  (let* ((owner (treesit-parent-until node (lambda (n)
+                                             (gethash n groups))))
+         (kinds (and owner
+                     (mapcar #'car (gethash owner groups))))
+         (in    (plist-get sep :in)))
+    (and (if owner
+             (and (cl-notevery #'f90-ts-toc--non-struct-kind-p kinds)
+                  (or (null in)
+                      (cl-intersection kinds in :test #'equal)))
+           (or (null in)
+               (memq :root in)))
+         (or (not (plist-get sep :own-line))
+             (f90-ts-toc-treesit--comment-starts-line-p node)))))
+
+
+(defun f90-ts-toc-treesit--separator-table (spec root groups)
+  "Return the separators of SPEC under ROOT as a hash table.
+The table maps each separator node to a list of its `f90-ts-toc-entry', which
+has one element.  GROUPS is the table of `f90-ts-toc-treesit--entity-groups'.
+The first specification which accepts a node wins.  The span of the entry is the
+trimmed span of the node, like for any non-struct kind.  The buffer must be
+widened, see `f90-ts-toc-treesit--node-table'."
+  (let ((table (make-hash-table :test 'f90-ts-toc-treesit--node-hash-test)))
+    (cl-loop
+     for (sep . query) in (f90-ts-toc-treesit--separators-compiled spec)
+     do (cl-loop
+         for (name . node) in (treesit-query-capture root query)
+         for label = (and (eq name 'sep)
+                          (not (gethash node table))
+                          (f90-ts-toc-treesit--separator-label sep node))
+         when (and label
+                   (f90-ts-toc-treesit--separator-allowed-p sep node groups))
+         do (let ((span (f90-ts-toc-treesit--node-span-trimmed node)))
+              (puthash node
+                       (list (f90-ts-toc-separator-entry
+                              (treesit-node-start node) label
+                              (plist-get sep :help) span span))
+                       table))))
+    table))
+
+
 (defun f90-ts-toc-treesit--node-table (spec root)
   "Capture all toc nodes of SPEC under ROOT using name-struct pairing.
-Return a hash table mapping each struct node to a list of `f90-ts-toc-entry'
-structs in capture order.  Each entry is constructed once, with its separator
-position already set, see `f90-ts-toc-treesit--make-entries'.
+Return a hash table mapping each struct node and each separator node to a list
+of `f90-ts-toc-entry' structs in capture order.  Each entry is constructed once,
+see `f90-ts-toc-treesit--make-entries' and
+`f90-ts-toc-treesit--separator-table'.
 
 The buffer must be widened and ROOT must be its root node, as returned by
 `treesit-buffer-root-node' while widened.  The parser follows the restriction,
 so with a narrowed buffer the spans and positions would be computed against a
 different tree than the one the nodes belong to.  `f90-ts-toc--tree-build' takes
 care of this.  Nothing here widens, apart from `f90-ts-toc-treesit--doc-start'."
-  (let ((groups (f90-ts-toc-treesit--entity-groups spec root))
-        (table  (make-hash-table :test 'f90-ts-toc-treesit--node-hash-test)))
+  (let* ((groups     (f90-ts-toc-treesit--entity-groups spec root))
+         (separators (f90-ts-toc-treesit--separator-table spec root groups))
+         (table      (make-hash-table
+                      :test 'f90-ts-toc-treesit--node-hash-test)))
     (cl-loop
      for struct-node being the hash-keys of groups using (hash-values specs)
      do (puthash struct-node
-                 (f90-ts-toc-treesit--make-entries spec struct-node specs groups)
+                 (f90-ts-toc-treesit--make-entries
+                  spec struct-node specs separators)
                  table))
+    ;; a node which is a structure is not a separator
+    (maphash (lambda (node entries)
+               (unless (gethash node table)
+                 (puthash node entries table)))
+             separators)
     table))
 
 

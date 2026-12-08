@@ -272,18 +272,6 @@ opened again."
   :group 'f90-ts-toc-display)
 
 
-(defcustom f90-ts-toc-contains-label "---contains---"
-  "Label of the separator shown in the toc buffer.
-It separates the entries before and after the separator keyword of a
-structure (in Fortran there is a `contains' statement), if there are entries
-after it.  If nil, no separator is shown."
-  :type '(choice (const :tag "No separator" nil) string)
-  :safe (lambda (x)
-          (or (null x)
-              (stringp x)))
-  :group 'f90-ts-toc-display)
-
-
 (defconst f90-ts-toc--label-styles '(full short symbol)
   "Values of `f90-ts-toc-label-style' in the order of cycling.")
 

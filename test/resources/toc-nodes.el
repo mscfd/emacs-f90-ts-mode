@@ -34,17 +34,32 @@
 ;;;-----------------------------------------------------------------------------
 ;; node operations: guards (no grammar needed)
 
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--node-ops-need-span ()
-  "Lines without span (here the contains separator) signal a user-error.
-Variables have a span, but narrowing uses the structure they belong to, see
-`f90-ts-mode-test--toc--narrow-node-on-variable'."
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--mark-node-on-separator ()
+  "The contains separator has a span, so it can be marked, like a variable."
   (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
     (with-current-buffer src (f90-ts-toc-buffer-open))
     (select-window (get-buffer-window f90-ts-toc--buffer-name))
     (f90-ts-mode-test--toc-goto-line 4)          ; the contains separator
-    (should-error (f90-ts-toc-buffer-mark-node) :type 'user-error)
-    (should-error (f90-ts-toc-buffer-mark-node-with-doc) :type 'user-error)
-    (should-error (f90-ts-toc-buffer-comment-node) :type 'user-error)))
+    (should (consp (f90-ts-toc--buffer-entry-span)))
+    (f90-ts-toc-buffer-mark-node)
+    (let ((beg (with-current-buffer src
+                 (f90-ts-mode-test--toc-pos "contains"))))
+      (should (equal (f90-ts-mode-test--toc-region-of src)
+                     (cons beg (+ beg (length "contains"))))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--narrow-node-on-separator ()
+  "On the separator, narrowing uses the structure the separator belongs to."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (select-window (get-buffer-window f90-ts-toc--buffer-name))
+    (f90-ts-mode-test--toc-goto-line 4)          ; the contains separator
+    (f90-ts-toc-buffer-narrow-node)
+    (with-current-buffer src
+      ;; the module span is the whole buffer without the final newline
+      (should (buffer-narrowed-p))
+      (should (= (point-min) 1))
+      (should (= (point-max) (buffer-size))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--narrow-node-on-variable ()
@@ -131,7 +146,7 @@ end module
 
 (defconst f90-ts-mode-test--toc-doc-text-tree
   `(nil ((,(make-f90-ts-toc-entry :key "module" :name "m"
-                                  :pos 49 :separator 240 :span '(42 . 435) :trimmed '(42 . 435)
+                                  :pos 49 :span '(42 . 435) :trimmed '(42 . 435)
                                   :doc-beg 24))
          ((,(make-f90-ts-toc-entry :key "derived_type_definition" :name "t"
                                    :pos 76 :span '(69 . 130) :trimmed '(71 . 130)
@@ -143,6 +158,8 @@ end module
                                    :doc-beg 134))
           ((,(make-f90-ts-toc-entry :key "procedure_statement" :name "sub1"
                                     :pos 214 :span '(197 . 218) :trimmed '(197 . 218)))))
+         ((,(f90-ts-toc-separator-entry
+             240 "---contains---" "contains" '(240 . 248) '(240 . 248))))
          ((,(make-f90-ts-toc-entry :key "subroutine" :name "s"
                                    :pos 325 :span '(312 . 345) :trimmed '(314 . 345)
                                    :doc-beg 294)))
@@ -613,16 +630,20 @@ end module
 
 (defconst f90-ts-mode-test--toc-nested-text-tree
   `(nil ((,(make-f90-ts-toc-entry :key "module" :name "m"
-                                  :pos 8 :separator 26 :span '(1 . 180) :trimmed '(1 . 180)))
+                                  :pos 8 :span '(1 . 180) :trimmed '(1 . 180)))
          ((,(make-f90-ts-toc-entry :key "variable_declaration" :name "mv"
                                    :pos 23 :span '(12 . 25) :trimmed '(12 . 25))))
+         ((,(f90-ts-toc-separator-entry
+             26 "---contains---" "contains" '(26 . 34) '(26 . 34))))
          ((,(make-f90-ts-toc-entry :key "subroutine" :name "s"
-                                   :pos 48 :separator 72
+                                   :pos 48
                                    :span '(35 . 137) :trimmed '(37 . 137)))
           ((,(make-f90-ts-toc-entry :key "variable_declaration" :name "a"
                                     :pos 65 :span '(54 . 69) :trimmed '(54 . 69))
             ,(make-f90-ts-toc-entry :key "variable_declaration" :name "b"
                                     :pos 68 :span '(54 . 69) :trimmed '(54 . 69))))
+          ((,(f90-ts-toc-separator-entry
+              72 "---contains---" "contains" '(72 . 80) '(72 . 80))))
           ((,(make-f90-ts-toc-entry :key "subroutine" :name "inner"
                                     :pos 96 :span '(81 . 120) :trimmed '(85 . 120)))))
          ((,(make-f90-ts-toc-entry :key "subroutine" :name "t"

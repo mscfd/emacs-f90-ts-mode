@@ -85,8 +85,9 @@ The plist has the properties
              as \"LABEL: NAME\", see `f90-ts-toc--entry-label'.  It is the text
              of the entries of a group kind, see `f90-ts-toc--group-label'.
 
-SEPARATOR-NAME is the name of the separator shown in tooltips, for example
-\"contains\", default \"separator\".
+Separators, like the `contains' statement of Fortran, are entries of the
+reserved kind `f90-ts-toc--separator-kind', which is not part of KINDS.  The
+tree function makes them with `f90-ts-toc-separator-entry'.
 
 IDENTIFIER-CHARS is the argument of `skip-chars-forward' which matches the
 characters of an identifier.  If nil, which is the default, the identifier is
@@ -123,7 +124,7 @@ The function slots are:
     default prefix if PREFIX is nil.
   COMMENT-PREFIXES (): list of the comment prefixes to choose from.
 Missing function slots disable the feature, or use a neutral default."
-  name modes kinds separator-name identifier-chars
+  name modes kinds identifier-chars
   tree-fn tree-stamp tree-stamp-equal
   ref-skip-p with-ref-session referenceable-p
   mark-region comment-region comment-prefixes)
@@ -189,16 +190,14 @@ buffer is the toc buffer, otherwise the one of the current buffer."
 
 
 ;;;-----------------------------------------------------------------------------
-;;; Tree
+;; Tree
 
 (cl-defstruct f90-ts-toc-entry
   "An entry of the sparse toc tree, see `f90-ts-toc--tree-build'.
 All positions are integers of the widened source buffer.
 KEY is the key of the kind, see `f90-ts-toc-lang'.
-NAME is the name of the entry, or nil for an anonymous one.
+NAME is the name of the entry, or nil for an anonymous one or a separator.
 POS is the start of the name, or of the structure if there is no name.
-SEPARATOR is the position of the keyword of the structure which separates its
-declarations from its procedures, or nil if there is none.
 SPAN is the span (BEG . END) of the structure used for the registers.  It
 starts at the beginning of the first line of the structure and ends at the end
 of its last line, where leading and trailing whitespace of the structure,
@@ -208,8 +207,55 @@ TRIMMED is the trimmed span (BEG . END) of the structure, from its first to
 its last non-blank character, which the mark operations use.  An entry without
 TRIMMED, for example one made by hand, is treated as if TRIMMED were SPAN.
 DOC-BEG is the start of the doc comments before the structure, or nil.  Only
-structures have DOC-BEG, not the non-struct kinds."
-  key name pos separator span trimmed doc-beg)
+structures have DOC-BEG, not the non-struct kinds.
+LABEL is the text of a separator as shown in the toc buffer, and HELP its
+tooltip, nil for LABEL.  Both are nil for the entries of all other kinds, whose
+text is made of their kind and name.  See `f90-ts-toc-separator-entry'."
+  key name pos span trimmed doc-beg label help)
+
+
+;;;-----------------------------------------------------------------------------
+;; Separators
+
+;; A separator divides the children of an entry in sections, for example the
+;; declarations and the procedures of a Fortran module at its `contains'
+;; statement.  It is an entry of its own, which sits in the tree among the
+;; siblings it separates, in source order.  Like the entries of a single
+;; statement it has no body, no doc comments and is no structure, but it has a
+;; span. So for example registers show on its line,
+;; see `f90-ts-toc--separator-props'.
+
+(defconst f90-ts-toc--separator-kind "separator"
+  "The kind of the separator entries, see `f90-ts-toc-separator-entry'.
+It is no key of the kind table of a backend, its properties are built in, see
+`f90-ts-toc--separator-props'.")
+
+
+(defconst f90-ts-toc--separator-props
+  '(:face f90-ts-toc-separator-face :struct-p nil)
+  "The properties of the kind `f90-ts-toc--separator-kind', see `f90-ts-toc-lang'.
+A separator is not a structure: it cannot be narrowed to, it does not enclose
+references, and it is associated with a position on its own line only.  Its
+span is the trimmed span of its node, as for any non-struct kind.")
+
+
+(defun f90-ts-toc--separator-kind-p (kind)
+  "Return non-nil if KIND is the kind of the separators."
+  (equal kind f90-ts-toc--separator-kind))
+
+
+(defun f90-ts-toc-separator-entry (pos label &optional help span trimmed)
+  "Return the `f90-ts-toc-entry' of a separator.
+POS is the position of the separator in the source buffer.  LABEL is the text
+shown in the toc buffer, HELP its tooltip, default LABEL.  SPAN and TRIMMED are
+the span and the trimmed span of the separator, which are the same for a
+non-struct kind.  Without them the separator shows no registers."
+  (make-f90-ts-toc-entry :key f90-ts-toc--separator-kind
+                         :pos pos
+                         :label label
+                         :help help
+                         :span span
+                         :trimmed trimmed))
 
 
 (defun f90-ts-toc--lang-tree-fn (lang)
@@ -235,7 +281,7 @@ Call the slot `tree-stamp-equal', default `equal'."
 
 
 ;;;-----------------------------------------------------------------------------
-;;; Kinds
+;; Kinds
 
 (defun f90-ts-toc--lang-kinds (lang)
   "Return the kind table of LANG.
@@ -247,12 +293,20 @@ defconst), or a function providing such a table."
       kinds)))
 
 
+(defun f90-ts-toc--kind-props (kind)
+  "Return the property list of KIND, or nil if it has none.
+This is the entry of KIND in the kind table of the current backend, and for the
+separator kind the built in `f90-ts-toc--separator-props'."
+  (cond
+   ((null kind) nil)
+   ((f90-ts-toc--separator-kind-p kind) f90-ts-toc--separator-props)
+   (t (when-let* ((lang (f90-ts-toc--lang)))
+        (cdr (assoc kind (f90-ts-toc--lang-kinds lang)))))))
+
+
 (defun f90-ts-toc--kind-prop (kind prop)
-  "Return property PROP of KIND in the kind table of the current backend."
-  (when-let* ((kind)
-              (lang (f90-ts-toc--lang)))
-    (plist-get (cdr (assoc kind (f90-ts-toc--lang-kinds lang)))
-               prop)))
+  "Return property PROP of KIND, see `f90-ts-toc--kind-props'."
+  (plist-get (f90-ts-toc--kind-props kind) prop))
 
 
 (defun f90-ts-toc--entry-face (key)
@@ -262,7 +316,8 @@ Default is `f90-ts-toc-variable-face'."
       'f90-ts-toc-variable-face))
 
 
-;;; Groups
+;;;-----------------------------------------------------------------------------
+;; Groups
 ;;
 ;; Folding works on the children of an entry: an entry is expanded or
 ;; collapsed, see `f90-ts-toc--expanded-p'.  To fold some of the children of an
@@ -286,18 +341,16 @@ One statement may yield several entries which share one span, for example
 in fortran
   integer :: a, b, c       (variable_declaration: entries a, b and c)
   module procedure f, g    (procedure_statement: entries f and g)
-Such entries have no body, no separator and no doc comments, and cannot be
-narrowed to.  They are only associated with point on their own line."
-  (when-let* ((kind)
-              (lang (f90-ts-toc--lang))
-              (props (cdr (assoc kind (f90-ts-toc--lang-kinds lang)))))
+Such entries have no body and no doc comments, and cannot be narrowed to.  They
+are only associated with point on their own line.  A separator is such a kind
+too, see `f90-ts-toc--separator-props'."
+  (when-let* ((props (f90-ts-toc--kind-props kind)))
     (and (plist-member props :struct-p)
          (not (plist-get props :struct-p)))))
 
 
 ;;;-----------------------------------------------------------------------------
 ;;; Backend functions
-
 
 (defmacro f90-ts-toc--lang-call (slot default &rest args)
   "Call function slot SLOT of the current backend with ARGS.
@@ -310,17 +363,10 @@ If there is no backend or SLOT is nil, return DEFAULT."
        ,default)))
 
 
-(defun f90-ts-toc--separator-name ()
-  "Return the name of the separator of the current backend, for tooltips."
-  (or (and-let* ((lang (f90-ts-toc--lang)))
-        (f90-ts-toc-lang-separator-name lang))
-      "separator"))
-
-
 (defun f90-ts-toc--referenceable-p (kind name)
   "Return non-nil if an entry of KIND with NAME can have references.
 A separator is never referenceable."
-  (and (not (equal kind "separator"))
+  (and (not (f90-ts-toc--separator-kind-p kind))
        (f90-ts-toc--lang-call referenceable-p
            (and name
                 (not (string-empty-p name)))

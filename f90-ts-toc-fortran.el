@@ -56,7 +56,7 @@
                   (&rest args))
 
 ;;;-----------------------------------------------------------------------------
-;;; Queries and kinds
+;;Queries and kinds
 
 
 (defconst f90-ts-toc--fortran-extra-queries
@@ -153,7 +153,7 @@ place of the group entry.  The type-bound procedures, generic bindings and
 finalizers of a derived type are not grouped and are shown as well.")
 
 ;;;-----------------------------------------------------------------------------
-;;; Customizing the labels of the kinds
+;;Customizing the labels of the kinds
 
 ;; The :short and :symbol of the kinds are customized with an option of the form
 ;; ((KIND SHORT SYMBOL) ...), whose `:type' is made by
@@ -314,28 +314,24 @@ if the queries are.  The table must satisfy `eq' as long as neither changed."
 
 
 ;;;-----------------------------------------------------------------------------
-;;; Tree-sitter node tests
+;; Tree-sitter node tests
 
 
-(defun f90-ts-toc--fortran-separator-pos (struct-node struct-p)
-  "Return the position of the `contain-s' statement of STRUCT-NODE, or nil.
-The statement is either a child of STRUCT-NODE or a child of a wrapper node
-which is a child of STRUCT-NODE (like the list of internal procedures).
-Children for which STRUCT-P is non-nil are not searched, so that a nested
-procedure or type does not contribute its own `contains'."
-  (cl-flet ((contains-p (n)
-              (f90-ts--node-type-p n "contains_statement")))
-    (cl-loop
-     for child in (treesit-node-children struct-node)
-     for found = (cond
-                  ((contains-p child)
-                   child)
-                  ((funcall struct-p child)
-                   nil)
-                  (t
-                   (cl-find-if #'contains-p (treesit-node-children child))))
-     when found
-     return (treesit-node-start found))))
+(defconst f90-ts-toc--fortran-separator-specs
+  '((:name  "contains"
+     :type  "contains_statement"
+     :label "---contains---"
+     :help  "contains"))
+  "The separator specifications of the Fortran backend.
+See `f90-ts-toc-treesit-spec'.  The `contains' statement divides the
+declarations of a module, a program, a procedure or a type from the procedures
+it holds.  The nearest entry above it holds it, so a nested procedure or type
+does not contribute its own.")
+
+
+(defun f90-ts-toc--fortran-separators ()
+  "Return the separator specifications of the Fortran backend."
+  f90-ts-toc--fortran-separator-specs)
 
 
 (defconst f90-ts-toc--fortran-unnamed-interface-name "interface"
@@ -383,8 +379,7 @@ marker does not sit on an identifier."
 
 
 ;;;-----------------------------------------------------------------------------
-;;; Region operations
-
+;; Region operations
 
 (defun f90-ts-toc--fortran-mark-region (beg end)
   "Mark the region BEG to END as `f90-ts-mark-region' does."
@@ -408,8 +403,7 @@ These are `f90-ts-extra-comment-prefixes' and `f90-ts-comment-region-prefix'."
 
 
 ;;;-----------------------------------------------------------------------------
-;;; Registration
-
+;; Registration
 
 (defvar f90-ts-toc--fortran-spec
   (make-f90-ts-toc-treesit-spec
@@ -417,7 +411,7 @@ These are `f90-ts-extra-comment-prefixes' and `f90-ts-comment-region-prefix'."
    :queries        #'f90-ts-toc--fortran-queries
    ;; interface blocks without a generic name are listed too
    :anonymous      '("interface")
-   :separator-pos  #'f90-ts-toc--fortran-separator-pos
+   :separators     #'f90-ts-toc--fortran-separators
    :anonymous-name #'f90-ts-toc--fortran-anonymous-name
    :comment-p      #'f90-ts-toc--fortran-comment-p
    :ref-skip-p     #'f90-ts-toc--fortran-ref-skip-p)
@@ -430,7 +424,6 @@ It holds the query cache of the backend, which tests can reset.")
   :name             'fortran
   :modes            '(f90-ts-mode)
   :kinds            #'f90-ts-toc--fortran-kinds
-  :separator-name   "contains"
   ;; no :identifier-chars required,
   ;; `f90-ts-mode-syntax-table' provides proper identifier boundaries
   :tree-fn          (f90-ts-toc-treesit-tree-fn f90-ts-toc--fortran-spec)

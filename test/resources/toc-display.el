@@ -559,84 +559,93 @@ below the header."
                (f90-ts-mode-test--toc-pos "contains")))))
 
 
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--contains-label-nil ()
-  "Without `f90-ts-toc-contains-label' no separator line is shown."
-  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
-    (let ((f90-ts-toc-contains-label nil))
-      (with-current-buffer src (f90-ts-toc-buffer-open))
-      (should (equal (f90-ts-mode-test--toc-lines)
-                     '("mod: m" "  var: a" "  var: b"
-                       "  subr: s" "    var: x" "  fun: f"))))))
-
-
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--contains-custom-label ()
-  "A custom `f90-ts-toc-contains-label' is used for the separator."
-  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
-    (let ((f90-ts-toc-contains-label "-- contains --"))
-      (with-current-buffer src (f90-ts-toc-buffer-open))
-      (should (equal (nth 3 (f90-ts-mode-test--toc-lines))
-                     "  -- contains --")))))
-
-
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--contains-needs-child-after ()
-  "No separator without entries after `contains', or without `contains'."
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--separator-node-from-entry ()
+  "The text of a separator is the label of its entry, the face is the one of its kind."
   (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
     (with-current-buffer src
-      (let* ((a (f90-ts-toc--buffer-node-from-entry
-                 (make-f90-ts-toc-entry :key 'variable_declaration
-                                        :name "a"
-                                        :pos (f90-ts-mode-test--toc-pos "a, b"))))
-             (nodes (list a))
-             (after-all (point-max)))
-        ;; contains behind every child
-        (should (eq nodes
-                    (f90-ts-toc--buffer-add-separator
-                     (make-f90-ts-toc-entry :key 'module
-                                            :name "m"
-                                            :pos 1
-                                            :separator after-all)
-                     nodes)))
-        ;; no contains at all
-        (should (eq nodes
-                    (f90-ts-toc--buffer-add-separator
-                     (make-f90-ts-toc-entry :key 'module
-                                            :name "m"
-                                            :pos 1)
-                     nodes)))
-        ;; contains before the child: separator in front of it
-        (let ((result (f90-ts-toc--buffer-add-separator
-                       (make-f90-ts-toc-entry :key 'module
-                                              :name "m"
-                                              :pos 1
-                                              :separator 2)
-                       nodes)))
-          (should (= (length result) 2))
-          (should (equal (f90-ts-toc-buffer-node-kind (car result))
-                         "separator"))
-          (should (eq (cadr result)
-                      a)))))))
+      (let ((node (f90-ts-toc--buffer-node-from-entry
+                   (f90-ts-toc-separator-entry
+                    12 "-- part --" "the part" '(12 . 20) '(12 . 20))))
+            (plain (f90-ts-toc--buffer-node-from-entry
+                    (f90-ts-toc-separator-entry 12 "-- part --"))))
+        (should (equal (f90-ts-toc-buffer-node-kind node)
+                       f90-ts-toc--separator-kind))
+        (should (equal (f90-ts-toc-buffer-node-label node) "-- part --"))
+        (should (equal (f90-ts-toc-buffer-node-help node) "the part"))
+        (should-not (f90-ts-toc-buffer-node-name node))
+        (should (eq (f90-ts-toc-buffer-node-face node)
+                    'f90-ts-toc-separator-face))
+        (should (= (marker-position (f90-ts-toc-buffer-node-marker node)) 12))
+        ;; a separator has a span, so registers are shown on its line
+        (should (equal (f90-ts-toc-buffer-node-span node) '(12 . 20)))
+        (should (equal (f90-ts-toc-buffer-node-trimmed node) '(12 . 20)))
+        (should-not (f90-ts-toc-buffer-node-doc-beg node))
+        ;; the tooltip is the label unless there is one
+        (should (equal (f90-ts-toc-buffer-node-help plain) "-- part --"))
+        ;; a separator is not a structure
+        (should (f90-ts-toc--non-struct-kind-p f90-ts-toc--separator-kind))
+        (should-not (f90-ts-toc--group-kind-p f90-ts-toc--separator-kind))))))
 
 
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--contains-in-middle ()
-  "Entries before and after `contains' are kept in order."
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--prune-separators ()
+  "A separator is kept if the section before or after it has a regular node."
+  (cl-flet ((reg  (name)
+              (make-f90-ts-toc-buffer-node :kind "variable_declaration"
+                                           :name name))
+            (sep  ()
+              (make-f90-ts-toc-buffer-node :kind f90-ts-toc--separator-kind))
+            (same (nodes expected)
+              (and (= (length nodes) (length expected))
+                   (cl-every #'eq nodes expected))))
+    (let ((a (reg "a")) (b (reg "b"))
+          (s1 (sep)) (s2 (sep)) (s3 (sep)))
+      ;; nothing to divide
+      (should-not (f90-ts-toc--prune-separators nil))
+      (should-not (f90-ts-toc--prune-separators (list s1)))
+      (should-not (f90-ts-toc--prune-separators (list s1 s2)))
+      ;; one separator is kept if there is another node, before or after it
+      (should (same (f90-ts-toc--prune-separators (list a s1)) (list a s1)))
+      (should (same (f90-ts-toc--prune-separators (list s1 a)) (list s1 a)))
+      (should (same (f90-ts-toc--prune-separators (list a s1 b))
+                    (list a s1 b)))
+      ;; each section next to a separator counts, up to the next separator
+      (should (same (f90-ts-toc--prune-separators (list a s1 s2 b))
+                    (list a s1 s2 b)))
+      (should (same (f90-ts-toc--prune-separators (list s1 a s2 s3))
+                    (list s1 a s2)))
+      (should (same (f90-ts-toc--prune-separators (list a s1 b s2 s3))
+                    (list a s1 b s2))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--separator-in-middle ()
+  "A separator keeps its place among its siblings and splits runs of variables."
   (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
     (with-current-buffer src
-      (let* ((a (f90-ts-toc--buffer-node-from-entry
-                 (make-f90-ts-toc-entry :key 'variable_declaration
-                                        :name "a"
-                                        :pos (f90-ts-mode-test--toc-pos "a, b"))))
-             (f (f90-ts-toc--buffer-node-from-entry
-                 (make-f90-ts-toc-entry :key 'function
-                                        :name "f"
-                                        :pos (f90-ts-mode-test--toc-pos "f()"))))
-             (result (f90-ts-toc--buffer-add-separator
-                      (make-f90-ts-toc-entry :key 'module
-                                             :name "m"
-                                             :pos 1
-                                             :separator (f90-ts-mode-test--toc-pos "contains"))
-                      (list a f))))
-        (should (equal (mapcar #'f90-ts-toc-buffer-node-kind result)
-                       (list 'variable_declaration "separator" 'function)))))))
+      (let* ((entry (lambda (key name pos)
+                      (make-f90-ts-toc-entry :key key :name name :pos pos)))
+             ;; a sparse leaf is ((ENTRY))
+             (leaf  (lambda (e) (list (list e))))
+             (tree  (cons (list (funcall entry "module" "m" 1))
+                          (list
+                           (funcall leaf (funcall entry "variable_declaration" "a"
+                                                  (f90-ts-mode-test--toc-pos "a, b")))
+                           (funcall leaf (f90-ts-toc-separator-entry
+                                          (f90-ts-mode-test--toc-pos "contains")
+                                          "---contains---"))
+                           (funcall leaf (funcall entry "variable_declaration" "x"
+                                                  (f90-ts-mode-test--toc-pos
+                                                   "real :: \\(x\\)" 1)))
+                           (funcall leaf (funcall entry "function" "f"
+                                                  (f90-ts-mode-test--toc-pos "f()"))))))
+             (module   (car (f90-ts-toc--buffer-from-sparse-tree tree)))
+             (children (f90-ts-toc-buffer-node-children module))
+             (kinds    (mapcar #'f90-ts-toc-buffer-node-kind children)))
+        ;; the variables on both sides are not gathered in one group
+        (should (= (length children) 4))
+        (should (f90-ts-toc--separator-kind-p (nth 1 kinds)))
+        (should-not (f90-ts-toc--separator-kind-p (nth 0 kinds)))
+        (should-not (f90-ts-toc--separator-kind-p (nth 2 kinds)))
+        (should (equal (nth 3 kinds) "function"))))))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -995,7 +1004,9 @@ end module
 
 (defconst f90-ts-mode-test--toc-long-text-tree
   `(nil ((,(make-f90-ts-toc-entry :key "module" :name "a_rather_long_module_name"
-                                  :pos 8 :separator 34 :span '(1 . 128) :trimmed '(1 . 128)))
+                                  :pos 8 :span '(1 . 128) :trimmed '(1 . 128)))
+         ((,(f90-ts-toc-separator-entry
+             34 "---contains---" "contains" '(34 . 42) '(34 . 42))))
          ((,(make-f90-ts-toc-entry :key "subroutine" :name "very_long_subroutine_name_which_does_not_fit"
                                    :pos 56 :span '(43 . 117) :trimmed '(45 . 117))))))
   "Sparse toc tree of `f90-ts-mode-test--toc-long-text' from the real grammar.
