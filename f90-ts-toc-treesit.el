@@ -1,4 +1,4 @@
-;;; f90-ts-toc-treesit.el --- Tree-sitter engine of the f90-ts toc backends -*- lexical-binding: t; -*-
+;;; f90-ts-toc-treesit.el --- Optional tree-sitter helper layer of the f90-ts toc -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2025-2026 Martin Stein
 
@@ -23,21 +23,49 @@
 
 ;;; Commentary:
 
-;; The tree layer of the backends which build the toc tree from a tree-sitter
-;; parse tree.  Nothing in this file is specific to a language.  What is, is
-;; given by a `f90-ts-toc-treesit-spec': the grammar, the queries and a few
-;; hooks which look at nodes.
+;; An optional helper layer for the backends which build the toc tree from a
+;; tree-sitter parse tree.  Nothing in this file is specific to a language.
+;; What is, is given by a `f90-ts-toc-treesit-spec': the grammar, the queries
+;; and a few hooks which look at nodes.
+;;
+;; The layer is optional in two ways.  The toc panel never requires this file,
+;; only a backend does, and a backend does not need it: any function which
+;; returns the toc tree can be the `tree-fn' of a `f90-ts-toc-lang'.  Only
+;; this file needs the tree-sitter library of Emacs.  It requires nothing of
+;; the toc package but `f90-ts-toc-lang', whose entry struct it fills.
 ;;
 ;; The engine turns the captures of the queries into `f90-ts-toc-entry'
 ;; structs, which only hold positions, and nests them by the structure of the
 ;; parse tree.  The separators, which divide the children of an entry in
 ;; sections, are selected from the parse tree the same way, by node type and
 ;; predicates, see the `separators' slot of the spec.
-;; `f90-ts-toc-treesit-tree-fn' makes the `tree-fn' of a `f90-ts-toc-lang'
-;; from a spec, and `f90-ts-toc-treesit-stamp-equal' compares the root nodes
-;; used as `tree-stamp'.
 ;;
-;; Part of the f90-ts toc panel, see `f90-ts-toc.el'.
+;; A backend hooks the engine into the toc by splicing the result of
+;; `f90-ts-toc-treesit-lang-slots' for its spec SPEC into the arguments of
+;; `make-f90-ts-toc-lang':
+;;
+;;   (apply #'make-f90-ts-toc-lang
+;;          :name ... :modes ... :kinds ...
+;;          (f90-ts-toc-treesit-lang-slots SPEC))
+;;
+;; This fills five slots, which belong together:
+;;
+;;   :tree-fn          (f90-ts-toc-treesit-tree-fn SPEC)
+;;   :tree-stamp       #'treesit-buffer-root-node
+;;   :tree-stamp-equal #'f90-ts-toc-treesit-stamp-equal
+;;   :ref-skip-p       (f90-ts-toc-treesit-ref-skip-p SPEC)
+;;   :with-ref-session #'f90-ts-toc-treesit-with-ref-session
+;;
+;; The first three give the tree and tell the toc when it is outdated.  The
+;; last two filter the references of an entry: a hit in a comment or a string
+;; is no reference, which the hook `ref-skip-p' of the spec decides, and
+;; `f90-ts-toc-treesit-with-ref-session' makes sure that a file is parsed at
+;; most once while the references are collected.  The remaining slots, like
+;; the kinds or the region operations, are not related to the parse tree and
+;; are always given by the backend.  See the section "Defining a backend" in
+;; `f90-ts-toc.el' for the interface as a whole.
+;;
+;; Part of the f90-ts toc package, see `f90-ts-toc.el'.
 
 ;;; Code:
 
@@ -46,7 +74,6 @@
 (require 'subr-x)
 (require 'treesit)
 
-(require 'f90-ts-toc-auxiliary)
 (require 'f90-ts-toc-lang)
 
 
@@ -269,7 +296,11 @@ wrapper's parent."
   "Return non-nil if comment NODE is the first thing on its line.
 This excludes trailing comments of a statement."
   (let ((pos (treesit-node-start node)))
-    (= pos (f90-ts-toc--pos-first-nonspace pos))))
+    (save-excursion
+      (goto-char pos)
+      (beginning-of-line)
+      (skip-chars-forward " \t")
+      (= pos (point)))))
 
 
 (defun f90-ts-toc-treesit--comments-adjacent-p (first second)
@@ -735,6 +766,24 @@ This is the `tree-stamp-equal' for the `tree-stamp' `treesit-buffer-root-node'.
 A root node which is outdated, because the buffer changed, is not equal."
   (and (treesit-node-eq new old)
        (not (treesit-node-check old 'outdated))))
+
+
+(defun f90-ts-toc-treesit-lang-slots (spec)
+  "Return the slots of a `f90-ts-toc-lang' which the engine fills for SPEC.
+The value is a property list to be spliced into the arguments of
+`make-f90-ts-toc-lang':
+  :tree-fn          `f90-ts-toc-treesit-tree-fn'
+  :tree-stamp       `treesit-buffer-root-node'
+  :tree-stamp-equal `f90-ts-toc-treesit-stamp-equal'
+  :ref-skip-p       `f90-ts-toc-treesit-ref-skip-p'
+  :with-ref-session `f90-ts-toc-treesit-with-ref-session'
+They belong together: the stamp must be the root node for the comparison of
+the stamps to be right.  A backend gives all other slots itself."
+  (list :tree-fn          (f90-ts-toc-treesit-tree-fn spec)
+        :tree-stamp       #'treesit-buffer-root-node
+        :tree-stamp-equal #'f90-ts-toc-treesit-stamp-equal
+        :ref-skip-p       (f90-ts-toc-treesit-ref-skip-p spec)
+        :with-ref-session #'f90-ts-toc-treesit-with-ref-session))
 
 
 (provide 'f90-ts-toc-treesit)

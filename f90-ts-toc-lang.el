@@ -26,7 +26,13 @@
 ;; The interface between the toc panel and the language of the source buffers.
 ;; Everything which depends on the grammar is described by one
 ;; `f90-ts-toc-lang' struct per major mode family, which is registered with
-;; `f90-ts-toc-register-lang'.  The Fortran backend is in `f90-ts-toc-fortran'.
+;; `f90-ts-toc-register-lang'.  See the section "Defining a backend" in
+;; `f90-ts-toc.el' for how a backend is defined and installed.
+;;
+;; This file requires no other file of the package, so that a backend which
+;; belongs to a mode can use it without the panel.  The optional helper for
+;; backends which build the tree from tree-sitter is `f90-ts-toc-treesit', which
+;; this file does not require either.
 ;;
 ;; The panel code (core, render, references, indicators, operations) never
 ;; names a grammar, a node type or a mode of the language.  It uses the
@@ -34,7 +40,7 @@
 ;; call its slots.  The context is the source buffer associated with the toc,
 ;; or the current buffer if that is a source buffer.
 ;;
-;; Part of the f90-ts toc panel, see `f90-ts-toc.el'.
+;; Part of the f90-ts toc package, see `f90-ts-toc.el'.
 
 ;;; Code:
 
@@ -100,8 +106,9 @@ The tree slots deliver the sparse toc tree of a buffer:
   TREE-FN (): return the sparse tree of the current buffer, see
     `f90-ts-toc--tree-build' for its shape.  The buffer is widened when it is
     called.  Positions are integers of the widened buffer.  Required.
-    A backend which builds the tree from a tree-sitter parse tree gets it from
-    `f90-ts-toc-treesit-tree-fn', another one makes `f90-ts-toc-entry' structs
+    A backend which builds the tree from a tree-sitter parse tree can get it
+    from `f90-ts-toc-treesit-tree-fn', which belongs to the optional helper
+    layer `f90-ts-toc-treesit', another one makes `f90-ts-toc-entry' structs
     from whatever source it has.
   TREE-STAMP (): return a stamp which tells whether the buffer content, as far
     as it matters for the tree, changed.  Default is

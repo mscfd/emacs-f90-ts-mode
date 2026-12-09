@@ -26,13 +26,17 @@
 ;; The Fortran backend of the toc panel provides query specifications,
 ;; kind table (structure and non-structures), node tests used by the
 ;; tree builder and the reference filter, and the region operations of
-;; `f90-ts-mode'.  It is registered at load time, see `f90-ts-toc-lang'
-;; for the interface.
+;; `f90-ts-mode'.  See `f90-ts-toc-lang' for the interface of a backend and
+;; `f90-ts-toc-treesit' for the tree-sitter helper it is built on.
 ;;
-;; This is the only file of the toc panel which uses the grammar and the
-;; Fortran mode functions.
-;;
-;; Part of the f90-ts toc panel, see `f90-ts-toc.el'.
+;; This file belongs to `f90-ts-mode', not to the toc package, and it is the
+;; only file which uses the grammar and the Fortran mode functions.  The toc
+;; package is optional: this file can be loaded, and the customization
+;; below used, without it.  It does not require any toc file.  The backend is
+;; installed by `f90-ts-toc-fortran-install', which runs as soon as
+;; `f90-ts-toc-lang' is loaded, and each toc function it needs is declared
+;; below with `declare-function'.  See the section "Defining a backend" in
+;; `f90-ts-toc.el' for the general scheme.
 
 ;;; Code:
 
@@ -41,19 +45,27 @@
 (require 'wid-edit)
 
 (require 'f90-ts-auxiliary)
-(require 'f90-ts-toc-lang)
-(require 'f90-ts-toc-treesit)
 (require 'f90-ts-mark-region)
 (require 'f90-ts-comment-region)
 
 
 ;;;-----------------------------------------------------------------------------
-;; f90-ts-toc functions
+;; Toc functions used to install the backend
+;;
+;; The toc package is optional, so nothing of it is required at load time, see
+;; `f90-ts-toc-fortran-install' at the end of this file.
 
+;; the backend interface
 (declare-function f90-ts-toc-register-lang "f90-ts-toc-lang"
                   (lang))
 (declare-function make-f90-ts-toc-lang "f90-ts-toc-lang"
                   (&rest args))
+
+;; the optional tree-sitter helper
+(declare-function make-f90-ts-toc-treesit-spec "f90-ts-toc-treesit"
+                  (&rest args))
+(declare-function f90-ts-toc-treesit-lang-slots "f90-ts-toc-treesit"
+                  (spec))
 
 ;;;-----------------------------------------------------------------------------
 ;;Queries and kinds
@@ -405,36 +417,48 @@ These are `f90-ts-extra-comment-prefixes' and `f90-ts-comment-region-prefix'."
 ;;;-----------------------------------------------------------------------------
 ;; Registration
 
-(defvar f90-ts-toc--fortran-spec
-  (make-f90-ts-toc-treesit-spec
-   :language       'fortran
-   :queries        #'f90-ts-toc--fortran-queries
-   ;; interface blocks without a generic name are listed too
-   :anonymous      '("interface")
-   :separators     #'f90-ts-toc--fortran-separators
-   :anonymous-name #'f90-ts-toc--fortran-anonymous-name
-   :comment-p      #'f90-ts-toc--fortran-comment-p
-   :ref-skip-p     #'f90-ts-toc--fortran-ref-skip-p)
+(defvar f90-ts-toc--fortran-spec nil
   "The `f90-ts-toc-treesit-spec' of the Fortran backend.
+It is nil until the backend is installed by `f90-ts-toc-fortran-install'.
 It holds the query cache of the backend, which tests can reset.")
 
 
-(f90-ts-toc-register-lang
- (make-f90-ts-toc-lang
-  :name             'fortran
-  :modes            '(f90-ts-mode)
-  :kinds            #'f90-ts-toc--fortran-kinds
-  ;; no :identifier-chars required,
-  ;; `f90-ts-mode-syntax-table' provides proper identifier boundaries
-  :tree-fn          (f90-ts-toc-treesit-tree-fn f90-ts-toc--fortran-spec)
-  :tree-stamp       #'treesit-buffer-root-node
-  :tree-stamp-equal #'f90-ts-toc-treesit-stamp-equal
-  :ref-skip-p       (f90-ts-toc-treesit-ref-skip-p f90-ts-toc--fortran-spec)
-  :with-ref-session #'f90-ts-toc-treesit-with-ref-session
-  :referenceable-p  #'f90-ts-toc--fortran-referenceable-p
-  :mark-region      #'f90-ts-toc--fortran-mark-region
-  :comment-region   #'f90-ts-toc--fortran-comment-region
-  :comment-prefixes #'f90-ts-toc--fortran-comment-prefixes))
+(defun f90-ts-toc-fortran-install ()
+  "Register the Fortran backend with the toc package.
+This requires `f90-ts-toc-treesit', the tree-sitter helper of the toc, and
+needs `f90-ts-toc-lang' to be loaded already.  It is called when
+`f90-ts-toc-lang' is loaded, so it only has to be called by hand to install
+the backend again, for example after the spec was changed."
+  (require 'f90-ts-toc-treesit)
+  (setq f90-ts-toc--fortran-spec
+        (make-f90-ts-toc-treesit-spec
+         :language       'fortran
+         :queries        #'f90-ts-toc--fortran-queries
+         ;; interface blocks without a generic name are listed too
+         :anonymous      '("interface")
+         :separators     #'f90-ts-toc--fortran-separators
+         :anonymous-name #'f90-ts-toc--fortran-anonymous-name
+         :comment-p      #'f90-ts-toc--fortran-comment-p
+         :ref-skip-p     #'f90-ts-toc--fortran-ref-skip-p))
+  (f90-ts-toc-register-lang
+   (apply #'make-f90-ts-toc-lang
+          :name             'fortran
+          :modes            '(f90-ts-mode)
+          :kinds            #'f90-ts-toc--fortran-kinds
+          ;; no :identifier-chars required,
+          ;; `f90-ts-mode-syntax-table' provides proper identifier boundaries
+          :referenceable-p  #'f90-ts-toc--fortran-referenceable-p
+          :mark-region      #'f90-ts-toc--fortran-mark-region
+          :comment-region   #'f90-ts-toc--fortran-comment-region
+          :comment-prefixes #'f90-ts-toc--fortran-comment-prefixes
+          ;; tree, stamp and references, all from the spec
+          (f90-ts-toc-treesit-lang-slots f90-ts-toc--fortran-spec))))
+
+
+;; The toc is optional.  Install the backend when it is there, no matter
+;; whether it was loaded before this file or is loaded later.
+(with-eval-after-load 'f90-ts-toc-lang
+  (f90-ts-toc-fortran-install))
 
 (provide 'f90-ts-toc-fortran)
 
