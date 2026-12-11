@@ -66,6 +66,8 @@
                   (&rest args))
 (declare-function f90-ts-toc-treesit-lang-slots "f90-ts-toc-treesit"
                   (spec))
+(declare-function f90-ts-toc-treesit-user-separator-spec "f90-ts-toc-treesit"
+                  (element comment-type))
 
 ;;;-----------------------------------------------------------------------------
 ;;Queries and kinds
@@ -330,21 +332,145 @@ if the queries are.  The table must satisfy `eq' as long as neither changed."
 ;; Tree-sitter node tests
 
 
-(defconst f90-ts-toc--fortran-separator-specs
-  '((:name  "contains"
-     :type  "contains_statement"
-     :label "---contains---"
-     :help  "contains"))
-  "The separator specifications of the Fortran backend.
-See `f90-ts-toc-treesit-spec'.  The `contains' statement divides the
-declarations of a module, a program, a procedure or a type from the procedures
-it holds.  The nearest entry above it holds it, so a nested procedure or type
-does not contribute its own.")
+(defcustom f90-ts-toc-fortran-contains-label "---contains---"
+  "Label of the `contains' separator in the toc buffer, or nil for none.
+The `contains' statement divides the declarations of a module, a program, a
+procedure or a type from the procedures it holds.  It is shown as a separator
+with this label, which is taken literally: it is no template, a backslash is
+just a backslash.  With nil the statement is not shown at all.  The change is
+used when the toc tree is built again."
+  :type '(choice (const :tag "No separator" nil)
+                 (string :tag "Label"))
+  :safe (lambda (value)
+          (or (null value)
+              (stringp value)))
+  :group 'f90-ts-toc-fortran)
+
+
+(defun f90-ts-toc--fortran-contains-specs (label)
+  "Return the separator specifications of the `contains' statement for LABEL.
+See `f90-ts-toc-treesit-spec' and `f90-ts-toc-fortran-contains-label'.  The
+list is empty if LABEL is nil.  The nearest entry above the statement holds
+it, so a nested procedure or type does not contribute its own."
+  (when label
+    (list (list :name  "contains"
+                :type  "contains_statement"
+                :label label
+                :help  "contains"))))
+
+
+(defcustom f90-ts-toc-fortran-separators nil
+  "Additional separators of the toc buffer, made of comments.
+A separator divides the entries of its owner in sections, like the `contains'
+statement, and shows a label in the toc buffer.  Only comments which are the
+first thing on their line are considered, and the owner is the nearest entry
+above, as for `contains'.  The separators of this list are tried after the
+built in ones, in order, and the first one which accepts a comment wins.  A
+separator is not a doc comment of the entry below it.
+
+The elements are
+  (comment-single-regexp REGEXP LABEL)
+      A comment whose text, including the leading `!', matches REGEXP.  LABEL
+      is a template for the text shown, in which \\N stands for group N of
+      REGEXP, \\& for the whole match and \\\\ for a backslash, as for
+      `replace-match'.  Use [[:alnum:]_] in REGEXP for a name to also match `_'.
+  (comment-block-regexp REGEXPS LABEL)
+      A heading of consecutive comment lines: the first line matches the first
+      of REGEXPS, the second line the second one, and so on.  The text for
+      LABEL comes from explicitly numbered groups \\(?N:...\\) of REGEXPS, with
+      N from 1 to 9.  \\N in LABEL is the text of group N, across all REGEXPS.
+      Groups without a number are not used, and if several lines have a
+      group N, the last one counts.  \\& is the whole match of the first REGEXP.
+  (custom-block FUNCTION)
+      A heading of one or several comment lines, found by FUNCTION.  It is
+      called for each comment with the node as argument, with point at its
+      start and the buffer widened.  It returns nil if no heading starts there.
+      Otherwise it returns (LABEL . END), LABEL being the text shown in the toc
+      buffer, and END a position in the last line of the heading.  Point may be
+      moved, the match data are restored.
+The lines of a heading are in the span of its separator, and they are no doc
+comments of the entry below.
+
+Example, a comment `!===== name =====' shows `+++ name +++':
+  (comment-single-regexp \"!=+ +\\\\([[:alnum:]_]+\\\\) +=*\" \"+++ \\\\1 +++\")
+
+Example, a heading of five lines
+  ! ----------
+  !
+  ! some_name
+  !
+  ! ----------
+shown as `section: some_name':
+  (comment-block-regexp
+   (\"!\\\\s-*-----+\\\\s-*$\" \"!\\\\s-*$\" \"!\\\\s-*\\\\(?1:[[:alnum:]_]+\\\\)\\\\s-*$\"
+    \"!\\\\s-*$\" \"!\\\\s-*-----+\\\\s-*$\")
+   \"section: \\\\1\")
+The same with a function, which may check anything:
+  (defun my-toc-section-heading (node)
+    (let ((nodes (cl-loop for i below 5
+                          for n = node then (treesit-node-next-sibling n)
+                          while n collect n))
+          (rule  \"^!\\\\s-*-----+\\\\s-*$\")
+          (blank \"^!\\\\s-*$\")
+          (name  \"^!\\\\s-*\\\\([[:alnum:]_]+\\\\)\\\\s-*$\"))
+      (when (and (= (length nodes) 5)
+                 (cl-every (lambda (n)
+                             (equal (treesit-node-type n) \"comment\"))
+                           nodes))
+        (let ((text (mapcar #\\='treesit-node-text nodes)))
+          (when (and (string-match-p rule (nth 0 text))
+                     (string-match-p blank (nth 1 text))
+                     (string-match name (nth 2 text))
+                     (string-match-p blank (nth 3 text))
+                     (string-match-p rule (nth 4 text)))
+            (cons (concat \"section: \"
+                          (match-string 1 (nth 2 text)))
+                  (treesit-node-end (nth 4 nodes))))))))
+The change is used when the toc tree is built again."
+  ;; see `f90-ts-toc-treesit-user-separator-spec', where the elements are mapped
+  ;; to a separator specification within `f90-ts-toc-treesit-spec'
+  :type '(repeat
+          (choice
+           (list :tag "Comment matching a regexp"
+                 (const :format "" comment-single-regexp)
+                 (regexp :tag "Regexp")
+                 (string :tag "Template (\\N group N, \\& whole match)"))
+           (list :tag "Heading of comment lines matching regexps"
+                 (const :format "" comment-block-regexp)
+                 (repeat :tag "Regexps, one for each line"
+                         (regexp :tag "Regexp"))
+                 (string :tag "Template (\\N group (?N:...), \\& whole match)"))
+           (list :tag "Heading of comment lines found by a function"
+                 (const :format "" custom-block)
+                 (function :tag "Function"))))
+  :group 'f90-ts-toc-fortran)
+
+
+(defvar f90-ts-toc--fortran-separators-cache nil
+  "List (OPTION CONTAINS SPECS), see `f90-ts-toc--fortran-separators'.")
 
 
 (defun f90-ts-toc--fortran-separators ()
-  "Return the separator specifications of the Fortran backend."
-  f90-ts-toc--fortran-separator-specs)
+  "Return the separator specifications of the Fortran backend.
+These are the one of the `contains' statement, if any, see
+`f90-ts-toc-fortran-contains-label', followed by those made from
+`f90-ts-toc-fortran-separators'.  The list is computed again if one of the
+options was set, and satisfies `eq' as long as they did not change."
+  (let ((cache f90-ts-toc--fortran-separators-cache))
+    (unless (and cache
+                 (eq    (nth 0 cache) f90-ts-toc-fortran-separators)
+                 (equal (nth 1 cache) f90-ts-toc-fortran-contains-label))
+      (setq f90-ts-toc--fortran-separators-cache
+            (list f90-ts-toc-fortran-separators
+                  f90-ts-toc-fortran-contains-label
+                  (append (f90-ts-toc--fortran-contains-specs
+                           f90-ts-toc-fortran-contains-label)
+                          (delq nil
+                                (mapcar (lambda (element)
+                                          (f90-ts-toc-treesit-user-separator-spec
+                                           element "comment"))
+                                        f90-ts-toc-fortran-separators))))))
+    (nth 2 f90-ts-toc--fortran-separators-cache)))
 
 
 (defconst f90-ts-toc--fortran-unnamed-interface-name "interface"

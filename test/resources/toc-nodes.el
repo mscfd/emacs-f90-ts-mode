@@ -609,6 +609,79 @@ Operations like selection of an entry are not allowed outside narrowed region."
 
 
 ;;;-----------------------------------------------------------------------------
+;; separators of the user: spans and doc comments (real grammar)
+
+(defun f90-ts-mode-test--toc-separator-info (src)
+  "Return a list (LABEL BEG-LINE END-LINE) per separator entry of SRC.
+The list is in the order of the source.  The lines are those of the span."
+  (with-current-buffer src
+    (let ((entries
+           (cl-loop
+            for list in (hash-table-values
+                         (f90-ts-toc-treesit--node-table
+                          f90-ts-toc--fortran-spec
+                          (treesit-buffer-root-node)))
+            append (cl-loop
+                    for entry in list
+                    when (equal (f90-ts-toc-entry-key entry)
+                                f90-ts-toc--separator-kind)
+                    collect entry))))
+      (cl-loop
+       for entry in (sort entries
+                          (lambda (a b)
+                            (< (f90-ts-toc-entry-pos a)
+                               (f90-ts-toc-entry-pos b))))
+       for span = (f90-ts-toc-entry-span entry)
+       collect (list (f90-ts-toc-entry-label entry)
+                     (f90-ts-mode-test--toc-line-of (car span))
+                     (f90-ts-mode-test--toc-line-of (cdr span)))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--user-separator-spans ()
+  "The span of a separator made of several comments covers all of them."
+  (f90-ts-mode-test--toc-with-separators f90-ts-mode-test--toc-separators
+    (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-separator-text
+      (should (equal (f90-ts-mode-test--toc-separator-info src)
+                     '(("+++ alpha +++"        3  3)
+                       ("section: some_name"   5  9)
+                       ("---contains---"      11 11)
+                       ("section: other_name" 13 17)))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--user-separator-block-regexp-spans ()
+  "A heading made of regexps has the same spans and ends the doc comments as well."
+  (f90-ts-mode-test--toc-with-separators f90-ts-mode-test--toc-separators-regexps
+    (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-separator-text
+      (should (equal (f90-ts-mode-test--toc-separator-info src)
+                     '(("+++ alpha +++"        3  3)
+                       ("section: some_name"   5  9)
+                       ("---contains---"      11 11)
+                       ("section: other_name" 13 17))))
+      (should (equal (cdr (assoc "s" (f90-ts-mode-test--toc-entry-info src)))
+                     '(18 19 20))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--user-separator-ends-doc-comments ()
+  "A separator ends the doc comments of the entry below, and so do its comments.
+The comments between the block and the entry are the doc comments."
+  (let ((doc-of-s (lambda (src)
+                    (let ((info (assoc "s" (f90-ts-mode-test--toc-entry-info src))))
+                      (list (nth 1 info) (nth 2 info) (nth 3 info))))))
+    ;; the comments after the heading, without it all comments after `contains'
+    (f90-ts-mode-test--toc-with-separators f90-ts-mode-test--toc-separators
+      (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-separator-text
+        (should (equal (funcall doc-of-s src) '(18 19 20)))))
+    (f90-ts-mode-test--toc-with-separators nil
+      (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-separator-text
+        (should (equal (funcall doc-of-s src) '(12 19 20)))))
+    ;; a separator of one comment ends them as well
+    (f90-ts-mode-test--toc-with-separators
+        '((comment-single-regexp "!\\s-*other_name" "o"))
+      (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-separator-text
+        (should (equal (funcall doc-of-s src) '(16 19 20)))))))
+
+
+;;;-----------------------------------------------------------------------------
 ;; dimming and walking while the source is narrowed (real grammar)
 
 (defconst f90-ts-mode-test--toc-nested-text

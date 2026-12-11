@@ -25,6 +25,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'seq)
 (require 'ert)
 (require 'f90-ts-mode)
 (require 'f90-ts-mode-test)
@@ -650,6 +651,411 @@ label."
         (should-not (f90-ts-toc--separator-kind-p (nth 0 kinds)))
         (should-not (f90-ts-toc--separator-kind-p (nth 2 kinds)))
         (should (equal (nth 3 kinds) "function"))))))
+
+
+;;;-----------------------------------------------------------------------------
+;; separators of the user
+
+(defun f90-ts-mode-test--toc-separator-labels ()
+  "Return the trimmed toc lines of the separators, in the order of the toc."
+  (with-current-buffer f90-ts-toc--buffer-name
+    (save-excursion
+      (goto-char (f90-ts-toc--buffer-body-start))
+      (cl-loop
+       until (eobp)
+       when (equal (get-text-property (point) 'f90-ts-toc-kind) "separator")
+       collect (string-trim (buffer-substring-no-properties
+                             (point) (line-end-position)))
+       do (forward-line 1)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--user-separator-regexp ()
+  "A comment which matches a regexp is a separator which shows the template.
+Comments of a block are only separators if there is a block function."
+  (f90-ts-mode-test--toc-with-separators
+      '((comment-single-regexp "!=+ +\\([[:alnum:]_]+\\) +=*" "+++ \\1 +++"))
+    (f90-ts-mode-test--toc-with-text src f90-ts-mode-test--toc-separator-text
+      (f90-ts-toc--buffer-update src)
+      (should (equal (f90-ts-mode-test--toc-lines)
+                     '("mod: m" "  var: a" "  +++ alpha +++" "  var: b"
+                       "  var: c" "  ---contains---" "  subr: s"))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--user-separator-regexp-nil-label ()
+  "A nil label is invalid: warned about, and no separator is made."
+  (let ((warned nil))
+    (cl-letf (((symbol-function 'display-warning)
+               (lambda (&rest _)
+                 (setq warned t))))
+      (should-not
+       (f90-ts-toc-treesit-user-separator-spec
+        '(comment-single-regexp "!=+ +\\([[:alnum:]_]+\\) +=*" nil)
+        "comment"))
+      (should warned))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--user-separator-regexp-label ()
+  "The label of a `comment-single-regexp' separator is a template.
+\\N is group N of the match, \\& the whole match, and text without either is
+shown as it is.  There is no default, the template is required."
+  (cl-loop
+   for (element expected)
+   in '(((comment-single-regexp "!=+ +\\([[:alnum:]_]+\\) +=*"    "\\1")            "alpha")
+        ((comment-single-regexp "!=+ +\\(?1:[[:alnum:]_]+\\) +=*" "\\1")            "alpha")
+        ((comment-single-regexp "!=+ +\\([[:alnum:]_]+\\) +=*"    "\\&")            "!===== alpha =====")
+        ((comment-single-regexp "!=+ +\\([[:alnum:]_]+\\) +=*"    "<\\&>")          "<!===== alpha =====>")
+        ((comment-single-regexp "!=+ +\\([[:alnum:]_]+\\) +=*"    "fixed-no-group") "fixed-no-group"))
+   do (ert-info ((prin1-to-string element))
+        (f90-ts-mode-test--toc-with-separators (list element)
+          (f90-ts-mode-test--toc-with-text src
+              f90-ts-mode-test--toc-separator-text
+            (f90-ts-toc--buffer-update src)
+            (should (equal (nth 2 (f90-ts-mode-test--toc-lines))
+                           (concat "  " expected))))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--user-separator-block ()
+  "A block function makes a separator of several comment lines.
+The comments of the block are not separators on their own."
+  (f90-ts-mode-test--toc-with-separators
+      '((custom-block f90-ts-mode-test--toc-section-heading))
+    (f90-ts-mode-test--toc-with-text src f90-ts-mode-test--toc-separator-text
+      (f90-ts-toc--buffer-update src)
+      (should (equal (f90-ts-mode-test--toc-lines)
+                     '("mod: m" "  var: a" "  var: b"
+                       "  section: some_name"
+                       "  var: c" "  ---contains---"
+                       "  section: other_name"
+                       "  subr: s"))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--user-separators-both ()
+  "Both kinds of separators, and the contains separator, are in the order of the source."
+  (f90-ts-mode-test--toc-with-separators f90-ts-mode-test--toc-separators
+    (f90-ts-mode-test--toc-with-text src f90-ts-mode-test--toc-separator-text
+      (f90-ts-toc--buffer-update src)
+      (should (equal (f90-ts-mode-test--toc-lines)
+                     f90-ts-mode-test--toc-separator-lines))
+      ;; all of them are separators of the toc buffer
+      (should (equal (f90-ts-mode-test--toc-separator-labels)
+                     '("+++ alpha +++" "section: some_name"
+                       "---contains---" "section: other_name"))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--user-separator-without-option ()
+  "Without the option the heading comments are no separators."
+  (f90-ts-mode-test--toc-with-separators nil
+    (f90-ts-mode-test--toc-with-text src f90-ts-mode-test--toc-separator-text
+      (f90-ts-toc--buffer-update src)
+      (should (equal (f90-ts-mode-test--toc-lines)
+                     '("mod: m" "  var: a" "  var: b" "  var: c"
+                       "  ---contains---" "  subr: s"))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--user-separator-invalid-elements ()
+  "Elements of the option which are not valid are ignored."
+  (f90-ts-mode-test--toc-with-separators
+      (list '(comment-single-regexp) '(custom-block 5) '(foo "x") 'bar nil
+            '(comment-single-regexp 7 "x") '(comment-single-regexp "[" "x")
+            '(comment-block-regexp nil) '(comment-block-regexp ("a" 7))
+            '(comment-block-regexp ("["))
+            '(custom-block f90-ts-mode-test--toc-section-heading))
+    (f90-ts-mode-test--toc-with-text src f90-ts-mode-test--toc-separator-text
+      (f90-ts-toc--buffer-update src)
+      (should (equal (f90-ts-mode-test--toc-lines)
+                     '("mod: m" "  var: a" "  var: b"
+                       "  section: some_name"
+                       "  var: c" "  ---contains---"
+                       "  section: other_name"
+                       "  subr: s"))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--user-separator-own-line-only ()
+  "A comment after a statement is no separator."
+  (f90-ts-mode-test--toc-with-separators
+      '((comment-single-regexp "!=+ +\\([[:alnum:]_]+\\)" "+++ \\1 +++"))
+    (f90-ts-mode-test--toc-with-text src
+        "module m\n  integer :: a  !===== t =====\n  !===== u =====\nend module\n"
+      (f90-ts-toc--buffer-update src)
+      (should (equal (f90-ts-mode-test--toc-lines)
+                     '("mod: m" "  var: a" "  +++ u +++"))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--user-separator-priority ()
+  "The first specification which accepts a comment wins.
+A block never takes a comment which is a separator already, it is not used
+then."
+  (let* ((text    "module m\n  ! A\n  ! B\n  integer :: x\nend module\n")
+         (block-a (lambda (_node)
+                    ;; a heading of the two lines A and B
+                    (when (looking-at "!\\s-*A$")
+                      (cons "block A-B"
+                            (save-excursion
+                              (forward-line 1)
+                              (line-end-position))))))
+         (regexp-b '(comment-single-regexp "!\\s-*B$" "only B")))
+    ;; B is a separator first, so the block would contain a separator
+    (f90-ts-mode-test--toc-with-separators (list regexp-b (list 'custom-block block-a))
+      (f90-ts-mode-test--toc-with-text src text
+        (f90-ts-toc--buffer-update src)
+        (should (equal (f90-ts-mode-test--toc-lines)
+                       '("mod: m" "  only B" "  var: x")))))
+    ;; the block takes A and B, and B is no separator
+    (f90-ts-mode-test--toc-with-separators (list (list 'custom-block block-a) regexp-b)
+      (f90-ts-mode-test--toc-with-text src text
+        (f90-ts-toc--buffer-update src)
+        (should (equal (f90-ts-mode-test--toc-lines)
+                       '("mod: m" "  block A-B" "  var: x")))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--user-separator-block-one-line ()
+  "A block which ends in the line where it starts is a separator of one comment."
+  (f90-ts-mode-test--toc-with-separators
+      (list (list 'custom-block (lambda (_node)
+                           (when (looking-at "!\\s-*X$")
+                             (cons "x-sep" (line-end-position))))))
+    (f90-ts-mode-test--toc-with-text src
+        "module m\n  ! X\n  integer :: x\nend module\n"
+      (f90-ts-toc--buffer-update src)
+      (should (equal (f90-ts-mode-test--toc-lines)
+                     '("mod: m" "  x-sep" "  var: x"))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--user-separator-comment-block-regexp ()
+  "A list of regexps for consecutive comments makes the same heading as a function."
+  (f90-ts-mode-test--toc-with-separators
+      f90-ts-mode-test--toc-separators-regexps
+    (f90-ts-mode-test--toc-with-text src f90-ts-mode-test--toc-separator-text
+      (f90-ts-toc--buffer-update src)
+      (should (equal (f90-ts-mode-test--toc-lines)
+                     f90-ts-mode-test--toc-separator-lines))
+      (should (equal (f90-ts-mode-test--toc-separator-labels)
+                     '("+++ alpha +++" "section: some_name"
+                       "---contains---" "section: other_name"))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--user-separator-block-regexp-groups ()
+  "The explicitly numbered groups of a block are the groups of the template.
+The number does not depend on the line, groups without a number are not used,
+the last line wins if two lines have the same number, and \\& is the whole
+match of the first regexp."
+  (let ((text "module m\n  ! first: ab\n  ! x\n  ! second: cd\n  ! third: ef\n  integer :: v\nend module\n")
+        (default '("!\\s-*first: \\(?1:\\w+\\)" "!\\s-*x$"
+                   "!\\s-*second: \\(?2:\\w+\\)" "!\\s-*third: \\(?3:\\w+\\)")))
+    (cl-loop
+     for (regexps label expected)
+     in `((,default "\\3/\\2/\\1 (\\&)" "ef/cd/ab (! first: ab)")
+          (,default "\\1\\1"            "abab")
+          ;; a group which does not exist is empty
+          (,default "[\\4\\9]"          "[]")
+          ;; the numbers are free, and not in the order of the lines
+          (("!\\s-*first: \\(?3:\\w+\\)" "!\\s-*x$"
+            "!\\s-*second: \\(?1:\\w+\\)" "!\\s-*third: \\(?2:\\w+\\)")
+           "\\1\\2\\3" "cdefab")
+          ;; groups without a number are not used, shy groups are none
+          (("!\\s-*first: \\(\\w+\\)" "!\\s-*\\(?:x\\)$"
+            "!\\s-*second: \\(?2:\\w+\\)")
+           "<\\1\\2>" "<cd>")
+          ;; two lines with the same number: the last one counts
+          (("!\\s-*first: \\(?1:\\w+\\)" "!\\s-*x$" "!\\s-*second: \\(?1:\\w+\\)")
+           "\\1" "cd")
+          ;; any number from 1 to 9
+          (("!\\s-*first: \\(?5:\\w+\\)" "!\\s-*x$")
+           "\\5" "ab")
+          ;; the whole match is that of the first regexp, not of the others
+          (("!\\s-*first: \\w+" "!\\s-*x$")
+           "\\&" "! first: ab"))
+     do (ert-info ((prin1-to-string (list regexps label)))
+          (f90-ts-mode-test--toc-with-separators
+              (list (list 'comment-block-regexp regexps label))
+            (f90-ts-mode-test--toc-with-text src text
+              (f90-ts-toc--buffer-update src)
+              (should (equal (nth 1 (f90-ts-mode-test--toc-lines))
+                             (concat "  " expected)))))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--explicit-groups ()
+  "Only groups `\\(?N:...\\)' with N from 1 to 9 are explicitly numbered."
+  (cl-loop
+   for (regexp numbers)
+   in '(("a"                              nil)
+        ("\\(a\\)"                        nil)
+        ("\\(?:a\\)"                      nil)
+        ("\\(?1:a\\)"                     (1))
+        ("\\(?2:a\\)\\(?5:b\\)"           (2 5))
+        ("\\(?5:a\\)\\(?2:b\\)"           (5 2))
+        ("\\(?3:a\\)\\(?3:b\\)"           (3))
+        ;; nested, and next to each other
+        ("\\(?1:\\(?2:a\\)\\)"            (1 2))
+        ;; a group without a number in between
+        ("\\(?1:a\\)\\(b\\)\\(?4:c\\)"    (1 4))
+        ;; out of range
+        ("\\(?0:a\\)\\(?10:b\\)\\(?9:c\\)" (9))
+        ;; an escaped backslash, then a parenthesis which is a char
+        ("\\\\(?1:a)"                     nil)
+        ("\\\\\\(?2:a\\)"                 (2))
+        ("x\\\\y\\(?7:z\\)"               (7))
+        ("")
+        ("\\"))
+   do (ert-info (regexp)
+        (should (equal (f90-ts-toc-treesit--explicit-groups regexp) numbers)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--user-separator-block-regexp-mismatch ()
+  "A heading needs all its lines: one which does not match, or a missing one, is none."
+  (let ((text "module m\n  ! first\n  ! second\n  integer :: v\nend module\n"))
+    (cl-loop
+     for (regexps found)
+     in '((("first" "second")          t)
+          (("first")                   t)
+          (("first" "other")           nil)
+          (("second" "first")          nil)
+          ;; the third line is no comment
+          (("first" "second" "third")  nil)
+          ;; a heading may start at any comment
+          (("second")                  t))
+     do (ert-info ((prin1-to-string regexps))
+          (f90-ts-mode-test--toc-with-separators
+              (list (list 'comment-block-regexp regexps "H"))
+            (f90-ts-mode-test--toc-with-text src text
+              (f90-ts-toc--buffer-update src)
+              (should (equal (f90-ts-mode-test--toc-lines)
+                             (if found
+                                 '("mod: m" "  H" "  var: v")
+                               '("mod: m" "  var: v"))))))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--user-separator-block-regexp-blank-line ()
+  "An empty line between the comments of a block does not end the block.
+The comments are siblings of the tree also across an empty line, so the block
+of `comment-block-regexp' spans it.  Only the comments of the block are
+affected: an empty line still ends the doc comments, see
+`f90-ts-toc-treesit--doc-start'."
+  (let ((text "module m\n  ! first: ab\n\n  ! x\n  integer :: v\nend module\n"))
+    (f90-ts-mode-test--toc-with-separators
+        '((comment-block-regexp ("!\\s-*first: \\(?1:\\w+\\)" "!\\s-*x$") "\\1"))
+      (f90-ts-mode-test--toc-with-text src text
+        (f90-ts-toc--buffer-update src)
+        ;; the block spans the empty line, so both comments belong to it and
+        ;; neither shows a label of its own
+        (should (equal (f90-ts-mode-test--toc-lines)
+                       '("mod: m" "  ab" "  var: v")))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--user-separator-block-ends-doc-comments ()
+  "The comments of a block are no doc comments of the entry below it.
+They are in the separator table, and a comment which is a separator ends the
+doc comments, so neither the block nor the comment above it are doc comments
+of the subroutine, see `f90-ts-toc-treesit--doc-start'.  Only the comment below
+the block is one.  Without the separators, all the comments above the
+subroutine are its doc comments."
+  (cl-labels
+      ((entry (name nodes)
+         ;; NODES is a list of (entries . children) nodes of the sparse tree
+         (cl-loop
+          for node in nodes
+          for hit = (cl-find name (car node)
+                             :key #'f90-ts-toc-entry-name
+                             :test #'equal)
+          thereis hit
+          thereis (entry name (cdr node)))))
+    (let ((text f90-ts-mode-test--toc-separator-text))
+      (f90-ts-mode-test--toc-with-text src text
+        (let ((below (with-current-buffer src
+                       (f90-ts-mode-test--toc-pos "! doc2 of s")))
+              (above (with-current-buffer src
+                       (f90-ts-mode-test--toc-pos "! doc of s"))))
+          ;; the doc comments of s start at the comment below the block
+          (f90-ts-mode-test--toc-with-separators
+              f90-ts-mode-test--toc-separators-regexps
+            (should (equal (f90-ts-toc-entry-doc-beg
+                            (entry "s" (cdr (f90-ts-mode-test--toc-real-tree text))))
+                           below)))
+          ;; without the separators, the comment above the block is one as well
+          (f90-ts-mode-test--toc-with-separators nil
+            (should (equal (f90-ts-toc-entry-doc-beg
+                            (entry "s" (cdr (f90-ts-mode-test--toc-real-tree text))))
+                           above))))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--user-separator-expand-template ()
+  "Templates: \\N, \\& and \\\\ are replaced, anything else is text."
+  (cl-flet ((expand (regexp text template)
+              (should (string-match regexp text))
+              (f90-ts-toc-treesit--expand-template template text)))
+    (should (equal (expand "\\([a-z]+\\)-\\([0-9]+\\)" "x ab-12 y" "\\2/\\1")
+                   "12/ab"))
+    (should (equal (expand "b+" "abbc" "<\\&>") "<bb>"))
+    (should (equal (expand "b+" "abbc" "<\\0>") "<bb>"))
+    ;; a backslash
+    (should (equal (expand "b" "b" "a\\\\b") "a\\b"))
+    (should (equal (expand "b" "b" "\\\\1") "\\1"))
+    ;; a group which did not match, or which does not exist
+    (should (equal (expand "\\(a\\)\\(x\\)?" "a" "[\\2]") "[]"))
+    (should (equal (expand "a" "a" "[\\3]") "[]"))
+    ;; the same group twice
+    (should (equal (expand "\\(a\\)" "a" "\\1\\1") "aa"))
+    ;; no reference, or a backslash with another char
+    (should (equal (expand "a" "a" "plain") "plain"))
+    (should (equal (expand "a" "a" "\\n") "\\n"))
+    (should (equal (expand "a" "a" "") "")))
+  ;; the groups given as a list
+  (should (equal (f90-ts-toc-treesit--expand-template-groups
+                  "\\2-\\1-\\&-\\5-\\\\" '("w" "a" "b"))
+                 "b-a-w--\\"))
+  (should (equal (f90-ts-toc-treesit--expand-template-groups "\\1\\2" '("w" nil "b"))
+                 "b")))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--user-separator-specs ()
+  "The specifications of the option follow the built in ones, `eq' if unchanged."
+  (f90-ts-mode-test--toc-with-separators nil
+    (let ((builtin (f90-ts-toc--fortran-separators)))
+      (should (eq builtin (f90-ts-toc--fortran-separators)))
+      (f90-ts-mode-test--toc-with-separators '((comment-single-regexp "!x" "\\&")
+                                               (custom-block ignore))
+        (let ((specs (f90-ts-toc--fortran-separators)))
+          (should-not (eq specs builtin))
+          (should (eq specs (f90-ts-toc--fortran-separators)))
+          (should (= (length specs) 3))
+          (should (equal (seq-take specs (length builtin)) builtin))
+          (let ((user (nthcdr (length builtin) specs)))
+            (should (equal (plist-get (nth 0 user) :regexp) "!x"))
+            (should (plist-get (nth 0 user) :own-line))
+            (should (equal (plist-get (nth 0 user) :label) "\\&"))
+            (should (eq (plist-get (nth 1 user) :block) 'ignore))
+            (should (plist-get (nth 1 user) :own-line)))))
+      ;; a list of regexps makes a block function
+      (f90-ts-mode-test--toc-with-separators
+          '((comment-block-regexp ("a" "\\(b\\)\\(c\\)") "\\2"))
+        (let ((spec (car (last (f90-ts-toc--fortran-separators)))))
+          (should (functionp (plist-get spec :block)))
+          (should (plist-get spec :own-line))
+          (should-not (plist-get spec :regexp))))
+      ;; a template is the label of the specification
+      (f90-ts-mode-test--toc-with-separators '((comment-single-regexp "!x" "\\&"))
+        (should (equal (plist-get (car (last (f90-ts-toc--fortran-separators)))
+                                  :label)
+                       "\\&")))
+      ;; back to the option nil
+      (should (equal builtin (f90-ts-toc--fortran-separators))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--collapsed-group-label ()
+  "A collapsed group of variables shows `variables +N' in each label style."
+  (let ((f90-ts-mode-test--toc-expand-all nil))
+    (cl-loop
+     for (style expected)
+     in `((short  "variables +2")
+          (full   "variables +2")
+          (symbol ,(concat (string #x2261) " variables +2")))
+     do (ert-info ((symbol-name style))
+          (f90-ts-mode-test--toc-with-text src
+              "module m\n  integer :: a, b\nend module\n"
+            (let ((f90-ts-toc-label-style style))
+              (f90-ts-toc--buffer-update src)
+              (should (equal (nth 1 (f90-ts-mode-test--toc-lines))
+                             (concat "  " expected)))))))))
 
 
 ;;;-----------------------------------------------------------------------------

@@ -78,8 +78,7 @@
 
 
 ;;;-----------------------------------------------------------------------------
-;;; Spec and query cache
-
+;; Specification and query cache
 
 (cl-defstruct f90-ts-toc-treesit-spec
   "Description of the tree-sitter grammar for the toc engine.
@@ -106,18 +105,35 @@ nearest entry above it in sections, like the `contains' statement of Fortran,
 or a comment which is a heading.  The properties are
   :name       string which names the specification.
   :type       node type, or list of node types, of the separator nodes.
+              Without :type the expected type of nodes is \"comment\".
   :query      instead of :type a query with the node captured as @sep.
-  :regexp     regexp which the text of the node must match.  Without :type the
-              nodes are comments.
+  :regexp     regexp which, if given, the text of the node must match.
   :predicate  function with the node as argument, which must return non-nil.
               It is called before :regexp is tried.
-  :label      what is shown in the toc buffer: a string, an integer for a group
-              of :regexp, a function with the node which returns the string.
+  :label      text shown in the toc buffer. It is a string, an integer for a
+              group of :regexp or a function (mapping the matched node to a
+              string).
+              When :regexp is given, a string is used as a template. The \\N is
+              group N of the match, \\& refers to the whole match and \\\\ a
+              backslash, as for `replace-match'.
               Default is group 1 of :regexp if there is one, else the text.
   :help       the tooltip, default the label.
   :in         list of the keys of the entries which may hold the separator, and
               :root for no entry.  Default is any entry which is a structure.
   :own-line   non-nil: the node must be the first thing on its line.
+  :block      function for a separator which spans several comments, like a
+              heading of several lines.  It is called for each comment which
+              starts its line and which :predicate and :regexp accept (without
+              :type or :query the nodes are comments).  The argument is the
+              comment node, the buffer is widened and point is at the start of
+              the node.  The function returns nil if no block starts here.
+              Otherwise it returns (LABEL . END), where LABEL is the text shown
+              in the toc buffer, and the block ends at the end of the line of
+              the buffer position END.  The comments of the block belong to the
+              separator.  Their lines are in its span, they are no separators
+              on their own and no doc comments of the entry below.  A block
+              which contains another separator is not used.
+              It replaces :label.  Point may be moved by the function.
 The specifications are tried in order, the first one which accepts a node wins.
 SEPARATORS is a list or a function without arguments which returns a list.  The
 list must satisfy `eq' as long as the specifications did not change.
@@ -209,18 +225,17 @@ again when the query specifications were redefined."
                 (lambda (entry)
                   (let ((query (plist-get (cdr entry) :query)))
                     ;; wrap each original query with @struct on the outer form
-                    ;; Example (in fortran kind is something like subroutine):
-                    ;;   (kind (...) @name_kind)
+                    ;; Example (node-type stands for the type of a structure):
+                    ;;   (node-type (...) @name_capture)
                     ;; becomes:
-                    ;;   ((kind (...) @name_kind) @struct)
+                    ;;   ((node-type (...) @name_capture) @struct)
                     (concat "(" query " @struct)")))
                 (f90-ts-toc-treesit--queries spec)
                 "\n"))))))
 
 
 ;;;-----------------------------------------------------------------------------
-;;; Nodes and positions
-
+;; Nodes and positions
 
 (defun f90-ts-toc-treesit--node-type-p (node type)
   "Compare the type of NODE with TYPE.
@@ -341,7 +356,8 @@ buffer is ignored."
                   (f90-ts-toc-treesit--comment-p spec cur)
                   (f90-ts-toc-treesit--comment-starts-line-p cur)
                   (not (and separators
-                            (gethash cur separators)))
+                            (f90-ts-toc-treesit--separator-node-p
+                             cur separators)))
                   (or (null last)
                       (f90-ts-toc-treesit--comments-adjacent-p cur last)))
        finally return (when last
@@ -349,8 +365,7 @@ buffer is ignored."
 
 
 ;;;-----------------------------------------------------------------------------
-;;; Entries
-
+;; Entries
 
 (defun f90-ts-toc-treesit--node-hash-fn (node)
   "Hash function for NODE using its start position."
@@ -449,11 +464,13 @@ ROOT must be the root node of the widened buffer, see
 (defun f90-ts-toc-treesit--make-entries (spec struct-node specs separators)
   "Return the list of `f90-ts-toc-entry' structs for STRUCT-NODE.
 SPECS is the list of specs of STRUCT-NODE, in reverse order, see
-`f90-ts-toc-treesit--entity-groups'.  Span and start of doc comment only depend
-on STRUCT-NODE, so they are computed once and not per entry.  Only structures,
-not non-struct kinds, can have doc comments, so those are skipped for non-struct
-kinds.  SEPARATORS is the table of `f90-ts-toc-treesit--separator-table', which
-ends the doc comments.
+`f90-ts-toc-treesit--entity-groups'.  The trimmed span, the line-bounds span and
+the start of the doc comment only depend on STRUCT-NODE, so they are computed
+once and not per entry.  The kind of an entry selects what it gets: a structure
+kind has the line-bounds span and may have a doc comment, a non-struct kind has
+the trimmed span and no doc comment, even if the same node is captured for both
+sorts of kinds.  SEPARATORS is the table of
+`f90-ts-toc-treesit--separator-table', which ends the doc comments.
 The buffer must be widened, see `f90-ts-toc-treesit--node-table'.  SPEC is the
 `f90-ts-toc-treesit-spec'."
   (let* ((structure-p (cl-notevery
@@ -463,19 +480,20 @@ The buffer must be widened, see `f90-ts-toc-treesit--node-table'.  SPEC is the
          (doc-beg   (and structure-p
                          (f90-ts-toc-treesit--doc-start
                           spec struct-node separators)))
-         (trimmed   (f90-ts-toc-treesit--node-span-trimmed struct-node))
-         (span      (if structure-p
-                        (f90-ts-toc-treesit--node-span-line-bounds struct-node)
-                      trimmed)))
+         (bounds    (and structure-p
+                         (f90-ts-toc-treesit--node-span-line-bounds
+                          struct-node)))
+         (trimmed   (f90-ts-toc-treesit--node-span-trimmed struct-node)))
     (cl-loop
      for (key name pos) in (reverse specs)
+     for non-struct-p = (f90-ts-toc--non-struct-kind-p key)
      collect (make-f90-ts-toc-entry
               :key key
               :name name
               :pos pos
-              :span span
+              :span (if non-struct-p trimmed bounds)
               :trimmed trimmed
-              :doc-beg (and (not (f90-ts-toc--non-struct-kind-p key))
+              :doc-beg (and (not non-struct-p)
                             doc-beg)))))
 
 
@@ -490,7 +508,8 @@ The buffer must be widened, see `f90-ts-toc-treesit--node-table'.  SPEC is the
 ;; helpful dividers in a toc.
 
 (defun f90-ts-toc-treesit--separator-specs (spec)
-  "Return the separator specifications of SPEC, see its `separators' slot."
+  "Return the separator specifications of SPEC.
+See its `separators' slot in `f90-ts-toc-treesit-spec'."
   (let ((specs (f90-ts-toc-treesit-spec-separators spec)))
     (if (functionp specs)
         (funcall specs)
@@ -502,10 +521,11 @@ The buffer must be widened, see `f90-ts-toc-treesit--node-table'.  SPEC is the
 The nodes are captured as @sep."
   (or (plist-get sep :query)
       (let ((types (ensure-list (or (plist-get sep :type)
-                                    (and (plist-get sep :regexp)
+                                    (and (or (plist-get sep :regexp)
+                                             (plist-get sep :block))
                                          "comment")))))
         (unless types
-          (error "Toc separator %s has no :type, :regexp or :query"
+          (error "Toc separator %s has no :type, :regexp, :block or :query"
                  (plist-get sep :name)))
         (format "[%s] @sep"
                 (mapconcat (lambda (type)
@@ -517,7 +537,7 @@ The nodes are captured as @sep."
   "Return the list of (SEP . QUERY) of the separator specifications of SPEC.
 SEP is the specification and QUERY its compiled query.  They are kept in the
 `separator-cache' of SPEC, which is stale as soon as the specifications are
-another list, see `f90-ts-toc-treesit--cache'."
+another list, see `f90-ts-toc-treesit--cache' and `f90-ts-toc-treesit-spec'."
   (let ((specs (f90-ts-toc-treesit--separator-specs spec))
         (cache (f90-ts-toc-treesit-spec-separator-cache spec)))
     (if (and cache
@@ -535,10 +555,62 @@ another list, see `f90-ts-toc-treesit--cache'."
         compiled))))
 
 
+(defun f90-ts-toc-treesit--separator-node-p (node table)
+  "Return non-nil if NODE is a separator node or part of a block in TABLE.
+TABLE is the table of `f90-ts-toc-treesit--separator-table'.  The nodes of a
+block after the first one are in the table with the value nil, so `gethash'
+alone does not tell.  Nil values do not make an entry, see
+`f90-ts-toc-treesit--node-table'."
+  (not (eq (gethash node table :absent) :absent)))
+
+
+(defun f90-ts-toc-treesit--separator-block (sep node)
+  "Return (LABEL . END) of the block of SEP which starts at NODE, or nil.
+SEP has a :block function, see `f90-ts-toc-treesit-spec'.  END is the buffer
+position of the end of the block.  The buffer must be widened.  Point and the
+match data are left alone."
+  (save-excursion
+    (save-match-data
+      (goto-char (treesit-node-start node))
+      (let ((result (funcall (plist-get sep :block) node)))
+        (and (consp result)
+             (stringp (car result))
+             (integer-or-marker-p (cdr result))
+             (>= (cdr result) (treesit-node-start node))
+             result)))))
+
+
+(defun f90-ts-toc-treesit--expand-template-groups (template groups)
+  "Return TEMPLATE with the strings in the list GROUPS filled in.
+`\\N' is replaced by the Nth element of GROUPS (N from 0 to 9), `\\&' by the
+first one, which is the whole match, and `\\\\' is a backslash, as in
+`replace-match'.  An element which is nil, or which is missing, is empty."
+  (replace-regexp-in-string
+   "\\\\\\([0-9&]\\|\\\\\\)"
+   (lambda (ref)
+     (let ((c (aref ref 1)))
+       (cond ((eq c ?\\) "\\")
+             ((eq c ?&) (or (nth 0 groups) ""))
+             (t         (or (nth (- c ?0) groups) "")))))
+   template t t))
+
+
+(defun f90-ts-toc-treesit--expand-template (template text)
+  "Return TEMPLATE with the groups of the last match in TEXT filled in.
+See `f90-ts-toc-treesit--expand-template-groups'.  The last match must be a
+`string-match' in TEXT.  A group which did not match is empty."
+  (f90-ts-toc-treesit--expand-template-groups
+   template
+   (cl-loop
+    for i from 0 to 9
+    collect (match-string-no-properties i text))))
+
+
 (defun f90-ts-toc-treesit--separator-label (sep node)
   "Return the label of NODE as a separator of the specification SEP, or nil.
 Nil means that NODE is no separator of SEP: :predicate or :regexp do not accept
-it, or no label is found."
+it, or no label is found.  A specification with :block does not use the label
+here, see `f90-ts-toc-treesit--separator-block'."
   (let ((text   (treesit-node-text node t))
         (regexp (plist-get sep :regexp))
         (pred   (plist-get sep :predicate))
@@ -548,7 +620,10 @@ it, or no label is found."
          (or (null regexp)
              (string-match regexp text))
          (pcase label
-           ((pred stringp)   label)
+           ((pred stringp)   (if regexp
+                                 (f90-ts-toc-treesit--expand-template
+                                  label text)
+                               label))
            ((pred integerp)  (match-string label text))
            ((pred functionp) (funcall label node))
            (_ (string-trim (or (and regexp (match-string 1 text))
@@ -578,29 +653,100 @@ thing on its line."
              (f90-ts-toc-treesit--comment-starts-line-p node)))))
 
 
+(defun f90-ts-toc-treesit--separator-accepts-p (sep node)
+  "Return non-nil if :predicate and :regexp of SEP accept NODE."
+  (let ((regexp (plist-get sep :regexp))
+        (pred   (plist-get sep :predicate)))
+    (and (or (null pred)
+             (funcall pred node))
+         (or (null regexp)
+             (string-match-p regexp (treesit-node-text node t))))))
+
+
+(defun f90-ts-toc-treesit--block-nodes (spec root node end &optional type)
+  "Return the comment nodes after NODE which are in the block ending at END.
+NODE is the first comment of the block, ROOT the root node of the buffer and
+SPEC the language specification, see `f90-ts-toc-treesit-spec'.  The block
+ends at the end of the line of the position END.  Comments which are not
+the first thing on their line are not part of the block.  The nodes are in
+buffer order."
+  (let ((limit (save-excursion
+                 (goto-char end)
+                 (line-end-position))))
+    (when (> limit (treesit-node-end node))
+      (cl-loop
+       for (_ . cur) in (treesit-query-capture
+                         root (format "(%s) @c" (or type "comment"))
+                         (treesit-node-end node) limit)
+       when (and (> (treesit-node-start cur) (treesit-node-start node))
+                 (<= (treesit-node-end cur) limit)
+                 (f90-ts-toc-treesit--comment-p spec cur)
+                 (f90-ts-toc-treesit--comment-starts-line-p cur))
+       collect cur))))
+
+
+(defun f90-ts-toc-treesit--separator-block-entry (spec root sep node table)
+  "Make the separator of the :block specification SEP for the comment NODE.
+Return the list of the nodes of the block after NODE, which may be empty, and
+the entry, as (NODES . ENTRY), or nil if no block starts at NODE or if it
+contains a node which is a separator already, see
+`f90-ts-toc-treesit--separator-node-p'.  ROOT is the root node of the buffer,
+TABLE the table of the separators found so far.  SPEC is the language
+specification, see `f90-ts-toc-treesit-spec'."
+  (when-let* ((block (f90-ts-toc-treesit--separator-block sep node)))
+    (let ((nodes (f90-ts-toc-treesit--block-nodes
+                  spec root node (cdr block)
+                  (let ((type (plist-get sep :type)))
+                    (and (stringp type) type)))))
+      (unless (cl-some (lambda (n)
+                         (f90-ts-toc-treesit--separator-node-p n table))
+                       nodes)
+        (let ((span (cons (car (f90-ts-toc-treesit--node-span-trimmed node))
+                          (cdr (f90-ts-toc-treesit--node-span-trimmed
+                                (or (car (last nodes)) node))))))
+          (cons nodes
+                (f90-ts-toc-separator-entry
+                 (treesit-node-start node) (car block)
+                 (plist-get sep :help) span span)))))))
+
+
 (defun f90-ts-toc-treesit--separator-table (spec root groups)
   "Return the separators of SPEC under ROOT as a hash table.
 The table maps each separator node to a list of its `f90-ts-toc-entry', which
 has one element.  GROUPS is the table of `f90-ts-toc-treesit--entity-groups'.
-The first specification which accepts a node wins.  The span of the entry is the
-trimmed span of the node, like for any non-struct kind.  The buffer must be
-widened, see `f90-ts-toc-treesit--node-table'."
+The first specification which accepts a node wins.  The span of the entry is
+the trimmed span of the node, like for any non-struct kind.  The buffer must
+be widened, see `f90-ts-toc-treesit--node-table'.
+The comments of a block (see :block in `f90-ts-toc-treesit-spec') after the
+first one are in the table as well, with the value nil, so that they are
+neither separators nor doc comments.  Test a node with
+`f90-ts-toc-treesit--separator-node-p'."
   (let ((table (make-hash-table :test 'f90-ts-toc-treesit--node-hash-test)))
     (cl-loop
      for (sep . query) in (f90-ts-toc-treesit--separators-compiled spec)
+     for block-p = (and (plist-get sep :block) t)
      do (cl-loop
          for (name . node) in (treesit-query-capture root query)
-         for label = (and (eq name 'sep)
-                          (not (gethash node table))
-                          (f90-ts-toc-treesit--separator-label sep node))
-         when (and label
+         when (and (eq name 'sep)
+                   (not (f90-ts-toc-treesit--separator-node-p node table))
                    (f90-ts-toc-treesit--separator-allowed-p sep node groups))
-         do (let ((span (f90-ts-toc-treesit--node-span-trimmed node)))
-              (puthash node
-                       (list (f90-ts-toc-separator-entry
-                              (treesit-node-start node) label
-                              (plist-get sep :help) span span))
-                       table))))
+         do (if block-p
+                (when (and (f90-ts-toc-treesit--comment-starts-line-p node)
+                           (f90-ts-toc-treesit--separator-accepts-p sep node))
+                  (when-let* ((result (f90-ts-toc-treesit--separator-block-entry
+                                       spec root sep node table)))
+                    (puthash node (list (cdr result)) table)
+                    (cl-loop
+                     for n in (car result)
+                     do (puthash n nil table))))
+              (when-let* ((label (f90-ts-toc-treesit--separator-label
+                                  sep node)))
+                (let ((span (f90-ts-toc-treesit--node-span-trimmed node)))
+                  (puthash node
+                           (list (f90-ts-toc-separator-entry
+                                  (treesit-node-start node) label
+                                  (plist-get sep :help) span span))
+                           table))))))
     table))
 
 
@@ -628,14 +774,15 @@ care of this.  Nothing here widens, apart from `f90-ts-toc-treesit--doc-start'."
                  table))
     ;; a node which is a structure is not a separator
     (maphash (lambda (node entries)
-               (unless (gethash node table)
+               (when (and entries
+                          (not (gethash node table)))
                  (puthash node entries table)))
              separators)
     table))
 
 
 ;;;-----------------------------------------------------------------------------
-;;; References
+;; References
 ;;
 ;; A reference is given by a file and a line, and the file is not necessarily
 ;; visited.  So the file is parsed in a hidden scratch buffer, which is kept
@@ -737,8 +884,7 @@ The function takes FILE and LINE."
 
 
 ;;;-----------------------------------------------------------------------------
-;;; Interface of the engine
-
+;; Interface of the engine
 
 (defun f90-ts-toc-treesit--sparse (spec root)
   "Return the sparse toc tree of SPEC under ROOT, see `f90-ts-toc--tree-build'.
@@ -784,6 +930,141 @@ the stamps to be right.  A backend gives all other slots itself."
         :tree-stamp-equal #'f90-ts-toc-treesit-stamp-equal
         :ref-skip-p       (f90-ts-toc-treesit-ref-skip-p spec)
         :with-ref-session #'f90-ts-toc-treesit-with-ref-session))
+
+
+;;;-----------------------------------------------------------------------------
+;; separators made of comments, set by the user
+
+(defun f90-ts-toc-treesit--valid-regexp-p (regexp)
+  "Return non-nil if REGEXP is a string which is a valid regexp."
+  (and (stringp regexp)
+       (condition-case nil
+           (progn (string-match-p regexp "") t)
+         (invalid-regexp nil))))
+
+
+(defun f90-ts-toc-treesit--explicit-groups (regexp)
+  "Return the numbers of the explicitly numbered groups of REGEXP.
+These are the N of the groups `\\(?N:...\\)' with N from 1 to 9, in the order
+of REGEXP and without duplicates.  A group without a number, a shy group and
+an escaped backslash before the parenthesis are no such group."
+  (let ((i 0)
+        (n (length regexp))
+        numbers)
+    (while (< i n)
+      (if (not (eq (aref regexp i) ?\\))
+          (setq i (1+ i))
+        (when (and (string-match "(\\?\\([0-9]+\\):" regexp (1+ i))
+                   (= (match-beginning 0) (1+ i)))
+          (let ((number (string-to-number (match-string 1 regexp))))
+            (when (<= 1 number 9)
+              (cl-pushnew number numbers))))
+        ;; skip the escaped char
+        (setq i (+ i 2))))
+    (nreverse numbers)))
+
+
+(defun f90-ts-toc-treesit--block-regexp-function (regexps template comment-type)
+  "Return the block function for the comment lines which match REGEXPS.
+The function is for `:block' of a separator specification, see
+`f90-ts-toc-treesit-spec'.  The first comment must match the first of REGEXPS,
+the next comment the second one and so on.
+
+COMMENT-TYPE is the node type of a comment.  TEMPLATE is the label, a string,
+see `f90-ts-toc-treesit-user-separator-spec'.  Its \\N are the explicitly
+numbered groups of REGEXPS, see `f90-ts-toc-treesit--explicit-groups', and its
+\\& is the whole match of the first REGEXP.  There is no default template.
+Without \\N or \\& in it the label is the same for all headings."
+  (let* ((numbers  (mapcar #'f90-ts-toc-treesit--explicit-groups regexps))
+         (count    (length regexps)))
+    (lambda (node)
+      (let ((nodes (cl-loop
+                    for i below count
+                    for cur = node then (treesit-node-next-sibling cur)
+                    while cur collect cur)))
+        (when (and (= (length nodes) count)
+                   (cl-every (lambda (cur)
+                               (equal (treesit-node-type cur) comment-type))
+                             nodes))
+          (let ((groups  (make-list 10 nil))
+                (first-p t)
+                (ok      t))
+            (cl-loop
+             for cur in nodes
+             for regexp in regexps
+             for numbers-of-line in numbers
+             while ok
+             do (let ((text (treesit-node-text cur t)))
+                  (if (not (string-match regexp text))
+                      (setq ok nil)
+                    (when first-p
+                      (setcar groups (match-string-no-properties 0 text))
+                      (setq first-p nil))
+                    (dolist (number numbers-of-line)
+                      (let ((string (match-string-no-properties number text)))
+                        (when string
+                          (setcar (nthcdr number groups) string)))))))
+            (when ok
+              (cons (f90-ts-toc-treesit--expand-template-groups
+                     template groups)
+                    (treesit-node-end (car (last nodes)))))))))))
+
+
+(defun f90-ts-toc-treesit-user-separator-spec (element comment-type)
+  "Return the separator specification for ELEMENT of a user option, or nil.
+The specification is for `f90-ts-toc-treesit-spec'.  Its separators are comments
+which are the first thing on their line.  The string COMMENT-TYPE is the name
+of the node type of a comment in the grammar.  ELEMENT is a list.  If it is
+not valid, a warning is displayed and nil is returned.  It is one of
+
+  (comment-single-regexp REGEXP LABEL)
+      A comment whose text matches REGEXP.  LABEL is a template for the text
+      shown: \\N is group N of the match, \\& the whole match and \\\\ a
+      backslash, as for `replace-match'.  LABEL must be a string.  There is no
+      default, the whole match is only part of the label if \\& is written.
+  (comment-block-regexp REGEXPS LABEL)
+      Consecutive comments, the first matches the first of REGEXPS, the second
+      the second one and so on.  Only groups with an explicit number
+      \\(?N:...\\), N from 1 to 9, are used, \\N in LABEL is the text of group
+      N of any line, the last one counts.  \\& is the whole match of the first
+      REGEXP.  LABEL must be a string, and there is no default, as above.
+  (custom-block FUNCTION)
+      FUNCTION is the `:block' function of the specification, see
+      `f90-ts-toc-treesit-spec'.
+
+Invalid regexps, a LABEL which is no string, and elements of any other form,
+are not valid.  The warning is in the group `f90-ts-toc', so users who set the
+option without Customize, where the type is checked, are told about it."
+  (or (f90-ts-toc-treesit--user-separator-spec-1 element comment-type)
+      (progn
+        (display-warning
+         'f90-ts-toc
+         (format-message "Invalid separator element ignored: %S" element)
+         :warning)
+        nil)))
+
+
+(defun f90-ts-toc-treesit--user-separator-spec-1 (element comment-type)
+  "Return the separator specification of ELEMENT, or nil if it is not valid.
+See `f90-ts-toc-treesit-user-separator-spec', ELEMENT and COMMENT-TYPE are the
+same."
+  (pcase element
+    (`(comment-single-regexp
+       ,(and regexp (pred f90-ts-toc-treesit--valid-regexp-p))
+       ,(and template (pred stringp)))
+     (list :name "comment-single-regexp" :regexp regexp :own-line t
+           :type comment-type :label template))
+    (`(comment-block-regexp
+       ,(and regexps
+             (pred consp)
+             (pred proper-list-p)
+             (guard (cl-every #'f90-ts-toc-treesit--valid-regexp-p regexps)))
+       ,(and template (pred stringp)))
+     (list :name "comment-block-regexp" :own-line t :type comment-type
+           :block (f90-ts-toc-treesit--block-regexp-function
+                   regexps template comment-type)))
+    (`(custom-block ,(and fn (pred functionp)))
+     (list :name "custom-block" :block fn :own-line t :type comment-type))))
 
 
 (provide 'f90-ts-toc-treesit)

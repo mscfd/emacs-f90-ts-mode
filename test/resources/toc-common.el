@@ -27,6 +27,7 @@
 (require 'f90-ts-mode)
 (require 'f90-ts-mode-test)
 (require 'f90-ts-toc)
+(require 'f90-ts-toc-fortran)
 
 
 ;;;-----------------------------------------------------------------------------
@@ -453,6 +454,107 @@ TEXT is parsed in a temporary `f90-ts-mode' buffer, the tree is the one of
       (insert text)
       (f90-ts-mode)
       (f90-ts-toc--tree-build))))
+
+
+;;;-----------------------------------------------------------------------------
+;; separators made of comments, set by the user
+
+(defconst f90-ts-mode-test--toc-separator-text
+  "module m
+  integer :: a
+  !===== alpha =====
+  integer :: b
+  ! ----------
+  !
+  ! some_name
+  !
+  ! ----------
+  integer :: c
+contains
+  ! doc of s
+  ! ----------
+  !
+  ! other_name
+  !
+  ! ----------
+  ! doc2 of s
+  subroutine s()
+  end subroutine
+end module
+"
+  "Source text with separators made of comments, for `f90-ts-toc-fortran-separators'.
+Line 3 is a one line heading, the lines 5 to 9 and 13 to 17 are headings of five
+lines, see `f90-ts-mode-test--toc-section-heading'.  The comment of line 12 is
+above a heading, the one of line 18 is below, and the heading ends the doc
+comments of the subroutine s.  The toc is shown by
+`f90-ts-mode-test--toc-separator-lines' with the option
+`f90-ts-mode-test--toc-separators'.")
+
+
+(defun f90-ts-mode-test--toc-section-heading (node)
+  "Block function for a heading of five comment lines starting with NODE.
+The first and the last line are a rule of dashes, the second and the fourth
+one are empty and the third one holds a name.  Return nil if there is no
+such heading, else (LABEL . END) with the label `section: NAME' and
+the end of the last comment."
+  (let ((nodes (cl-loop for i below 5
+                        for n = node then (treesit-node-next-sibling n)
+                        while n collect n))
+        (rule  "^!\\s-*-----+\\s-*$")
+        (blank "^!\\s-*$")
+        (name  "^!\\s-*\\([[:alnum:]_]+\\)\\s-*$"))
+    (when (and (= (length nodes) 5)
+               (cl-every (lambda (n)
+                           (equal (treesit-node-type n) "comment"))
+                         nodes))
+      (let ((text (mapcar #'treesit-node-text nodes)))
+        (when (and (string-match-p rule (nth 0 text))
+                   (string-match-p blank (nth 1 text))
+                   (string-match name (nth 2 text))
+                   (string-match-p blank (nth 3 text))
+                   (string-match-p rule (nth 4 text)))
+          (cons (concat "section: " (match-string 1 (nth 2 text)))
+                (treesit-node-end (nth 4 nodes))))))))
+
+
+(defconst f90-ts-mode-test--toc-separators
+  '((comment-single-regexp "!=+ +\\([[:alnum:]_]+\\) +=*" "+++ \\1 +++")
+    (custom-block f90-ts-mode-test--toc-section-heading))
+  "Value of `f90-ts-toc-fortran-separators' for the tests of user separators.")
+
+
+(defconst f90-ts-mode-test--toc-separators-regexps
+  '((comment-single-regexp "!=+ +\\([[:alnum:]_]+\\) +=*" "+++ \\1 +++")
+    (comment-block-regexp ("!\\s-*-----+\\s-*$"
+                           "!\\s-*$"
+                           "!\\s-*\\(?1:[[:alnum:]_]+\\)\\s-*$"
+                           "!\\s-*$"
+                           "!\\s-*-----+\\s-*$")
+                          "section: \\1"))
+  "Like `f90-ts-mode-test--toc-separators', with regexps instead of a function.")
+
+
+(defconst f90-ts-mode-test--toc-separator-lines
+  '("mod: m"
+    "  var: a"
+    "  +++ alpha +++"
+    "  var: b"
+    "  section: some_name"
+    "  var: c"
+    "  ---contains---"
+    "  section: other_name"
+    "  subr: s")
+  "Toc lines of `f90-ts-mode-test--toc-separator-text' with all entries expanded.
+The separators are those of `f90-ts-mode-test--toc-separators'.")
+
+
+(defmacro f90-ts-mode-test--toc-with-separators (option &rest body)
+  "Run BODY with `f90-ts-toc-fortran-separators' bound to the value of OPTION.
+This must be outside of the macros which open the panel, because the toc is
+built from the option when it is opened."
+  (declare (indent 1))
+  `(let ((f90-ts-toc-fortran-separators ,option))
+     ,@body))
 
 
 (provide 'toc-common)

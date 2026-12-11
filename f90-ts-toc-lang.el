@@ -214,7 +214,9 @@ TRIMMED is the trimmed span (BEG . END) of the structure, from its first to
 its last non-blank character, which the mark operations use.  An entry without
 TRIMMED, for example one made by hand, is treated as if TRIMMED were SPAN.
 DOC-BEG is the start of the doc comments before the structure, or nil.  Only
-structures have DOC-BEG, not the non-struct kinds.
+structures have DOC-BEG, not the non-struct kinds.  The engine fills it.  Thus,
+a backend which does not set it has no doc comments, and the toc then treats
+comments before a structure like any other text outside its span.
 LABEL is the text of a separator as shown in the toc buffer, and HELP its
 tooltip, nil for LABEL.  Both are nil for the entries of all other kinds, whose
 text is made of their kind and name.  See `f90-ts-toc-separator-entry'."
