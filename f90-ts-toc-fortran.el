@@ -153,16 +153,17 @@ evaluating it again.  This keeps the result `eq' as long as nothing changed."
      :struct-p nil
      :group-p t
      :label "variables"
+     :collapsed t
      :hide-expanded t))
   "Kind table of the Fortran backend, see `f90-ts-toc-lang'.
 Interface blocks without a generic name are listed too (abstract interfaces).
 Consecutive variable declarations are gathered below a group entry.  The
-interface blocks, derived types, subroutines, functions and module procedures
-are collapsed initially, programs, modules and submodules are expanded.  The
-variable group is expanded, as it is only visible while its host is expanded:
-expanding a host shows its variables, which, being :hide-expanded, take the
-place of the group entry.  The type-bound procedures, generic bindings and
-finalizers of a derived type are not grouped and are shown as well.")
+interface blocks, derived types, subroutines, functions, module procedures and
+the variable groups are collapsed initially, programs, modules and submodules
+are expanded.  A collapsed variable group shows as \"variables +N\".  Expanding
+it shows its variables, which, being :hide-expanded, take the place of the group
+entry.  The type-bound procedures, generic bindings and finalizers of a derived
+type are not grouped and are shown as well.")
 
 ;;;-----------------------------------------------------------------------------
 ;;Customizing the labels of the kinds

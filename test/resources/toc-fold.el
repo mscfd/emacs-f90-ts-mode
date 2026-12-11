@@ -57,32 +57,31 @@ end module
 "
   "Source text for the fold tests.
 The module has two variable groups, a generic interface and a subroutine with
-a group and an unnamed interface block.  Initially the interface blocks and the
-subroutine are collapsed and the groups are expanded, so the toc shows
+a group and an unnamed interface block.  Initially the interface blocks, the
+subroutine and the groups are collapsed, so the toc shows
 `f90-ts-mode-test--toc-fold-initial-lines'.")
 
 
 (defun f90-ts-mode-test--toc-fold-initial-lines ()
   "Return the toc lines of `f90-ts-mode-test--toc-fold-text' initially.
-The interface blocks and the subroutine are collapsed and show the number of
-their children.  The groups are expanded: they have no line, their variables
-are listed at the depth of the group.  Lines 2 and 3 are the variables a and b
-of the first group, 4 is the generic interface, 5 the variable c of the second
-group, 6 the separator and 7 the subroutine."
+The interface blocks, the subroutine and the groups are collapsed and show the
+number of their children.  Line 2 is the group of the variables a and b, 3 the
+generic interface, 4 the group of the variable c, 5 the separator and 6 the
+subroutine."
   '("mod: m"
-    "  var: a"
-    "  var: b"
+    "  vars +2"
     "  ifc: gen +1"
-    "  var: c"
+    "  vars +1"
     "  ---contains---"
     "  subr: p +2"))
 
 
-(defun f90-ts-mode-test--toc-fold-group-collapsed-lines ()
-  "Return the initial toc lines with the first group of the module collapsed.
-The group of a and b is shown as a line with the number of its variables."
-  (append '("mod: m" "  vars +2")
-          (nthcdr 3 (f90-ts-mode-test--toc-fold-initial-lines))))
+(defun f90-ts-mode-test--toc-fold-group-expanded-lines ()
+  "Return the initial toc lines with the first group of the module expanded.
+The group of a and b has no line then, its variables a and b are listed at the
+depth of the group."
+  (append '("mod: m" "  var: a" "  var: b")
+          (nthcdr 2 (f90-ts-mode-test--toc-fold-initial-lines))))
 
 
 (defmacro f90-ts-mode-test--toc-fold-with-real (var &rest body)
@@ -154,19 +153,20 @@ The default is `f90-ts-toc-buffer-toggle-fold'.  The toc window is selected."
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--fold-group-collapse ()
-  "A group is expanded initially: it has no line, its variables are at its depth.
-Folding a variable collapses the group, folding the group expands it again."
+  "A group is collapsed initially: it has a line with the number of its variables.
+Folding the group expands it, its variables are at its depth.  Folding a
+variable collapses the group again."
   (f90-ts-mode-test--toc-fold-with-real src
-    (f90-ts-mode-test--toc-fold-at 2)    ; toggle at "var: a"
+    (f90-ts-mode-test--toc-fold-at 2)    ; toggle at "vars +2"
     (should (equal (f90-ts-mode-test--toc-lines)
-                   (f90-ts-mode-test--toc-fold-group-collapsed-lines)))
-    ;; point is on the line of the group
-    (should (equal (f90-ts-mode-test--toc-current-line) "vars +2"))
-    (f90-ts-mode-test--toc-fold-at 2)     ; toggle at "vars +2"
+                   (f90-ts-mode-test--toc-fold-group-expanded-lines)))
+    ;; point is on the first variable, the line of the group is gone
+    (should (equal (f90-ts-mode-test--toc-current-line) "var: a"))
+    (f90-ts-mode-test--toc-fold-at 2)     ; toggle at "var: a"
     (should (equal (f90-ts-mode-test--toc-lines)
                    (f90-ts-mode-test--toc-fold-initial-lines)))
-    ;; point is on the first variable, the line of the group is gone
-    (should (equal (f90-ts-mode-test--toc-current-line) "var: a"))))
+    ;; point is on the line of the group
+    (should (equal (f90-ts-mode-test--toc-current-line) "vars +2"))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--fold-var-collapses-group ()
@@ -176,15 +176,16 @@ Folding a variable collapses the group, folding the group expands it again."
      ;; "var: a", "var: b"
      for line in '(2 3)
      do (progn
-          (f90-ts-mode-test--toc-fold-at line)
-          (should (equal (f90-ts-mode-test--toc-lines)
-                         (f90-ts-mode-test--toc-fold-group-collapsed-lines)))
-          ;; point is on the line of the group
-          (should (equal (f90-ts-mode-test--toc-current-line) "vars +2"))
-          ;; expand again
+          ;; expand the group
           (f90-ts-mode-test--toc-fold-at 2)
           (should (equal (f90-ts-mode-test--toc-lines)
-                         (f90-ts-mode-test--toc-fold-initial-lines)))))))
+                         (f90-ts-mode-test--toc-fold-group-expanded-lines)))
+          ;; fold a variable
+          (f90-ts-mode-test--toc-fold-at line)
+          (should (equal (f90-ts-mode-test--toc-lines)
+                         (f90-ts-mode-test--toc-fold-initial-lines)))
+          ;; point is on the line of the group
+          (should (equal (f90-ts-mode-test--toc-current-line) "vars +2"))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--fold-hidden-line ()
@@ -195,21 +196,22 @@ Folding a variable collapses the group, folding the group expands it again."
            (var   (car (f90-ts-toc-buffer-node-children group)))
            (ifc   (nth 1 (f90-ts-mode-test--toc-fold-children mod))))
       (with-current-buffer f90-ts-toc--buffer-name
-        ;; the group is expanded initially: no line, but its variables
-        (should (f90-ts-toc--line-hidden-p group))
-        (should-not (memq group (f90-ts-toc--flatten-nodes (list mod))))
-        (should (memq var (f90-ts-toc--flatten-nodes (list mod))))
+        ;; the group is collapsed initially: it has a line, its variables
+        ;; have none
+        (should-not (f90-ts-toc--line-hidden-p group))
+        (should (memq group (f90-ts-toc--flatten-nodes (list mod))))
+        (should-not (memq var (f90-ts-toc--flatten-nodes (list mod))))
         ;; other kinds always have a line, also expanded; the generic
-        ;; interface is on line 4
-        (f90-ts-mode-test--toc-fold-at 4)
+        ;; interface is on line 3
+        (f90-ts-mode-test--toc-fold-at 3)
         (should (f90-ts-toc--expanded-p ifc))
         (should-not (f90-ts-toc--line-hidden-p ifc))
         (should-not (f90-ts-toc--line-hidden-p mod))
-        ;; a collapsed group has a line, and its variables have none
+        ;; an expanded group has no line, but its variables
         (f90-ts-mode-test--toc-fold-at 2)
-        (should-not (f90-ts-toc--line-hidden-p group))
-        (should (memq group (f90-ts-toc--flatten-nodes (list mod))))
-        (should-not (memq var (f90-ts-toc--flatten-nodes (list mod))))))))
+        (should (f90-ts-toc--line-hidden-p group))
+        (should-not (memq group (f90-ts-toc--flatten-nodes (list mod))))
+        (should (memq var (f90-ts-toc--flatten-nodes (list mod))))))))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -218,13 +220,13 @@ Folding a variable collapses the group, folding the group expands it again."
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--fold-interface ()
   "An interface block keeps its line, collapsed or expanded."
   (f90-ts-mode-test--toc-fold-with-real src
-    (f90-ts-mode-test--toc-fold-at 4)    ; "ifc: gen +1"
+    (f90-ts-mode-test--toc-fold-at 3)    ; "ifc: gen +1"
     (should (equal (f90-ts-mode-test--toc-lines)
-                   (append (seq-take (f90-ts-mode-test--toc-fold-initial-lines) 3)
+                   (append (seq-take (f90-ts-mode-test--toc-fold-initial-lines) 2)
                            '("  ifc: gen" "    proc: sub1")
-                           (nthcdr 4 (f90-ts-mode-test--toc-fold-initial-lines)))))
+                           (nthcdr 3 (f90-ts-mode-test--toc-fold-initial-lines)))))
     (should (equal (f90-ts-mode-test--toc-current-line) "ifc: gen"))
-    (f90-ts-mode-test--toc-fold-at 4)
+    (f90-ts-mode-test--toc-fold-at 3)
     (should (equal (f90-ts-mode-test--toc-lines)
                    (f90-ts-mode-test--toc-fold-initial-lines)))))
 
@@ -233,20 +235,20 @@ Folding a variable collapses the group, folding the group expands it again."
   "An entry without children is not folded, nor is the entry which holds it."
   (f90-ts-mode-test--toc-fold-with-real src
     ;; the separator of the module
-    (f90-ts-mode-test--toc-fold-at 6 #'ignore)
+    (f90-ts-mode-test--toc-fold-at 5 #'ignore)
     (should-error (f90-ts-toc-buffer-toggle-fold) :type 'user-error)
     (should (equal (f90-ts-mode-test--toc-lines)
                    (f90-ts-mode-test--toc-fold-initial-lines)))
     ;; the procedure statement of the generic interface
-    (f90-ts-mode-test--toc-fold-at 4)
+    (f90-ts-mode-test--toc-fold-at 3)
     (let ((lines (f90-ts-mode-test--toc-lines)))
-      (f90-ts-mode-test--toc-fold-at 5 #'ignore) ; "proc: sub1"
+      (f90-ts-mode-test--toc-fold-at 4 #'ignore) ; "proc: sub1"
       (should-error (f90-ts-toc-buffer-toggle-fold) :type 'user-error)
       (should (equal (f90-ts-mode-test--toc-lines) lines)))
     ;; the subroutine in the interface block of p, the block stays expanded
-    (f90-ts-mode-test--toc-fold-at 4)    ; collapse "ifc: gen" again
-    (f90-ts-mode-test--toc-fold-at 7)    ; expand "subr: p"
-    (f90-ts-mode-test--toc-fold-at 9)    ; expand the unnamed interface
+    (f90-ts-mode-test--toc-fold-at 3)    ; collapse "ifc: gen" again
+    (f90-ts-mode-test--toc-fold-at 6)    ; expand "subr: p"
+    (f90-ts-mode-test--toc-fold-at 8)    ; expand the unnamed interface
     (let ((lines (f90-ts-mode-test--toc-lines)))
       (should (equal (car (last lines)) "      subr: f"))
       (f90-ts-mode-test--toc-fold-at (length lines) #'ignore)
@@ -298,7 +300,7 @@ Folding a variable collapses the group, folding the group expands it again."
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--fold-reset ()
   "Resetting the folds restores the initial state and releases the records."
   (f90-ts-mode-test--toc-fold-with-real src
-    (f90-ts-mode-test--toc-fold-at 2)    ; collapse the first group
+    (f90-ts-mode-test--toc-fold-at 2)    ; expand the first group
     (f90-ts-mode-test--toc-fold-at 1 #'f90-ts-toc-buffer-expand-subtree)
     (should (f90-ts-mode-test--toc-fold-records src))
     (f90-ts-mode-test--toc-fold-at 1 #'f90-ts-toc-buffer-reset-folds)
@@ -310,9 +312,9 @@ Folding a variable collapses the group, folding the group expands it again."
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--fold-default-state-no-record ()
   "Folding an entry back to its initial state drops its record."
   (f90-ts-mode-test--toc-fold-with-real src
-    (f90-ts-mode-test--toc-fold-at 2)    ; "var: a": collapse the group
+    (f90-ts-mode-test--toc-fold-at 2)    ; "vars +2": expand the group
     (should (= 1 (length (f90-ts-mode-test--toc-fold-records src))))
-    (f90-ts-mode-test--toc-fold-at 2)    ; "vars +2": expand again
+    (f90-ts-mode-test--toc-fold-at 2)    ; "var: a": collapse again
     (should-not (f90-ts-mode-test--toc-fold-records src))))
 
 
@@ -322,8 +324,8 @@ Folding a variable collapses the group, folding the group expands it again."
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--fold-survives-refresh ()
   "The folds stay after a refresh, also if the text moved."
   (f90-ts-mode-test--toc-fold-with-real src
-    (f90-ts-mode-test--toc-fold-at 4)    ; expand "ifc: gen"
-    (f90-ts-mode-test--toc-fold-at 2)    ; collapse the group of a and b
+    (f90-ts-mode-test--toc-fold-at 3)    ; expand "ifc: gen"
+    (f90-ts-mode-test--toc-fold-at 2)    ; expand the group of a and b
     (let ((lines (f90-ts-mode-test--toc-lines)))
       (with-current-buffer f90-ts-toc--buffer-name
         (f90-ts-toc-buffer-refresh))
@@ -357,14 +359,14 @@ the record of an earlier one would be used by the group which follows it."
     (let ((f90-ts-toc-fold-keep-time 300)
           (lines nil)
           (pos nil))
-      (f90-ts-mode-test--toc-fold-at 5)         ; collapse the group of c
+      (f90-ts-mode-test--toc-fold-at 4)         ; expand the group of c
       (setq lines (f90-ts-mode-test--toc-lines))
-      (should (member "  vars +1" lines))
+      (should (member "  var: c" lines))
       ;; the declaration of c is commented out: no second group any more
       (setq pos (f90-ts-mode-test--toc-fold-comment-out src "integer :: c"))
       (with-current-buffer f90-ts-toc--buffer-name
         (f90-ts-toc-buffer-refresh))
-      (should-not (member "  vars +1" (f90-ts-mode-test--toc-lines)))
+      (should-not (member "  var: c" (f90-ts-mode-test--toc-lines)))
       (should (= 1 (length (f90-ts-mode-test--toc-fold-records src))))
       ;; it comes back within the grace period
       (with-current-buffer src
@@ -399,14 +401,14 @@ filter is active, and the state is the same with and without the filter."
     ;; not shown
     (f90-ts-mode-test--toc-fold-at 2)    ; "subr: p +2"
     (should (equal (f90-ts-mode-test--toc-lines)
-                   '("mod: m" "  subr: p" "    var: x")))
+                   '("mod: m" "  subr: p" "    vars +1")))
     ;; the state stays when the filter is cleared
     (f90-ts-toc--set-filter "")
     (should (equal (f90-ts-mode-test--toc-lines)
                    (append (butlast (f90-ts-mode-test--toc-fold-initial-lines))
-                           '("  subr: p" "    var: x" "    ifc: interface +1"))))
+                           '("  subr: p" "    vars +1" "    ifc: interface +1"))))
     ;; and a fold made without the filter is in effect with it
-    (f90-ts-mode-test--toc-fold-at 7)    ; collapse "subr: p"
+    (f90-ts-mode-test--toc-fold-at 6)    ; collapse "subr: p"
     (should (equal (f90-ts-mode-test--toc-lines)
                    (f90-ts-mode-test--toc-fold-initial-lines)))
     (f90-ts-toc--set-filter "x")
@@ -434,23 +436,23 @@ the match.  Expanding it shows the match.  The separator does not match, it is h
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--fold-filter-group ()
-  "The group of the matching variable can be collapsed while the filter is on.
-The variables of an expanded group are shown at the depth of the group.  The
-collapsed group has a line, which stands for the match and counts all its
-variables, not only the matching ones."
+  "The group of the matching variable can be expanded while the filter is on.
+The collapsed group has a line, which stands for the match and counts all its
+variables, not only the matching ones.  The variables of an expanded group are
+shown at the depth of the group."
   (f90-ts-mode-test--toc-fold-with-real src
     ;; a regexp, since the name sub1 contains a b as well
     (f90-ts-toc--set-filter-is-regexp t)
     (f90-ts-toc--set-filter "^b$")
     (should (equal (f90-ts-mode-test--toc-lines)
+                   '("mod: m" "  vars +2")))
+    (f90-ts-mode-test--toc-fold-at 2)    ; "vars +2": expand the group
+    (should (equal (f90-ts-mode-test--toc-lines)
                    '("mod: m" "  var: b")))
-    (f90-ts-mode-test--toc-fold-at 2)    ; "var: b": collapse the group
+    (f90-ts-mode-test--toc-fold-at 2)    ; "var: b": collapse it again
     (should (equal (f90-ts-mode-test--toc-lines)
                    '("mod: m" "  vars +2")))
-    (should (equal (f90-ts-mode-test--toc-current-line) "vars +2"))
-    (f90-ts-mode-test--toc-fold-at 2)    ; "vars +2": expand it again
-    (should (equal (f90-ts-mode-test--toc-lines)
-                   '("mod: m" "  var: b")))))
+    (should (equal (f90-ts-mode-test--toc-current-line) "vars +2"))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--fold-filter-dim ()
@@ -466,28 +468,28 @@ folds can be toggled, which shows or hides the matches below them."
     (should (equal (f90-ts-mode-test--toc-lines)
                    (f90-ts-mode-test--toc-fold-initial-lines)))
     (should (equal (f90-ts-mode-test--toc-filter-dimmed-lines)
-                   '("var: a" "var: b" "ifc: gen +1" "var: c" "---contains---")))
+                   '("vars +2" "ifc: gen +1" "vars +1" "---contains---")))
     ;; expanding p shows the match, the interface without a match is dimmed
-    (f90-ts-mode-test--toc-fold-at 7)    ; "subr: p +2"
+    (f90-ts-mode-test--toc-fold-at 6)    ; "subr: p +2"
     (should (equal (f90-ts-mode-test--toc-lines)
                    (append (butlast (f90-ts-mode-test--toc-fold-initial-lines))
-                           '("  subr: p" "    var: x" "    ifc: interface +1"))))
+                           '("  subr: p" "    vars +1" "    ifc: interface +1"))))
     (should (equal (f90-ts-mode-test--toc-filter-dimmed-lines)
-                   '("var: a" "var: b" "ifc: gen +1" "var: c" "---contains---"
+                   '("vars +2" "ifc: gen +1" "vars +1" "---contains---"
                      "ifc: interface +1")))
     ;; the generic interface is collapsed, the match is shown through it, and
     ;; expanding it shows the match itself
     (f90-ts-toc--set-filter "sub1")
     (should (equal (f90-ts-mode-test--toc-filter-dimmed-lines)
-                   '("var: a" "var: b" "var: c" "---contains---" "subr: p" "var: x"
+                   '("vars +2" "vars +1" "---contains---" "subr: p" "vars +1"
                      "ifc: interface +1")))
-    (f90-ts-mode-test--toc-fold-at 4)    ; "ifc: gen +1"
+    (f90-ts-mode-test--toc-fold-at 3)    ; "ifc: gen +1"
     (should (equal (f90-ts-mode-test--toc-lines)
-                   '("mod: m" "  var: a" "  var: b" "  ifc: gen" "    proc: sub1"
-                     "  var: c" "  ---contains---" "  subr: p" "    var: x"
+                   '("mod: m" "  vars +2" "  ifc: gen" "    proc: sub1"
+                     "  vars +1" "  ---contains---" "  subr: p" "    vars +1"
                      "    ifc: interface +1")))
     (should (equal (f90-ts-mode-test--toc-filter-dimmed-lines)
-                   '("var: a" "var: b" "var: c" "---contains---" "subr: p" "var: x"
+                   '("vars +2" "vars +1" "---contains---" "subr: p" "vars +1"
                      "ifc: interface +1")))
     ;; nothing matches: everything is dimmed
     (f90-ts-toc--set-filter "zzz")
@@ -518,25 +520,26 @@ folds can be toggled, which shows or hides the matches below them."
 type-bound statements."
   (let ((f90-ts-mode-test--toc-expand-all nil))
     (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-bound-text
-      (let ((collapsed '("mod: m"
-                         "  type: t +10"))
-            (expanded '("mod: m"
-                        "  type: t"
-                        "    var: i" "    var: j"
-                        "    ---contains---"
-                        "    proc: d" "    proc: p" "    proc: q" "    proc: r"
-                        "    gen: g" "    gen: operator(+)"
-                        "    fin: f1" "    fin: f2")))
+      (let* ((collapsed '("mod: m"
+                          "  type: t +10"))
+             (expanded '("mod: m"
+                         "  type: t"
+                         "    vars +2"
+                         "    ---contains---"
+                         "    proc: d" "    proc: p" "    proc: q" "    proc: r"
+                         "    gen: g" "    gen: operator(+)"
+                         "    fin: f1" "    fin: f2"))
+             (group-expanded (append '("mod: m" "  type: t"
+                                       "    var: i" "    var: j")
+                                     (nthcdr 3 expanded))))
         (should (equal (f90-ts-mode-test--toc-lines) collapsed))
-        ;; the type is expanded, its variables are expanded as well
+        ;; the type is expanded, its group of variables is collapsed
         (f90-ts-mode-test--toc-fold-at 2)       ; "type: t +10"
         (should (equal (f90-ts-mode-test--toc-lines) expanded))
-        ;; the group of the variables can be collapsed, the others stay
-        (f90-ts-mode-test--toc-fold-at 3)       ; "var: i"
-        (should (equal (f90-ts-mode-test--toc-lines)
-                       (append '("mod: m" "  type: t" "    vars +2")
-                               (nthcdr 4 expanded))))
+        ;; the group of the variables can be expanded, the others stay
         (f90-ts-mode-test--toc-fold-at 3)       ; "vars +2"
+        (should (equal (f90-ts-mode-test--toc-lines) group-expanded))
+        (f90-ts-mode-test--toc-fold-at 3)       ; "var: i"
         (should (equal (f90-ts-mode-test--toc-lines) expanded))
         ;; the type itself is folded as a whole
         (f90-ts-mode-test--toc-fold-at 2)       ; "type: t"
@@ -548,11 +551,11 @@ type-bound statements."
   (let ((f90-ts-mode-test--toc-expand-all nil))
     (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-bound-text
       ;; the type is collapsed initially
-      (f90-ts-mode-test--toc-fold-at 2)         ; "type: t +9"
+      (f90-ts-mode-test--toc-fold-at 2)         ; "type: t +10"
       (let ((lines (f90-ts-mode-test--toc-lines)))
         (cl-loop
          ;; "proc: d" "gen: g" "fin: f1"
-         for line in '(6 10 12)
+         for line in '(5 9 11)
          do (progn
               (f90-ts-mode-test--toc-fold-at line #'ignore)
               (should-error (f90-ts-toc-buffer-toggle-fold) :type 'user-error)
