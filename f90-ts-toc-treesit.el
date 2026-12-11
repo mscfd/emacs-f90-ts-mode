@@ -152,9 +152,8 @@ or a comment which is a heading.  The properties are
   :regexp     regexp which, if given, the text of the node must match.
   :predicate  function with the node as argument, which must return non-nil.
               It is called before :regexp is tried.
-  :label      text shown in the toc buffer. It is a string, an integer for a
-              group of :regexp or a function (mapping the matched node to a
-              string).
+  :label      text shown in the toc buffer. It is a string or a function
+              (mapping the matched node to a string).
               When :regexp is given, a string is used as a template. The \\N is
               group N of the match, \\& refers to the whole match and \\\\ a
               backslash, as for `replace-match'.
@@ -640,26 +639,22 @@ See `f90-ts-toc-treesit--expand-template-groups'.  The last match must be a
 
 (defun f90-ts-toc-treesit--separator-label (sep node)
   "Return the label of NODE as a separator of the specification SEP, or nil.
-Nil means that NODE is no separator of SEP: :predicate or :regexp do not accept
-it, or no label is found.  A specification with :block does not use the label
-here, see `f90-ts-toc-treesit--separator-block'."
+NODE must be accepted by `f90-ts-toc-treesit--separator-accepts-p' already.
+Nil means that no label is found.  A specification with :block does not use the
+label here, see `f90-ts-toc-treesit--separator-block'.  The groups of :regexp
+are matched here, as the label needs the match data."
   (let ((text   (treesit-node-text node t))
         (regexp (plist-get sep :regexp))
-        (pred   (plist-get sep :predicate))
         (label  (plist-get sep :label)))
-    (and (or (null pred)
-             (funcall pred node))
-         (or (null regexp)
-             (string-match regexp text))
-         (pcase label
-           ((pred stringp)   (if regexp
-                                 (f90-ts-toc-treesit--expand-template
-                                  label text)
-                               label))
-           ((pred integerp)  (match-string label text))
-           ((pred functionp) (funcall label node))
-           (_ (string-trim (or (and regexp (match-string 1 text))
-                               text)))))))
+    (when regexp
+      (string-match regexp text))
+    (pcase label
+      ((pred stringp)   (if regexp
+                            (f90-ts-toc-treesit--expand-template label text)
+                          label))
+      ((pred functionp) (funcall label node))
+      (_ (string-trim (or (and regexp (match-string 1 text))
+                          text))))))
 
 
 (defun f90-ts-toc-treesit--separator-allowed-p (sep node groups)
@@ -686,7 +681,8 @@ thing on its line."
 
 
 (defun f90-ts-toc-treesit--separator-accepts-p (sep node)
-  "Return non-nil if :predicate and :regexp of SEP accept NODE."
+  "Return non-nil if :predicate and :regexp of SEP accept NODE.
+The match data are left alone."
   (let ((regexp (plist-get sep :regexp))
         (pred   (plist-get sep :predicate)))
     (and (or (null pred)
@@ -719,10 +715,10 @@ buffer order."
 
 (defun f90-ts-toc-treesit--separator-block-entry (spec root sep node table)
   "Make the separator of the :block specification SEP for the comment NODE.
-Return the list of the nodes of the block after NODE, which may be empty, and
-the entry, as (NODES . ENTRY), or nil if no block starts at NODE or if it
+Return the `f90-ts-toc-entry', or nil if no block starts at NODE or if it
 contains a node which is a separator already, see
-`f90-ts-toc-treesit--separator-node-p'.  ROOT is the root node of the buffer,
+`f90-ts-toc-treesit--separator-node-p'.  The comments of the block after NODE
+are put into TABLE with the value nil.  ROOT is the root node of the buffer,
 TABLE the table of the separators found so far.  SPEC is the language
 specification, see `f90-ts-toc-treesit-spec'."
   (when-let* ((block (f90-ts-toc-treesit--separator-block sep node)))
@@ -736,10 +732,27 @@ specification, see `f90-ts-toc-treesit-spec'."
         (let ((span (cons (car (f90-ts-toc-treesit--node-span-trimmed node))
                           (cdr (f90-ts-toc-treesit--node-span-trimmed
                                 (or (car (last nodes)) node))))))
-          (cons nodes
-                (f90-ts-toc-separator-entry
-                 (treesit-node-start node) (car block)
-                 (plist-get sep :help) span span)))))))
+          (cl-loop for n in nodes do (puthash n nil table))
+          (f90-ts-toc-separator-entry
+           (treesit-node-start node) (car block)
+           (plist-get sep :help) span span))))))
+
+
+(defun f90-ts-toc-treesit--separator-entry (spec root sep node table)
+  "Return the `f90-ts-toc-entry' of NODE as a separator of SEP, or nil.
+NODE is accepted by `f90-ts-toc-treesit--separator-accepts-p' and allowed by
+`f90-ts-toc-treesit--separator-allowed-p'.  A block must start its line, see
+`f90-ts-toc-treesit--separator-block-entry', which also changes TABLE.  ROOT
+is the root node of the buffer, TABLE the table of the separators found so far.
+SPEC is the language specification, see `f90-ts-toc-treesit-spec'."
+  (if (plist-get sep :block)
+      (and (f90-ts-toc-treesit--comment-starts-line-p node)
+           (f90-ts-toc-treesit--separator-block-entry
+            spec root sep node table))
+    (when-let* ((label (f90-ts-toc-treesit--separator-label sep node))
+                (span  (f90-ts-toc-treesit--node-span-trimmed node)))
+      (f90-ts-toc-separator-entry
+       (treesit-node-start node) label (plist-get sep :help) span span))))
 
 
 (defun f90-ts-toc-treesit--separator-table (spec root groups)
@@ -756,29 +769,16 @@ neither separators nor doc comments.  Test a node with
   (let ((table (make-hash-table :test 'f90-ts-toc-treesit--node-hash-test)))
     (cl-loop
      for (sep . query) in (f90-ts-toc-treesit--separators-compiled spec)
-     for block-p = (and (plist-get sep :block) t)
      do (cl-loop
          for (name . node) in (treesit-query-capture root query)
-         when (and (eq name 'sep)
-                   (not (f90-ts-toc-treesit--separator-node-p node table))
-                   (f90-ts-toc-treesit--separator-allowed-p sep node groups))
-         do (if block-p
-                (when (and (f90-ts-toc-treesit--comment-starts-line-p node)
-                           (f90-ts-toc-treesit--separator-accepts-p sep node))
-                  (when-let* ((result (f90-ts-toc-treesit--separator-block-entry
-                                       spec root sep node table)))
-                    (puthash node (list (cdr result)) table)
-                    (cl-loop
-                     for n in (car result)
-                     do (puthash n nil table))))
-              (when-let* ((label (f90-ts-toc-treesit--separator-label
-                                  sep node)))
-                (let ((span (f90-ts-toc-treesit--node-span-trimmed node)))
-                  (puthash node
-                           (list (f90-ts-toc-separator-entry
-                                  (treesit-node-start node) label
-                                  (plist-get sep :help) span span))
-                           table))))))
+         for entry = (and (eq name 'sep)
+                          (not (f90-ts-toc-treesit--separator-node-p node table))
+                          (f90-ts-toc-treesit--separator-allowed-p sep node groups)
+                          (f90-ts-toc-treesit--separator-accepts-p sep node)
+                          (f90-ts-toc-treesit--separator-entry
+                           spec root sep node table))
+         when entry
+         do (puthash node (list entry) table)))
     table))
 
 
@@ -1092,11 +1092,11 @@ same."
              (pred proper-list-p)
              (guard (cl-every #'f90-ts-toc-treesit--valid-regexp-p regexps)))
        ,(and template (pred stringp)))
-     (list :name "comment-block-regexp" :own-line t :type comment-type
+     (list :name "comment-block-regexp" :type comment-type
            :block (f90-ts-toc-treesit--block-regexp-function
                    regexps template comment-type)))
     (`(custom-block ,(and fn (pred functionp)))
-     (list :name "custom-block" :block fn :own-line t :type comment-type))))
+     (list :name "custom-block" :block fn :type comment-type))))
 
 
 (provide 'f90-ts-toc-treesit)

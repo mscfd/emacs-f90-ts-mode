@@ -1023,14 +1023,12 @@ subroutine are its doc comments."
             (should (equal (plist-get (nth 0 user) :regexp) "!x"))
             (should (plist-get (nth 0 user) :own-line))
             (should (equal (plist-get (nth 0 user) :label) "\\&"))
-            (should (eq (plist-get (nth 1 user) :block) 'ignore))
-            (should (plist-get (nth 1 user) :own-line)))))
+            (should (eq (plist-get (nth 1 user) :block) 'ignore)))))
       ;; a list of regexps makes a block function
       (f90-ts-mode-test--toc-with-separators
           '((comment-block-regexp ("a" "\\(b\\)\\(c\\)") "\\2"))
         (let ((spec (car (last (f90-ts-toc--fortran-separators)))))
           (should (functionp (plist-get spec :block)))
-          (should (plist-get spec :own-line))
           (should-not (plist-get spec :regexp))))
       ;; a template is the label of the specification
       (f90-ts-mode-test--toc-with-separators '((comment-single-regexp "!x" "\\&"))
