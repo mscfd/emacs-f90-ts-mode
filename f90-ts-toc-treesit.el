@@ -175,6 +175,9 @@ or a comment which is a heading.  The properties are
               on their own and no doc comments of the entry below.  A block
               which contains another separator is not used.
               It replaces :label.  Point may be moved by the function.
+              The further comments of the block are the nodes, which the same
+              specification captures, if `comment-p' accepts them and they
+              start their line.
 The specifications are tried in order, the first one which accepts a node wins.
 SEPARATORS is a list or a function without arguments which returns a list.  The
 list must satisfy `eq' as long as the specifications did not change.
@@ -691,41 +694,42 @@ The match data are left alone."
              (string-match-p regexp (treesit-node-text node t))))))
 
 
-(defun f90-ts-toc-treesit--block-nodes (spec root node end &optional type)
+(defun f90-ts-toc-treesit--block-members (spec node following end)
   "Return the comment nodes after NODE which are in the block ending at END.
-NODE is the first comment of the block, ROOT the root node of the buffer and
-SPEC the language specification, see `f90-ts-toc-treesit-spec'.  The block
-ends at the end of the line of the position END.  Comments which are not
-the first thing on their line are not part of the block.  The nodes are in
-buffer order."
+NODE is the first comment of the block.  FOLLOWING is the list of the nodes
+which the specification of the block captured after NODE, sorted by start
+position, see `f90-ts-toc-treesit--separator-captures'.  SPEC is the language
+specification, see `f90-ts-toc-treesit-spec'.  The block ends at the end of the
+line of the position END.  Nodes which are not comments, or which are not the
+first thing on their line, are not part of the block.  The nodes are in buffer
+order.  The buffer must be widened."
   (let ((limit (save-excursion
                  (goto-char end)
-                 (line-end-position))))
-    (when (> limit (treesit-node-end node))
-      (cl-loop
-       for (_ . cur) in (treesit-query-capture
-                         root (format "(%s) @c" (or type "comment"))
-                         (treesit-node-end node) limit)
-       when (and (> (treesit-node-start cur) (treesit-node-start node))
-                 (<= (treesit-node-end cur) limit)
-                 (f90-ts-toc-treesit--comment-p spec cur)
-                 (f90-ts-toc-treesit--comment-starts-line-p cur))
-       collect cur))))
+                 (line-end-position)))
+        (first-end (treesit-node-end node)))
+    (cl-loop
+     for cur in following
+     while (< (treesit-node-start cur) limit)
+     when (and (>= (treesit-node-start cur) first-end)
+               (<= (treesit-node-end cur) limit)
+               (f90-ts-toc-treesit--comment-p spec cur)
+               (f90-ts-toc-treesit--comment-starts-line-p cur))
+     collect cur)))
 
 
-(defun f90-ts-toc-treesit--separator-block-entry (spec root sep node table)
+(defun f90-ts-toc-treesit--separator-block-entry (spec sep node following
+                                                  table)
   "Make the separator of the :block specification SEP for the comment NODE.
 Return the `f90-ts-toc-entry', or nil if no block starts at NODE or if it
 contains a node which is a separator already, see
 `f90-ts-toc-treesit--separator-node-p'.  The comments of the block after NODE
-are put into TABLE with the value nil.  ROOT is the root node of the buffer,
-TABLE the table of the separators found so far.  SPEC is the language
-specification, see `f90-ts-toc-treesit-spec'."
+are put into TABLE with the value nil.  FOLLOWING is the list of the nodes
+captured by SEP after NODE, see `f90-ts-toc-treesit--block-members'.  TABLE is
+the table of the separators found so far.  SPEC is the language specification,
+see `f90-ts-toc-treesit-spec'."
   (when-let* ((block (f90-ts-toc-treesit--separator-block sep node)))
-    (let ((nodes (f90-ts-toc-treesit--block-nodes
-                  spec root node (cdr block)
-                  (let ((type (plist-get sep :type)))
-                    (and (stringp type) type)))))
+    (let ((nodes (f90-ts-toc-treesit--block-members
+                  spec node following (cdr block))))
       (unless (cl-some (lambda (n)
                          (f90-ts-toc-treesit--separator-node-p n table))
                        nodes)
@@ -738,21 +742,35 @@ specification, see `f90-ts-toc-treesit-spec'."
            (plist-get sep :help) span span))))))
 
 
-(defun f90-ts-toc-treesit--separator-entry (spec root sep node table)
+(defun f90-ts-toc-treesit--separator-entry (spec sep node following table)
   "Return the `f90-ts-toc-entry' of NODE as a separator of SEP, or nil.
 NODE is accepted by `f90-ts-toc-treesit--separator-accepts-p' and allowed by
 `f90-ts-toc-treesit--separator-allowed-p'.  A block must start its line, see
-`f90-ts-toc-treesit--separator-block-entry', which also changes TABLE.  ROOT
-is the root node of the buffer, TABLE the table of the separators found so far.
-SPEC is the language specification, see `f90-ts-toc-treesit-spec'."
+`f90-ts-toc-treesit--separator-block-entry', which also changes TABLE.
+FOLLOWING is the list of the nodes captured by SEP after NODE, TABLE the table
+of the separators found so far.  SPEC is the language specification, see
+`f90-ts-toc-treesit-spec'."
   (if (plist-get sep :block)
       (and (f90-ts-toc-treesit--comment-starts-line-p node)
            (f90-ts-toc-treesit--separator-block-entry
-            spec root sep node table))
+            spec sep node following table))
     (when-let* ((label (f90-ts-toc-treesit--separator-label sep node))
                 (span  (f90-ts-toc-treesit--node-span-trimmed node)))
       (f90-ts-toc-separator-entry
        (treesit-node-start node) label (plist-get sep :help) span span))))
+
+
+(defun f90-ts-toc-treesit--separator-captures (root query)
+  "Return the nodes captured as @sep by the compiled QUERY under ROOT.
+The nodes are sorted by start position, so that the nodes which follow a
+node of a block can be taken from the rest of the list."
+  (sort (cl-loop
+         for (name . node) in (treesit-query-capture root query)
+         when (eq name 'sep)
+         collect node)
+        (lambda (a b)
+          (< (treesit-node-start a)
+             (treesit-node-start b)))))
 
 
 (defun f90-ts-toc-treesit--separator-table (spec root groups)
@@ -770,13 +788,13 @@ neither separators nor doc comments.  Test a node with
     (cl-loop
      for (sep . query) in (f90-ts-toc-treesit--separators-compiled spec)
      do (cl-loop
-         for (name . node) in (treesit-query-capture root query)
-         for entry = (and (eq name 'sep)
-                          (not (f90-ts-toc-treesit--separator-node-p node table))
+         for tail on (f90-ts-toc-treesit--separator-captures root query)
+         for node = (car tail)
+         for entry = (and (not (f90-ts-toc-treesit--separator-node-p node table))
                           (f90-ts-toc-treesit--separator-allowed-p sep node groups)
                           (f90-ts-toc-treesit--separator-accepts-p sep node)
                           (f90-ts-toc-treesit--separator-entry
-                           spec root sep node table))
+                           spec sep node (cdr tail) table))
          when entry
          do (puthash node (list entry) table)))
     table))
