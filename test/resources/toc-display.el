@@ -1192,10 +1192,10 @@ of its variables, and the toggle on it expands it again."
     (f90-ts-toc-buffer-toggle-fold)
     (let ((lines (f90-ts-mode-test--toc-lines)))
       (should (= (length lines) 6))
-      (should (string-match-p "\\`  vars.* \\+2\\'" (nth 1 lines)))
+      (should (string-match-p "\\`  variables.* \\+2\\'" (nth 1 lines)))
       (should (equal (nth 2 lines) "  ---contains---")))
     ;; point is on the group line now
-    (should (string-match-p "\\`vars.* \\+2\\'"
+    (should (string-match-p "\\`variables.* \\+2\\'"
                             (f90-ts-mode-test--toc-current-line)))
     (f90-ts-toc-buffer-toggle-fold)
     (should (equal (f90-ts-mode-test--toc-lines)
@@ -1225,7 +1225,7 @@ of its variables, and the toggle on it expands it again."
     (select-window (get-buffer-window f90-ts-toc--buffer-name))
     (f90-ts-mode-test--toc-goto-line 6)         ; "var: x"
     (f90-ts-toc-buffer-toggle-fold)
-    (should (string-match-p "\\`vars.* \\+1\\'"
+    (should (string-match-p "\\`variables.* \\+1\\'"
                             (f90-ts-mode-test--toc-current-line)))))
 
 

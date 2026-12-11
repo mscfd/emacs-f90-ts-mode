@@ -149,7 +149,7 @@ evaluating it again.  This keeps the result `eq' as long as nothing changed."
     ("variable_declaration"    :face f90-ts-toc-variable-face  :short "var"  :symbol #x03be  ; ξ (#x03b1 = α)
      :struct-p nil
      :group "variable_group")
-    ("variable_group"          :face f90-ts-toc-variable-face  :short "vars" :symbol #x2261  ; ≡
+    ("variable_group"          :face f90-ts-toc-variable-face  :symbol #x2261  ; ≡
      :struct-p nil
      :group-p t
      :label "variables"

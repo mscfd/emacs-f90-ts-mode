@@ -1114,7 +1114,7 @@ like after other changes of the toc buffer."
     ;; collapse the variables of s, point stays on their group line
     (f90-ts-toc-buffer-toggle-fold)
     (should (= 4 (length (f90-ts-mode-test--toc-confined-lines))))
-    (should (string-match-p "\\`    vars" (nth 1 (f90-ts-mode-test--toc-confined-lines))))
+    (should (string-match-p "\\`    variables" (nth 1 (f90-ts-mode-test--toc-confined-lines))))
     (f90-ts-toc-buffer-toggle-fold)
     (should (= 5 (length (f90-ts-mode-test--toc-confined-lines))))))
 
