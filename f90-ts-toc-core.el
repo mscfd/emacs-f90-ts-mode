@@ -1067,16 +1067,16 @@ Must be called with the toc buffer as current buffer."
             (pcase-let ((`(,id ,mpos ,_ ,kind . ,_) winner))
               (if (and (f90-ts-toc--separator-kind-p kind)
                        (not (<= bol mpos eol)))
-                  (or (car (car (last
-                                 (seq-filter
-                                  (pcase-lambda (`(,_ ,epos ,_ ,ekind ,span))
-                                    (and span
-                                         (not (f90-ts-toc--non-struct-kind-p
-                                               ekind))
-                                         (< epos mpos)
-                                         (<= (car span) mpos)
-                                         (>= (cdr span) mpos)))
-                                  eligible))))
+                  (or (caar (last
+                             (seq-filter
+                              (pcase-lambda (`(,_ ,epos ,_ ,ekind ,span))
+                                (and span
+                                     (not (f90-ts-toc--non-struct-kind-p
+                                           ekind))
+                                     (< epos mpos)
+                                     (<= (car span) mpos)
+                                     (>= (cdr span) mpos)))
+                              eligible)))
                       id)
                 id)))
           (caar entries)))))

@@ -484,7 +484,7 @@ Must be called with the toc buffer as current buffer."
        for reg    = (and ranges
                          (f90-ts-toc--register-in-ranges registers ranges))
        when reg
-       do (f90-ts-toc--buffer-make-jump-mark (car (car tail)) (car reg))))))
+       do (f90-ts-toc--buffer-make-jump-mark (caar tail) (car reg))))))
 
 
 ;;;-----------------------------------------------------------------------------

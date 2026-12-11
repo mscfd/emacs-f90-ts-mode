@@ -78,6 +78,48 @@
 
 
 ;;;-----------------------------------------------------------------------------
+;; Cache handling
+;;
+;; Caches are used to avoid frequent computations of various items in the
+;; backend.  As long as the KEYS in (KEYS . VALUE) pairs all match exactly,
+;; the VALUE from the cache is used, otherwise the cache is updated.
+
+(defun f90-ts-toc-treesit-cache--valid-p (keys cached)
+  "Return non-nil if the list CACHED is `eq' to KEYS, element by element.
+Lists of different length are not valid, and so is a CACHED which is no proper
+list.  The latter happens if a variable still holds data of another format,
+for example after loading a changed file again, as `defvar' does not reset it."
+  (and (proper-list-p cached)
+       (= (length keys) (length cached))
+       (cl-every #'eq keys cached)))
+
+
+(defmacro f90-ts-toc-treesit-cache (place keys &rest body)
+  "Return the value of BODY, kept in PLACE as long as KEYS do not change.
+PLACE is a variable representing some cache, or another place for `setf'.
+It is evaluated twice, so it must not have side effects.  It holds nil
+or (KEYS . VALUE).  KEYS is a list of forms, which are evaluated each time.
+If their values are all `eq' to the ones the cache was built with, and in the
+same number, the cached VALUE is returned, else BODY is evaluated, its value
+is stored with the current keys and returned.  A value of nil is cached as well.
+
+BODY does not see any variable of this macro.  The value is shared, so the
+callers must not modify it."
+  (declare (indent 2) (debug (form form body)))
+  (let ((new-keys (make-symbol "keys"))
+        (cell     (make-symbol "cell"))
+        (value    (make-symbol "value")))
+    `(let* ((,new-keys (list ,@keys))
+            (,cell     ,place))
+       (if (and (consp ,cell)
+                (f90-ts-toc-treesit-cache--valid-p ,new-keys (car ,cell)))
+           (cdr ,cell)
+         (let ((,value (progn ,@body)))
+           (setf ,place (cons ,new-keys ,value))
+           ,value)))))
+
+
+;;;-----------------------------------------------------------------------------
 ;; Specification and query cache
 
 (cl-defstruct f90-ts-toc-treesit-spec
@@ -148,7 +190,9 @@ A missing hook is a neutral default: no name, no comment, no reference is
 skipped.
 
 CACHE is used by the engine for data derived from QUERIES, SEPARATOR-CACHE for
-the compiled queries of SEPARATORS."
+the compiled queries of SEPARATORS.  Both slots are managed by
+`f90-ts-toc-treesit-cache' and hold nil or (KEYS . VALUE), not the value
+alone."
   language queries anonymous separators
   anonymous-name comment-p ref-skip-p
   cache separator-cache)
@@ -156,13 +200,13 @@ the compiled queries of SEPARATORS."
 
 (cl-defstruct f90-ts-toc-treesit-cache
   "Data derived from the query specifications of a `f90-ts-toc-treesit-spec'.
-SOURCE is the list of specifications which the data was derived from.  The
-cache is stale as soon as the spec returns another list, for example after a
-constant was redefined by evaluating it again.
+It is kept as the VALUE of (KEYS . VALUE) in the `cache' slot of the spec by
+`f90-ts-toc-treesit-cache', which drops it as soon as the spec returns another
+list, for example after a constant was redefined by evaluating it again.
 PLISTS is a hash table mapping a key to its plist (the first specification of a
 key wins), CAPTURE-KEYS an alist mapping capture symbols to keys.  COMPILED is
 the compiled tree query, built on first use by `f90-ts-toc-treesit--query'."
-  source plists capture-keys compiled)
+  plists capture-keys compiled)
 
 
 (defun f90-ts-toc-treesit--queries (spec)
@@ -182,7 +226,6 @@ the compiled tree query, built on first use by `f90-ts-toc-treesit--query'."
      unless (gethash key plists)
      do (puthash key plist plists))
     (make-f90-ts-toc-treesit-cache
-     :source       all
      :plists       plists
      :capture-keys (cl-loop
                     for (key . plist) in all
@@ -191,13 +234,9 @@ the compiled tree query, built on first use by `f90-ts-toc-treesit--query'."
 
 (defun f90-ts-toc-treesit--cache (spec)
   "Return the `f90-ts-toc-treesit-cache' of SPEC, rebuild it if it is stale."
-  (let ((all   (f90-ts-toc-treesit--queries spec))
-        (cache (f90-ts-toc-treesit-spec-cache spec)))
-    (if (and cache
-             (eq (f90-ts-toc-treesit-cache-source cache) all))
-        cache
-      (setf (f90-ts-toc-treesit-spec-cache spec)
-            (f90-ts-toc-treesit--cache-build all)))))
+  (let ((all (f90-ts-toc-treesit--queries spec)))
+    (f90-ts-toc-treesit-cache (f90-ts-toc-treesit-spec-cache spec) (all)
+      (f90-ts-toc-treesit--cache-build all))))
 
 
 (defun f90-ts-toc-treesit--plist (spec key)
@@ -538,21 +577,14 @@ The nodes are captured as @sep."
 SEP is the specification and QUERY its compiled query.  They are kept in the
 `separator-cache' of SPEC, which is stale as soon as the specifications are
 another list, see `f90-ts-toc-treesit--cache' and `f90-ts-toc-treesit-spec'."
-  (let ((specs (f90-ts-toc-treesit--separator-specs spec))
-        (cache (f90-ts-toc-treesit-spec-separator-cache spec)))
-    (if (and cache
-             (eq (car cache) specs))
-        (cdr cache)
-      (let ((compiled
-             (mapcar (lambda (sep)
-                       (cons sep
-                             (treesit-query-compile
-                              (f90-ts-toc-treesit-spec-language spec)
-                              (f90-ts-toc-treesit--separator-query-string sep))))
-                     specs)))
-        (setf (f90-ts-toc-treesit-spec-separator-cache spec)
-              (cons specs compiled))
-        compiled))))
+  (let ((specs (f90-ts-toc-treesit--separator-specs spec)))
+    (f90-ts-toc-treesit-cache (f90-ts-toc-treesit-spec-separator-cache spec) (specs)
+      (mapcar (lambda (sep)
+                (cons sep
+                      (treesit-query-compile
+                       (f90-ts-toc-treesit-spec-language spec)
+                       (f90-ts-toc-treesit--separator-query-string sep))))
+              specs))))
 
 
 (defun f90-ts-toc-treesit--separator-node-p (node table)

@@ -110,9 +110,11 @@ major mode."
     (let ((spec (f90-ts-mode-test--toc-spec)))
       (should (eq (f90-ts-toc-treesit--cache spec)
                   (f90-ts-toc-treesit--cache spec)))
-      ;; the cache is the one of the spec
+      ;; the slot of the spec holds (KEYS . CACHE), KEYS being the queries
       (should (eq (f90-ts-toc-treesit--cache spec)
-                  (f90-ts-toc-treesit-spec-cache spec)))
+                  (cdr (f90-ts-toc-treesit-spec-cache spec))))
+      (should (eq (caar (f90-ts-toc-treesit-spec-cache spec))
+                  (f90-ts-toc-treesit--queries spec)))
       (should (eq (f90-ts-toc-treesit--queries spec)
                   (f90-ts-toc-treesit--queries spec)))
       (should (eq (f90-ts-toc-treesit--capture-keys spec)
@@ -397,7 +399,7 @@ The separators are entries as well, see `f90-ts-mode-test--toc--tree-separator-e
                           (car decls)))
         (should (equal (f90-ts-toc-entry-span (nth 0 (car decls)))
                        (f90-ts-toc-entry-span (nth 1 (car decls)))))
-        (should (equal (f90-ts-toc-entry-span (car (car decls)))
+        (should (equal (f90-ts-toc-entry-span (caar decls))
                        (f90-ts-toc-treesit--node-span-trimmed decl-node)))
         ;; lines have no doc comments, even if there is one
         (should (f90-ts-toc-treesit--doc-start (f90-ts-mode-test--toc-spec) decl-node))
@@ -593,7 +595,7 @@ It is made as in `f90-ts-toc-treesit--node-table'."
            (module (car (cdr tree)))
            (keys   (lambda (node)
                      (mapcar (lambda (child)
-                               (f90-ts-toc-entry-key (car (car child))))
+                               (f90-ts-toc-entry-key (caar child)))
                              (cdr node)))))
       ;; the module holds its `contains' and the subroutine, which holds its own
       (should (equal (funcall keys module)
@@ -624,7 +626,7 @@ It is made as in `f90-ts-toc-treesit--node-table'."
       (list f90-ts-mode-test--toc-heading-spec)
     (f90-ts-mode-test--toc-with-root root f90-ts-mode-test--toc-heading-text
       (let* ((seps  (f90-ts-mode-test--toc-separator-table root))
-             (entry (car (car (hash-table-values seps)))))
+             (entry (caar (hash-table-values seps))))
         ;; the trailing comment is no heading, it is not on a line of its own
         (should (= (hash-table-count seps) 1))
         (should (equal (f90-ts-toc-entry-label entry) "types"))
@@ -706,7 +708,7 @@ It is made as in `f90-ts-toc-treesit--node-table'."
                     (let ((seps (f90-ts-mode-test--toc-separator-table root)))
                       (and (= (hash-table-count seps) 1)
                            (f90-ts-toc-entry-label
-                            (car (car (hash-table-values seps))))))))))
+                            (caar (hash-table-values seps)))))))))
       ;; first one wins
       (should (equal (label-of '((:name "a" :type "contains_statement" :label "A")
                                  (:name "b" :type "contains_statement" :label "B")))
@@ -787,14 +789,14 @@ It is made as in `f90-ts-toc-treesit--node-table'."
                       (f90-ts-mode-test--toc-spec) root))
              (module (car (cdr tree))))
         (should (equal (mapcar (lambda (child)
-                                 (f90-ts-toc-entry-key (car (car child))))
+                                 (f90-ts-toc-entry-key (caar child)))
                                (cdr module))
                        (list f90-ts-toc--separator-kind
                              f90-ts-toc--separator-kind
                              "subroutine")))
         ;; the rule has no label of its own, so it is the text of the comment
         (should (equal (mapcar (lambda (child)
-                                 (f90-ts-toc-entry-label (car (car child))))
+                                 (f90-ts-toc-entry-label (caar child)))
                                (cdr module))
                        (list "!==========" "---contains---" nil)))))))
 

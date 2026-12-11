@@ -69,9 +69,52 @@
 (declare-function f90-ts-toc-treesit-user-separator-spec "f90-ts-toc-treesit"
                   (element comment-type))
 
-;;;-----------------------------------------------------------------------------
-;;Queries and kinds
 
+;;;-----------------------------------------------------------------------------
+;; Cache handling
+;;
+;; Caches are used to avoid frequent computations of various items in the
+;; backend.  As long as the KEYS in (KEYS . VALUE) pairs all match exactly,
+;; the VALUE from the cache is used, otherwise the cache is updated
+;; (same as `f90-ts-toc-treesit-cache')
+
+(defun f90-ts-toc-fortran-cache--valid-p (keys cached)
+  "Return non-nil if the list CACHED is `eq' to KEYS, element by element.
+Lists of different length are not valid, and so is a CACHED which is no proper
+list.  The latter happens if a variable still holds data of another format,
+for example after loading a changed file again, as `defvar' does not reset it."
+  (and (proper-list-p cached)
+       (= (length keys) (length cached))
+       (cl-every #'eq keys cached)))
+
+
+(defmacro f90-ts-toc-fortran-cache (place keys &rest body)
+  "Return the value of BODY, kept in PLACE as long as KEYS do not change.
+PLACE is a variable representing some cache, or another place for `setf'.
+It is evaluated twice, so it must not have side effects.  It holds nil
+or (KEYS . VALUE).  KEYS is a list of forms, which are evaluated each time.
+If their values are all `eq' to the ones the cache was built with, and in the
+same number, the cached VALUE is returned, else BODY is evaluated, its value
+is stored with the current keys and returned.  A value of nil is cached as well.
+
+BODY does not see any variable of this macro.  The value is shared, so the
+callers must not modify it."
+  (declare (indent 2) (debug (form form body)))
+  (let ((new-keys (make-symbol "keys"))
+        (cell     (make-symbol "cell"))
+        (value    (make-symbol "value")))
+    `(let* ((,new-keys (list ,@keys))
+            (,cell     ,place))
+       (if (and (consp ,cell)
+                (f90-ts-toc-fortran-cache--valid-p ,new-keys (car ,cell)))
+           (cdr ,cell)
+         (let ((,value (progn ,@body)))
+           (setf ,place (cons ,new-keys ,value))
+           ,value)))))
+
+
+;;;-----------------------------------------------------------------------------
+;; Queries and kinds
 
 (defconst f90-ts-toc--fortran-extra-queries
   '(("procedure_statement"
@@ -106,7 +149,7 @@ which case the binding name is listed.")
 
 
 (defvar f90-ts-toc--fortran-queries-cache nil
-  "List (NAV EXTRA QUERIES), see `f90-ts-toc--fortran-queries'.")
+  "Cache of `f90-ts-toc--fortran-queries', see `f90-ts-toc-fortran-cache'.")
 
 
 (defun f90-ts-toc--fortran-queries ()
@@ -114,18 +157,10 @@ which case the binding name is listed.")
 The list is computed once and shared, so it must not be modified.  It is
 computed again if one of the two constants was redefined, for example by
 evaluating it again.  This keeps the result `eq' as long as nothing changed."
-  (let ((cache f90-ts-toc--fortran-queries-cache))
-    (if (and cache
-             (eq (nth 0 cache) f90-ts--nav-queries)
-             (eq (nth 1 cache) f90-ts-toc--fortran-extra-queries))
-        (nth 2 cache)
-      (let ((queries (append f90-ts--nav-queries
-                             f90-ts-toc--fortran-extra-queries)))
-        (setq f90-ts-toc--fortran-queries-cache
-              (list f90-ts--nav-queries
-                    f90-ts-toc--fortran-extra-queries
-                    queries))
-        queries))))
+  (f90-ts-toc-fortran-cache f90-ts-toc--fortran-queries-cache
+      (f90-ts--nav-queries f90-ts-toc--fortran-extra-queries)
+    (append f90-ts--nav-queries
+            f90-ts-toc--fortran-extra-queries)))
 
 
 (defconst f90-ts-toc--fortran-kind-table
@@ -168,7 +203,7 @@ entry.  The type-bound procedures, generic bindings and finalizers of a derived
 type are not grouped and are shown as well.")
 
 ;;;-----------------------------------------------------------------------------
-;;Customizing the labels of the kinds
+;; Customizing the labels of the kinds
 
 ;; The :short and :symbol of the kinds are customized with an option of the form
 ;; ((KIND SHORT SYMBOL) ...), whose `:type' is made by
@@ -274,12 +309,12 @@ its short label."
 
 
 (defvar f90-ts-toc--fortran-kinds-cache nil
-  "List (LABELS QUERIES KINDS) caching the kind table.
-LABELS is the value of `f90-ts-toc-fortran-labels' and QUERIES the list returned
-by `f90-ts-toc--fortran-queries' the KINDS were computed from.  KINDS is the
-merge of the default `f90-ts-toc--fortran-kind-table', the :label of the
-queries and the customization variable `f90-ts-toc-fortran-labels' to allow
-overwriting the default.")
+  "Cache of `f90-ts-toc--fortran-kinds', see `f90-ts-toc-fortran-cache'.
+The keys are the value of `f90-ts-toc-fortran-labels' and the list returned by
+`f90-ts-toc--fortran-queries'.  The value is the merge of the default
+`f90-ts-toc--fortran-kind-table', the :label of the queries and the
+customization variable `f90-ts-toc-fortran-labels' to allow overwriting the
+default.")
 
 
 (defun f90-ts-toc--fortran-kinds-add-labels (kinds queries)
@@ -313,19 +348,13 @@ This is `f90-ts-toc--fortran-kind-table' with the :label of the queries, see
 `f90-ts-toc-fortran-labels'.
 The table is recomputed if defcustom `f90-ts-toc-fortran-labels' is changed, or
 if the queries are.  The table must satisfy `eq' as long as neither changed."
-  (let ((queries (f90-ts-toc--fortran-queries))
-        (cache   f90-ts-toc--fortran-kinds-cache))
-    (unless (and cache
-                 (eq (nth 0 cache) f90-ts-toc-fortran-labels)
-                 (eq (nth 1 cache) queries))
-      (setq f90-ts-toc--fortran-kinds-cache
-            (list f90-ts-toc-fortran-labels
-                  queries
-                  (f90-ts-toc--fortran-labels-merge
-                   (f90-ts-toc--fortran-kinds-add-labels
-                    f90-ts-toc--fortran-kind-table queries)
-                   f90-ts-toc-fortran-labels))))
-    (nth 2 f90-ts-toc--fortran-kinds-cache)))
+  (let ((queries (f90-ts-toc--fortran-queries)))
+    (f90-ts-toc-fortran-cache f90-ts-toc--fortran-kinds-cache
+        (f90-ts-toc-fortran-labels queries)
+      (f90-ts-toc--fortran-labels-merge
+       (f90-ts-toc--fortran-kinds-add-labels
+        f90-ts-toc--fortran-kind-table queries)
+       f90-ts-toc-fortran-labels))))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -447,7 +476,7 @@ The change is used when the toc tree is built again."
 
 
 (defvar f90-ts-toc--fortran-separators-cache nil
-  "List (OPTION CONTAINS SPECS), see `f90-ts-toc--fortran-separators'.")
+  "Cache of `f90-ts-toc--fortran-separators', see `f90-ts-toc-fortran-cache'.")
 
 
 (defun f90-ts-toc--fortran-separators ()
@@ -456,21 +485,15 @@ These are the one of the `contains' statement, if any, see
 `f90-ts-toc-fortran-contains-label', followed by those made from
 `f90-ts-toc-fortran-separators'.  The list is computed again if one of the
 options was set, and satisfies `eq' as long as they did not change."
-  (let ((cache f90-ts-toc--fortran-separators-cache))
-    (unless (and cache
-                 (eq    (nth 0 cache) f90-ts-toc-fortran-separators)
-                 (equal (nth 1 cache) f90-ts-toc-fortran-contains-label))
-      (setq f90-ts-toc--fortran-separators-cache
-            (list f90-ts-toc-fortran-separators
-                  f90-ts-toc-fortran-contains-label
-                  (append (f90-ts-toc--fortran-contains-specs
-                           f90-ts-toc-fortran-contains-label)
-                          (delq nil
-                                (mapcar (lambda (element)
-                                          (f90-ts-toc-treesit-user-separator-spec
-                                           element "comment"))
-                                        f90-ts-toc-fortran-separators))))))
-    (nth 2 f90-ts-toc--fortran-separators-cache)))
+  (f90-ts-toc-fortran-cache f90-ts-toc--fortran-separators-cache
+      (f90-ts-toc-fortran-separators f90-ts-toc-fortran-contains-label)
+    (append (f90-ts-toc--fortran-contains-specs
+             f90-ts-toc-fortran-contains-label)
+            (delq nil
+                  (mapcar (lambda (element)
+                            (f90-ts-toc-treesit-user-separator-spec
+                             element "comment"))
+                          f90-ts-toc-fortran-separators)))))
 
 
 (defconst f90-ts-toc--fortran-unnamed-interface-name "interface"

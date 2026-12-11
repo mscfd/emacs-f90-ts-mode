@@ -252,7 +252,7 @@ afterwards."
      (cl-letf (((symbol-function 'f90-ts-toc--tree-build)
                 (lambda () (funcall f90-ts-mode-test--toc-tree-function))))
        (delete-other-windows)
-       (switch-to-buffer ,(car (car bindings)))
+       (switch-to-buffer ,(caar bindings))
        ,@body)))
 
 
