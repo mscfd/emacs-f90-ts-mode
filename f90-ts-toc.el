@@ -56,6 +56,7 @@
 ;;
 ;; Available backends are lists in `f90-ts-toc-backend-features':
 ;;   f90-ts-toc-fortran      the Fortran backend, for f90-ts-mode
+;;   f90-ts-toc-python       the Python backend, for python-ts-mode
 
 ;;; Code:
 
@@ -142,12 +143,12 @@
 ;;    itself with toc-lang when loaded.  The toc loads it when a buffer needs
 ;;    it, see `f90-ts-toc-backend-features', whose default lists both backends.
 ;;
-;;    +---------------------------------+
-;;    | toc-fortran: FORTRAN BACKEND    |
-;;    | queries, kinds, hook functions, |
-;;    | install function; declares      |
-;;    | functions of f90-ts-mode and    |
-;;    | asserts that it is loaded       |
+;;    +---------------------------------+  +-----------------------------+
+;;    | toc-fortran: FORTRAN BACKEND    |  | toc-python: PYTHON BACKEND  |
+;;    | queries, kinds, hook functions, |  | queries, kinds, hook        |
+;;    | install function; declares      |  | functions, install function |
+;;    | functions of f90-ts-mode and    |  | (needs no mode of its own)  |
+;;    | asserts that it is loaded       |  +-----------------------------+
 ;;    +---------------------------------+
 ;;
 ;;

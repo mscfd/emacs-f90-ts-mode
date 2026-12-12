@@ -148,7 +148,8 @@ Missing function slots disable the feature, or use a default."
 
 ;;;###autoload
 (defcustom f90-ts-toc-backend-features
-  '((f90-ts-mode . f90-ts-toc-fortran))
+  '((f90-ts-mode    . f90-ts-toc-fortran)
+    (python-ts-mode . f90-ts-toc-python))
   "Alist (MODE . FEATURE) of the toc backends which are loaded on demand.
 If the toc encounters a buffer whose major mode is not served by any registered
 backend, it looks up the mode in this list, requires FEATURE, which registers

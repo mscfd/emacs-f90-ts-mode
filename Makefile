@@ -67,6 +67,7 @@ SRCS = \
     f90-ts-toc-lang.el \
     f90-ts-toc-treesit.el \
     f90-ts-toc-fortran.el \
+    f90-ts-toc-python.el \
     f90-ts-toc-render.el \
     f90-ts-toc-indicators.el \
     f90-ts-toc-operations.el \
