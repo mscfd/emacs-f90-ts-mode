@@ -126,17 +126,61 @@ callers must not modify it."
   "Description of the tree-sitter grammar for the toc engine.
 LANGUAGE is the tree-sitter language.
 
-QUERIES are the query specifications, a list of elements (KEY . PLIST).  KEY is
-the string which names the kind of the entries.  PLIST has the properties
+QUERIES are the query specifications, a list of elements (KEY . PLIST).  Each
+element is one pattern of the grammar which yields entries of one kind.
+
+KEY is a string which names the kind of the entries.  It connects
+  - the entries: each entry made by the specification has KEY as its key,
+  - the kind table of the backend, which gives face, symbol, label, folding and
+    grouping of the entries by KEY, and
+  - the properties :parent and :when, which are looked up by KEY.
+KEY need not be a node type.  The engine finds the key of a match through the
+name capture: the symbol :capture maps to KEY.  The Fortran backend names
+the kinds after the structure node, for example \"procedure_statement\", the
+Python backend uses names of its own, for example \"method\".  Only for the
+ANONYMOUS structures, which have no name capture, the key is the node type.
+
+PLIST has the properties
   :query    tree-sitter query string, with the structure captured by the outer
-            pattern and the name captured as :capture.
+            pattern and the name captured as :capture.  The engine wraps it
+            as ((QUERY) @struct), so the node the query matches is the
+            structure of the entry, with its span.
   :capture  symbol of the capture of the name.
   :parent   optional list of node types.  If present, an entry is only made if
             the parent of its structure node is of one of these types.
-Other properties are ignored.  If several specifications have the same key, the
-first one wins.  QUERIES is a list or a function without arguments which returns
-a list.  The list must satisfy `eq' as long as the specifications did not
-change.
+  :when     optional function with the structure node as argument.  If present,
+            an entry is only made if it returns non-nil.  It sees what the
+            query cannot, for example the grandparent of the node.
+:parent and :when are properties of the key, not of the single specification:
+the first specification of a key gives them for all of its specifications.
+Other properties (for example :label) are ignored, but a backend may use them.
+If several specifications have the same key, the first one wins for the
+properties of the key.  QUERIES is a list or a function without arguments which
+returns a list.  The list must satisfy `eq' as long as the specifications did
+not change.
+
+Example, Fortran.  The statement `final :: f1, f2' in a derived type gives two
+entries `f1' and `f2' of the kind \"final_statement\":
+  (\"final_statement\"
+   :capture name_dt_final
+   :query   \"(final_statement declarator: (method_name) @name_dt_final)\")
+The kind table has an element (\"final_statement\" :face ... :struct-p nil).
+
+Example, Python.  A method is found in two ways, as a plain definition or as a
+definition with decorators.  The structure of the second is the enclosing
+`decorated_definition', so its span starts at the first decorator.  Both make
+entries of the kind \"method\", and :parent and :when come from the first one:
+  (\"method\"
+   :capture name_method
+   :parent  (\"block\")
+   :when    my-class-member-p
+   :query   \"(function_definition name: (identifier) @name_method)\")
+  (\"method\"
+   :capture name_method
+   :query   \"(decorated_definition
+               definition: (function_definition
+                             name: (identifier) @name_method))\")
+The kind table has one element (\"method\" :face ... :collapsed t).
 
 ANONYMOUS is the list of the node types, which are also the keys, of the
 structures which are listed even if no name was captured.
@@ -189,8 +233,10 @@ The hooks, which are given raw nodes, are
   COMMENT-P (NODE): non-nil if NODE is a comment.
   REF-SKIP-P (NODE): non-nil if a reference inside NODE is no real reference.
     It is called for the leaf node of a reference and its ancestors.
-A missing hook is a neutral default: no name, no comment, no reference is
-skipped.
+    For example, this is used to skip fortran end statements and references
+    within fortran use statements.
+For a missing hook a default is used (no name, no comment, no reference is
+skipped).
 
 CACHE is used by the engine for data derived from QUERIES, SEPARATOR-CACHE for
 the compiled queries of SEPARATORS.  Both slots are managed by
@@ -448,9 +494,10 @@ nodes after struct.  For a struct without name, return the triple
 CAP-SYM is the capture symbol of the name, or nil if the struct has no name.
 STRUCT-NODE is the struct node.  CAPTURE-KEYS maps capture symbols to keys.
 A struct without name is only listed if its node type is in the `anonymous' slot
-of SPEC.  The :parent property of the query is taken into account: if present,
-the parent of STRUCT-NODE must be of one of these types.  A capture symbol
-without key is an error, as the queries and CAPTURE-KEYS are built from the same
+of SPEC.  The :parent property of the query is taken into account.  If present,
+the parent of STRUCT-NODE must be of one of these types.  Same with :when.  If
+present, it must return non-nil for STRUCT-NODE.  A capture symbol without key
+is an error, as the queries and CAPTURE-KEYS are built from the same
 specifications."
   (let* ((type   (treesit-node-type struct-node))
          (key    (if cap-sym
@@ -459,13 +506,16 @@ specifications."
                                 cap-sym struct-node))
                    (and (member type (f90-ts-toc-treesit-spec-anonymous spec))
                         type)))
-         (parent (plist-get (and key
-                                 (f90-ts-toc-treesit--plist spec key))
-                            :parent)))
+         (plist  (and key
+                      (f90-ts-toc-treesit--plist spec key)))
+         (parent (plist-get plist :parent))
+         (when-p (plist-get plist :when)))
     (and key
          (or (null parent)
              (f90-ts-toc-treesit--node-type-p
               (treesit-node-parent struct-node) parent))
+         (or (null when-p)
+             (funcall when-p struct-node))
          key)))
 
 
