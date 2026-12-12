@@ -591,10 +591,13 @@ of its children."
 (defun f90-ts-toc--fold-id (node owner run)
   "Return the identity (KIND POSITION EXTRA) of NODE, see the section above.
 OWNER is the node which has NODE as child, or nil.  RUN is the number of NODE
-among the group nodes of its kind below OWNER, or nil if it is no group."
+among the group nodes of its kind below OWNER, or nil if it is no group.
+The position of a group is the one of its owner, never its own, which is the
+one of its first child and moves if a child is inserted before it.  A group
+without owner has no position, so no record is kept for it."
   (let* ((group  (and run t))
-         (marker (f90-ts-toc-buffer-node-marker
-                  (if (and group owner) owner node))))
+         (marker (cond ((not group) (f90-ts-toc-buffer-node-marker node))
+                       (owner       (f90-ts-toc-buffer-node-marker owner)))))
     (list (f90-ts-toc-buffer-node-kind node)
           (and (markerp marker) (marker-position marker))
           run)))
