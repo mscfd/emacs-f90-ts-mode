@@ -143,8 +143,9 @@ structures which are listed even if no name was captured.
 
 SEPARATORS are the specifications of the separators, a list of property lists.
 A separator is a node of the parse tree which divides the entries held by the
-nearest entry above it in sections, like the `contains' statement of Fortran,
-or a comment which is a heading.  The properties are
+nearest entry above it in sections, like a keyword between the declarations
+and the procedures of a structure, or a comment which is a heading.  The
+properties are
   :name       string which names the specification.
   :type       node type, or list of node types, of the separator nodes.
               Without :type the expected type of nodes is \"comment\".

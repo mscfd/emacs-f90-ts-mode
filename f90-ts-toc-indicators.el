@@ -196,6 +196,17 @@ Other values, such as text or numbers, are no positions."
          (cadr value))))
 
 
+(defun f90-ts-toc--register-entry-lessp (a b)
+  "Return non-nil if the register entry A sorts before B.
+The entries are (CHAR POS CLASS), see `f90-ts-toc--jump-registers'.  Sort by
+class, then position, then char."
+  (or (< (nth 2 a) (nth 2 b))
+      (and (= (nth 2 a) (nth 2 b))
+           (or (< (nth 1 a) (nth 1 b))
+               (and (= (nth 1 a) (nth 1 b))
+                    (< (car a) (car b)))))))
+
+
 (defun f90-ts-toc--jump-registers (buffer)
   "Return the registers with a position in BUFFER, the best one first.
 The elements are (CHAR POS CLASS).  Only registers with a marker are taken,
@@ -217,13 +228,7 @@ buffer is current."
                        (eq (marker-buffer marker) buffer))
              collect (list char (marker-position marker)
                            (if (memq char chars) 0 1)))
-            ;; TODO: put into helper function
-            (lambda (a b)
-              (or (< (nth 2 a) (nth 2 b))
-                  (and (= (nth 2 a) (nth 2 b))
-                       (or (< (nth 1 a) (nth 1 b))
-                           (and (= (nth 1 a) (nth 1 b))
-                                (< (car a) (car b)))))))))))
+            #'f90-ts-toc--register-entry-lessp))))
 
 
 (defun f90-ts-toc--register-in-ranges (registers ranges)

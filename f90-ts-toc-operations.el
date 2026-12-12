@@ -502,9 +502,10 @@ That is the entry of the line at point, or the entry above for one of its
 reference lines, if it has children.  An entry without children is only folded
 through the entry which holds it if that has no line of its own while it is
 expanded, see `f90-ts-toc--line-hidden-p': the group of a variable, for example.
-Any other entry without children, like a procedure of a module, has nothing to
-fold, and the entry which holds it is left alone.  ID is the identity of NODE,
-see `f90-ts-toc--fold-id'.  Signal a `user-error' if there is no such entry."
+Any other entry without children, like a procedure inside a structure, has
+nothing to fold, and the entry which holds it is left alone.  ID is the
+identity of NODE, see `f90-ts-toc--fold-id'.  Signal a `user-error' if there is
+no such entry."
   (let ((marker (save-excursion
                   (beginning-of-line)
                   (let (found)

@@ -815,7 +815,7 @@ The header is not dimmed.  Remove all dimming if there is no confinement."
   "Dim the lines outside of the narrowed source region and keep point inside.
 Must be called with the toc buffer as current buffer.  If the source buffer is
 narrowed, the lines of the entries inside the narrowed region (for example a
-module with its declarations, procedures and types) are the confined ones, see
+structure with its declarations and procedures) are the confined ones, see
 `f90-ts-toc--buffer-confine'.  All lines stay visible, but the other lines are
 dimmed, and point is moved onto a confined line if it is not on one.  Moving
 point out of the confined lines afterwards is walking, see

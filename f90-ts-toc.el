@@ -570,6 +570,9 @@ outlive the panel."
   (setq f90-ts-toc--refs-refresh-timer nil)
   (when-let* ((toc-buf (get-buffer f90-ts-toc--buffer-name)))
     (with-current-buffer toc-buf
+      ;; an interrupted cycle must not carry its keys into the next one:
+      ;; they would be skipped as already refreshed although they are stale
+      (setq f90-ts-toc--refs-refresh-seen nil)
       (f90-ts-toc--buffer-show-busy)))
   (f90-ts-toc--refs-close-peek-window))
 
@@ -725,9 +728,8 @@ does not move, unless the source buffer was switched or rebuilt."
       ;; lazily refetch stale expanded reference lists, e.g. after another
       ;; buffer hosting a reference was edited, after switching back to a
       ;; source whose references were fetched earlier, or after the xref
-      ;; backend changed (like eglot connected)
-      ;; TODO: do we need in-panel check?
-      ;;(when (and (not in-panel) (buffer-live-p buf))
+      ;; backend changed (like eglot connected).  This is also done while point
+      ;; is in the panel: the refresh runs from timers, one step at a time.
       (when (buffer-live-p buf)
         (with-current-buffer toc-buf
           (f90-ts-toc--refs-schedule-refresh-if-stale)))

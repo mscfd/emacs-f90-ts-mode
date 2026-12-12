@@ -58,7 +58,7 @@ NAME is a symbol which identifies the backend, MODES the list of major modes
 it serves (derived modes are served too).
 
 KINDS is an alist mapping a kind (a string which names the sort of an entry,
-for example \"module\") to a plist,
+for example \"function\") to a plist,
 or a function without arguments which returns such an alist.  The alist must
 satisfy `eq' as long as it did not change, so that a function can cache it.
 The plist has the properties
@@ -91,9 +91,10 @@ The plist has the properties
              as \"LABEL: NAME\", see `f90-ts-toc--entry-label'.  It is the text
              of the entries of a group kind, see `f90-ts-toc--group-label'.
 
-Separators, like the `contains' statement of Fortran, are entries of the
-reserved kind `f90-ts-toc--separator-kind', which is not part of KINDS.  The
-tree function makes them with `f90-ts-toc-separator-entry'.
+Separators, like a keyword which divides the body of a structure into
+declarations and procedures, are entries of the reserved kind
+`f90-ts-toc--separator-kind', which is not part of KINDS.  The tree function
+makes them with `f90-ts-toc-separator-entry'.
 
 IDENTIFIER-CHARS is the argument of `skip-chars-forward' which matches the
 characters of an identifier.  If nil, which is the default, the identifier is
@@ -141,8 +142,30 @@ Missing function slots disable the feature, or use a neutral default."
   "List of the registered `f90-ts-toc-lang' backends.")
 
 
+(defun f90-ts-toc--lang-check-stamps (lang)
+  "Signal an error if the stamp slots of LANG do not belong together.
+The tree-sitter stamp is the root node, which `equal' does not recognize as the
+same node again, so it needs `f90-ts-toc-treesit-stamp-equal' and the other way
+round, which fails on any other stamp.  `f90-ts-toc-treesit-lang-slots' gives
+the pair, a hand-written backend must give both slots."
+  (let ((stamp (f90-ts-toc-lang-tree-stamp lang))
+        (same  (f90-ts-toc-lang-tree-stamp-equal lang))
+        (name  (f90-ts-toc-lang-name lang)))
+    (when (and (eq stamp 'treesit-buffer-root-node)
+               (not (eq same 'f90-ts-toc-treesit-stamp-equal)))
+      (error "Toc backend %s: stamp treesit-buffer-root-node needs \
+tree-stamp-equal f90-ts-toc-treesit-stamp-equal" name))
+    (when (and (eq same 'f90-ts-toc-treesit-stamp-equal)
+               (not (eq stamp 'treesit-buffer-root-node)))
+      (error "Toc backend %s: tree-stamp-equal f90-ts-toc-treesit-stamp-equal \
+needs stamp treesit-buffer-root-node" name))))
+
+
 (defun f90-ts-toc-register-lang (lang)
-  "Register the backend LANG, replacing the one with the same name."
+  "Register the backend LANG, replacing the one with the same name.
+Signal an error if its stamp slots do not belong together, see
+`f90-ts-toc--lang-check-stamps'."
+  (f90-ts-toc--lang-check-stamps lang)
   (setq f90-ts-toc--langs
         (cons lang (cl-remove (f90-ts-toc-lang-name lang)
                               f90-ts-toc--langs
@@ -214,8 +237,8 @@ TRIMMED is the trimmed span (BEG . END) of the structure, from its first to
 its last non-blank character, which the mark operations use.  An entry without
 TRIMMED, for example one made by hand, is treated as if TRIMMED were SPAN.
 DOC-BEG is the start of the doc comments before the structure, or nil.  Only
-structures have DOC-BEG, not the non-struct kinds.  The engine fills it.  Thus,
-a backend which does not set it has no doc comments, and the toc then treats
+structures have DOC-BEG, not the non-struct kinds.  The engine fills it: a
+backend which does not set it has no doc comments, and the toc then treats
 comments before a structure like any other text outside its span.
 LABEL is the text of a separator as shown in the toc buffer, and HELP its
 tooltip, nil for LABEL.  Both are nil for the entries of all other kinds, whose
@@ -227,12 +250,11 @@ text is made of their kind and name.  See `f90-ts-toc-separator-entry'."
 ;; Separators
 
 ;; A separator divides the children of an entry in sections, for example the
-;; declarations and the procedures of a Fortran module at its `contains'
-;; statement.  It is an entry of its own, which sits in the tree among the
-;; siblings it separates, in source order.  Like the entries of a single
-;; statement it has no body, no doc comments and is no structure, but it has a
-;; span. So for example registers show on its line,
-;; see `f90-ts-toc--separator-props'.
+;; declarations and the procedures of a structure at a keyword between them.
+;; It is an entry of its own, which sits in the tree among the siblings it
+;; separates, in source order.  Like the entries of a single statement it has
+;; no body, no doc comments and is no structure, but it has a span. So for
+;; example registers show on its line, see `f90-ts-toc--separator-props'.
 
 (defconst f90-ts-toc--separator-kind "separator"
   "The kind of the separator entries, see `f90-ts-toc-separator-entry'.
@@ -330,7 +352,7 @@ Default is `f90-ts-toc-variable-face'."
 ;;
 ;; Folding works on the children of an entry: an entry is expanded or
 ;; collapsed, see `f90-ts-toc--expanded-p'.  To fold some of the children of an
-;; entry on their own, for example the variables of a module without its
+;; entry on their own, for example the variables of a structure without its
 ;; procedures, they are gathered below an entry of a group kind.  A kind with a
 ;; :group property, see `f90-ts-toc-lang', names the group kind of its entries.
 
@@ -347,9 +369,11 @@ Default is `f90-ts-toc-variable-face'."
 (defun f90-ts-toc--non-struct-kind-p (kind)
   "Return non-nil if entries of KIND are made from a single statement.
 One statement may yield several entries which share one span, for example
-in fortran
+\(with different languages):
   integer :: a, b, c       (variable_declaration: entries a, b and c)
   module procedure f, g    (procedure_statement: entries f and g)
+  int a, b, c;             (declaration: entries a, b and c)
+  import f, g              (import statement: entries f and g)
 Such entries have no body and no doc comments, and cannot be narrowed to.  They
 are only associated with point on their own line.  A separator is such a kind
 too, see `f90-ts-toc--separator-props'."

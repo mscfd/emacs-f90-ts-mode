@@ -566,16 +566,17 @@ ENTRY-LINE and SRC-FILE identify the declaration to exclude."
   "Return filtered, sorted xref-items referencing ID under BACKEND.
 Drop the declaration itself and the references which the backend skips, see
 `f90-ts-toc--ref-skip-p'.
-Sort by `xref-location-group' and the line, see `f90-ts-toc--refs-line'."
-  (let ((items (xref-backend-references backend id)))
-    (seq-sort
-     #'f90-ts-toc--ref-lessp
-     (f90-ts-toc--call-with-ref-session
-      (lambda ()
-        (seq-filter
-         (lambda (item)
-           (f90-ts-toc--ref-valid-p item entry-line src-file))
-         items))))))
+Sort by `xref-location-group' and the line, see `f90-ts-toc--refs-line'.
+Asking the xref backend and filtering its answer are one reference session,
+see `f90-ts-toc--call-with-ref-session'."
+  (seq-sort
+   #'f90-ts-toc--ref-lessp
+   (f90-ts-toc--call-with-ref-session
+    (lambda ()
+      (seq-filter
+       (lambda (item)
+         (f90-ts-toc--ref-valid-p item entry-line src-file))
+       (xref-backend-references backend id))))))
 
 
 (defun f90-ts-toc--refs-fetch (marker)
