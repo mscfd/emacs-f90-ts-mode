@@ -316,6 +316,14 @@ It only exists while the toc buffer is live, see `f90-ts-toc--start'
 and `f90-ts-toc--stop'.")
 
 
+(defconst f90-ts-toc--tick-max-failures 5
+  "Number of consecutive failed ticks after which the timer is stopped.")
+
+
+(defvar f90-ts-toc--tick-failures 0
+  "Number of consecutive failed runs of `f90-ts-toc--tick'.")
+
+
 ;;;-----------------------------------------------------------------------------
 ;;; toc buffer: keymaps and menu
 
@@ -578,6 +586,7 @@ Cancel the timers and stop tracking edits in source buffers."
 The idle timer drives switching, refreshing and syncing of the toc buffer.
 Edits of all source buffers are tracked to detect stale reference lists."
   (f90-ts-toc--cancel-timers)
+  (setq f90-ts-toc--tick-failures 0)
   (f90-ts-toc--tracking-enable)
   (setq f90-ts-toc--timer
         (run-with-idle-timer f90-ts-toc-buffer-idle-delay t
@@ -750,7 +759,10 @@ so that eldoc stays quiet there."
 (defun f90-ts-toc--tick ()
   "Idle timer function of the toc buffer.
 Nothing is done unless the toc buffer is visible, so this never pops the panel
-up on its own.  The timer cancels itself once the toc buffer is gone."
+up on its own.  The timer cancels itself once the toc buffer is gone.  An error
+does not stop it at once, since it may be transient, for example a parse error
+in the middle of an edit.  Only `f90-ts-toc--tick-max-failures' failed ticks
+in a row stop it."
   (condition-case-unless-debug err
       (let ((toc-buf (get-buffer f90-ts-toc--buffer-name)))
         (if (not (buffer-live-p toc-buf))
@@ -758,11 +770,15 @@ up on its own.  The timer cancels itself once the toc buffer is gone."
           (when (get-buffer-window toc-buf 'visible)
             (f90-ts-toc--update-visible toc-buf)
             (f90-ts-toc--refresh-register-marks toc-buf)
-            (f90-ts-toc--refresh-diagnostic-marks toc-buf))))
+            (f90-ts-toc--refresh-diagnostic-marks toc-buf))
+          (setq f90-ts-toc--tick-failures 0)))
     (error
-     (f90-ts-toc--stop)
-     (message "f90-ts-toc: background update stopped: %s"
-              (error-message-string err)))))
+     (message "f90-ts-toc: background update failed: %s"
+              (error-message-string err))
+     (when (>= (cl-incf f90-ts-toc--tick-failures)
+               f90-ts-toc--tick-max-failures)
+       (f90-ts-toc--stop)
+       (message "f90-ts-toc: background update stopped after repeated errors")))))
 
 
 ;;;-----------------------------------------------------------------------------

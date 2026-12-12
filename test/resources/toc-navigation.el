@@ -955,12 +955,26 @@ Uses a fake click event on the toc window."
   "An error in the background update cancels the timer instead of repeating."
   (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
     (with-current-buffer src (f90-ts-toc-buffer-open))
-    (let ((debug-on-error nil))
-      (cl-letf (((symbol-function 'f90-ts-toc--update-visible)
-                 (lambda (_) (error "Boom")))
-                ((symbol-function 'message) #'ignore))
-        (f90-ts-toc--tick)))
-    (should-not f90-ts-toc--timer)))
+    ;; if max-failures is set to 0, then adjust the test, but for the test to
+    ;; work as expected, max-failures must be larger than 1
+    (should (> f90-ts-toc--tick-max-failures 1))
+
+    (cl-letf (((symbol-function 'f90-ts-toc--update-visible)
+               (lambda (_)
+                 (error "Boom")))
+              ((symbol-function 'message) #'ignore))
+      (let ((debug-on-error nil))
+        (cl-loop
+         repeat (1- f90-ts-toc--tick-max-failures)
+         do (f90-ts-toc--tick)))
+      (should f90-ts-toc--timer)
+
+      (setq f90-ts-toc--tick-failures 0)
+      (let ((debug-on-error nil))
+        (cl-loop
+         repeat f90-ts-toc--tick-max-failures
+         do (f90-ts-toc--tick)))
+      (should-not f90-ts-toc--timer))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--open-in-wrong-mode ()
