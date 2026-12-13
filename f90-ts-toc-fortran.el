@@ -68,6 +68,11 @@
                   (spec))
 (declare-function f90-ts-toc-treesit-user-separator-spec "f90-ts-toc-treesit"
                   (element comment-type))
+(declare-function f90-ts-toc-treesit--comment-starts-line-p "f90-ts-toc-treesit"
+                  (node))
+
+;; defined by the toc, which is optional, see `f90-ts-toc--fortran-expand'
+(defvar f90-ts-toc-include-doc-comments)
 
 
 ;;;-----------------------------------------------------------------------------
@@ -541,6 +546,87 @@ marker does not sit on an identifier."
 
 
 ;;;-----------------------------------------------------------------------------
+;; Doc comments
+;;
+;; The expanded span of a structure starts at its doc comments, see the
+;; `expand-fn' of `f90-ts-toc-treesit-spec'.
+
+(defun f90-ts-toc--fortran-prev-sibling (node)
+  "Return the previous sibling of NODE, or nil.
+If NODE is the first child of a parent which starts at the same position, use
+the previous sibling of the parent instead.  Tree-sitter may attach comments
+before the first entry of a wrapper node (like a list of declarations) to the
+wrapper's parent."
+  (cl-loop
+   for cur = node then parent
+   for parent = (treesit-node-parent cur)
+   for prev = (treesit-node-prev-sibling cur)
+   when prev
+   return prev
+   while (and parent
+              (= (treesit-node-start parent)
+                 (treesit-node-start cur)))))
+
+
+(defun f90-ts-toc--fortran-comments-adjacent-p (first second)
+  "Return non-nil if comment nodes FIRST and SECOND are on adjacent lines.
+FIRST is the earlier node.  There must be no empty line in between."
+  (save-excursion
+    (goto-char (treesit-node-end first))
+    (skip-chars-backward " \t\n")
+    (forward-line 1)
+    (= (point)
+       (progn
+         (goto-char (treesit-node-start second))
+         (line-beginning-position)))))
+
+
+(defun f90-ts-toc--fortran-doc-start (node &optional separator-p)
+  "Return the start of the doc comments before NODE, or nil.
+The doc comments are determined by the previous siblings of NODE, see
+`f90-ts-toc--fortran-prev-sibling'.  If the previous sibling is a comment, it is
+a doc comment, even if there is an empty line between it and NODE.  Further
+comments before it are doc comments as well, but only if there is no empty line
+between any two of them.  Trailing comments of a statement are not doc comments.
+SEPARATOR-P is a function (NODE), or nil.  A comment for which it returns
+non-nil is a separator, which ends the doc comments: it is not one itself and
+neither are the comments before it.
+Return the start of the first (topmost) doc comment.  The restriction of the
+buffer is ignored."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (cl-loop
+       for cur  = (f90-ts-toc--fortran-prev-sibling node)
+       then (f90-ts-toc--fortran-prev-sibling cur)
+       and last = nil
+       then cur
+       while (and cur
+                  (f90-ts-toc--fortran-comment-p cur)
+                  (f90-ts-toc-treesit--comment-starts-line-p cur)
+                  (not (and separator-p
+                            (funcall separator-p cur)))
+                  (or (null last)
+                      (f90-ts-toc--fortran-comments-adjacent-p cur last)))
+       finally return (when last
+                        (treesit-node-start last))))))
+
+
+(defun f90-ts-toc--fortran-expand (node _key trimmed separator-p)
+  "Return the expanded span of the structure NODE with the doc comments.
+This is the `expand-fn' of `f90-ts-toc-treesit-spec' for Fortran, see there for
+the arguments.  TRIMMED is the trimmed span of NODE, SEPARATOR-P tells the
+separators, which end the doc comments.  The span runs from the start of the
+doc comments, see `f90-ts-toc--fortran-doc-start', to the end of TRIMMED.  It
+is nil if there are no doc comments, or if `f90-ts-toc-include-doc-comments' is
+nil: then the doc comments are not part of the node.  A change of the option
+is used when the toc tree is built again."
+  (when (bound-and-true-p f90-ts-toc-include-doc-comments)
+    (when-let* ((beg (f90-ts-toc--fortran-doc-start node separator-p)))
+      (cons beg (cdr trimmed)))))
+
+
+;;;-----------------------------------------------------------------------------
 ;; Region operations
 
 (defun f90-ts-toc--fortran-mark-region (beg end)
@@ -589,7 +675,8 @@ the backend again, for example after the spec was changed."
          :separators     #'f90-ts-toc--fortran-separators
          :anonymous-name #'f90-ts-toc--fortran-anonymous-name
          :comment-p      #'f90-ts-toc--fortran-comment-p
-         :ref-skip-p     #'f90-ts-toc--fortran-ref-skip-p))
+         :ref-skip-p     #'f90-ts-toc--fortran-ref-skip-p
+         :expand-fn      #'f90-ts-toc--fortran-expand))
   (f90-ts-toc-register-lang
    (apply #'make-f90-ts-toc-lang
           :name             'fortran

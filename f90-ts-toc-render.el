@@ -551,7 +551,7 @@ for inserting it."
                 'f90-ts-toc-key     node-path
                 'f90-ts-toc-span    (f90-ts-toc-buffer-node-span node)
                 'f90-ts-toc-trimmed (f90-ts-toc-buffer-node-trimmed node)
-                'f90-ts-toc-doc     (f90-ts-toc-buffer-node-doc-beg node)
+                'f90-ts-toc-expanded (f90-ts-toc-buffer-node-expanded node)
                 'f90-ts-toc-nomatch dimmed
                 'mouse-face         'highlight
                 'help-echo          (f90-ts-toc-buffer-node-help node)))
@@ -903,9 +903,11 @@ captures positions before it on that line.  If no such entry is on the line,
 because it continues a statement, for example after `&', the line belongs to
 the entries of the statement whose span covers it: the last one before POS,
 or the first one if all names come later.
-If `f90-ts-toc-include-doc-comments' is non-nil, the doc comments before a
-structure belong to its entry, so a position there is associated with this
-entry.  See `f90-ts-toc--associated-entry'.  Dimmed lines, see
+A structure starts where its trimmed span starts, so a position in front of
+its name, for example on a decorator, is associated with its entry.  If the
+structure has an expanded span, which includes the doc comments before it, see
+`f90-ts-toc-include-doc-comments', a position there is associated with this
+entry as well.  See `f90-ts-toc--associated-entry'.  Dimmed lines, see
 `f90-ts-toc-filter-dim', are left out: they are associated with nothing."
   (f90-ts-toc--associated-entry
    (cl-loop
@@ -916,7 +918,10 @@ entry.  See `f90-ts-toc--associated-entry'.  Dimmed lines, see
               (not (plist-get props 'f90-ts-toc-nomatch)))
     collect (f90-ts-toc--association-item
              bol marker
-             (plist-get props 'f90-ts-toc-doc)
+             (f90-ts-toc--structure-beg
+              (plist-get props 'f90-ts-toc-kind)
+              (plist-get props 'f90-ts-toc-trimmed)
+              (plist-get props 'f90-ts-toc-expanded))
              (plist-get props 'f90-ts-toc-kind)
              (plist-get props 'f90-ts-toc-span)))
    pos))

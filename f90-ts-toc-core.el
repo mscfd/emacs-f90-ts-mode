@@ -366,16 +366,32 @@ KIND is the key of the kind, see `f90-ts-toc-lang',
 or `f90-ts-toc--separator-kind', which serves as a key.
 LABEL is the display string, HELP the (long) tooltip string.
 MARKER points into the source buffer.
-SPAN is the line based span (BEG . END) of the node in the source buffer, or
-nil, see `f90-ts-toc-entry'.  TRIMMED is its trimmed span, or nil.  Both are
-valid as long as the source buffer is not modified.
-DOC-BEG is the start of the doc comments before the node, or nil.
+TRIMMED is the trimmed span (BEG . END) of the node in the source buffer, or
+nil, and EXPANDED its expanded span, or nil, see `f90-ts-toc-entry'.  SPAN is
+the line based span, derived from TRIMMED when the node is made, see
+`f90-ts-toc--line-span'.  All three are valid as long as the source buffer is
+not modified.
 NAME is the name part of LABEL, which may be shortened, or nil.
 CHILDREN is a (possibly empty) list of child nodes.
 FOLD is `expanded' or `collapsed' if the user folded the node, nil for the
 default of its kind, see `f90-ts-toc--expanded-p'.  It is set from the fold
 records when the tree is built, see `f90-ts-toc--fold-restore'."
-  kind label marker face children help name span trimmed doc-beg fold)
+  kind label marker face children help name span trimmed expanded fold)
+
+
+(defun f90-ts-toc--line-span (trimmed)
+  "Return the line based span (BEG . END) of the structure span TRIMMED, or nil.
+The span starts at the beginning of the line of the start of TRIMMED and ends at
+the end of the line of its end.  The current buffer must be the source buffer,
+the restriction is ignored."
+  (when trimmed
+    (save-excursion
+      (save-restriction
+        (widen)
+        (cons (progn (goto-char (car trimmed))
+                     (line-beginning-position))
+              (progn (goto-char (cdr trimmed))
+                     (line-end-position)))))))
 
 
 (defun f90-ts-toc--buffer-node-from-entry (entry &optional children)
@@ -387,6 +403,7 @@ The marker is created in the current buffer, which must be the source buffer."
          (name  (f90-ts-toc-entry-name entry))
          (pos   (f90-ts-toc-entry-pos entry))
          (label (f90-ts-toc-entry-label entry))
+         (trimmed (f90-ts-toc-entry-trimmed entry))
          (separator (f90-ts-toc--separator-kind-p key)))
     (make-f90-ts-toc-buffer-node
      :kind     key
@@ -398,10 +415,13 @@ The marker is created in the current buffer, which must be the source buffer."
                    (or (f90-ts-toc-entry-help entry) label)
                  (f90-ts-toc--entry-label key name))
      :marker   (set-marker (make-marker) pos)
-     :span     (f90-ts-toc-entry-span entry)
-     :trimmed  (or (f90-ts-toc-entry-trimmed entry)
-                   (f90-ts-toc-entry-span entry))
-     :doc-beg  (f90-ts-toc-entry-doc-beg entry)
+     ;; the registers and indicators see whole lines of a structure, but only
+     ;; the statement itself for the kinds made from a single statement
+     :span     (if (f90-ts-toc--non-struct-kind-p key)
+                   trimmed
+                 (f90-ts-toc--line-span trimmed))
+     :trimmed  trimmed
+     :expanded (f90-ts-toc-entry-expanded entry)
      :face     (f90-ts-toc--entry-face key)
      :children (or children '()))))
 
@@ -964,7 +984,10 @@ current buffer."
                           (f90-ts-toc--association-item
                            node
                            (f90-ts-toc-buffer-node-marker node)
-                           (f90-ts-toc-buffer-node-doc-beg node)
+                           (f90-ts-toc--structure-beg
+                            (f90-ts-toc-buffer-node-kind node)
+                            (f90-ts-toc-buffer-node-trimmed node)
+                            (f90-ts-toc-buffer-node-expanded node))
                            (f90-ts-toc-buffer-node-kind node)
                            (f90-ts-toc-buffer-node-span node)))
                         nodes)
@@ -990,22 +1013,36 @@ Must be called with the toc buffer as current buffer."
       (cons (line-beginning-position) (line-end-position)))))
 
 
-(defun f90-ts-toc--association-item (id marker doc kind &optional span)
+(defun f90-ts-toc--structure-beg (kind trimmed expanded)
+  "Return the start of the structure of KIND for the association, or nil.
+A structure starts where its trimmed span TRIMMED starts, which is before its
+name if the structure has more in front of it, like the decorators of a Python
+function.  It starts at the start of its expanded span EXPANDED, if there is
+one, so a doc comment belongs to the entry below it.  The backend decides
+whether there is one, see `f90-ts-toc-include-doc-comments'.  The entries of
+non-struct kinds, which are associated by their position on a line, have no
+such start, and neither has an entry without a trimmed span."
+  (and trimmed
+       (not (f90-ts-toc--non-struct-kind-p kind))
+       (car (or expanded trimmed))))
+
+
+(defun f90-ts-toc--association-item (id marker beg kind &optional span)
   "Return the element for `f90-ts-toc--associated-entry' of an entry.
-ID identifies the entry, MARKER is its marker, DOC the start of its doc
-comments or nil, and KIND its kind.  SPAN is the span (BEG . END) of the
-entry, or nil, see `f90-ts-toc-buffer-node'.  It is used for the entries of
-non-struct kinds, which share the span of their statement.  The element is
-\(ID MPOS DOC KIND SPAN), where MPOS is the position of MARKER, or nil if
-MARKER does not point anywhere."
-  (list id (and marker (marker-position marker)) doc kind span))
+ID identifies the entry, MARKER is its marker, BEG the start of its structure
+or nil, see `f90-ts-toc--structure-beg', and KIND its kind.  SPAN is the span
+\(BEG . END) of the entry, or nil, see `f90-ts-toc-buffer-node'.  It is used
+for the entries of non-struct kinds, which share the span of their statement.
+The element is (ID MPOS BEG KIND SPAN), where MPOS is the position of MARKER, or
+nil if MARKER does not point anywhere.  An entry without BEG starts at MPOS."
+  (list id (and marker (marker-position marker)) beg kind span))
 
 
 (defun f90-ts-toc--associated-entry (entries pos)
   "Find the entry in ENTRIES which is associated with source position POS.
 ENTRIES is a list in the order of the source of elements made by
-`f90-ts-toc--association-item', that is (ID MPOS DOC KIND SPAN), where MPOS is
-the marker position of the entry or nil, DOC the start of its doc comments or
+`f90-ts-toc--association-item', that is (ID MPOS BEG KIND SPAN), where MPOS is
+the marker position of the entry or nil, BEG the start of its structure or
 nil, KIND its kind and SPAN its span or nil.  Entries without MPOS are
 ignored.  Return the ID of the associated entry, or nil if ENTRIES is empty.
 The rules are described in `f90-ts-toc--buffer-associated-line'.  A separator is
@@ -1013,15 +1050,13 @@ only associated with a position on its own line, behind it the entry which
 holds it is.
 Must be called with the toc buffer as current buffer."
   (pcase-let* ((`(,bol . ,eol) (f90-ts-toc--source-line-bounds pos))
-               ;; entries with a live marker, up to the line of POS.  Doc
-               ;; comments are part of the entry, so it starts before its name.
+               ;; entries with a live marker, up to the line of POS.  What
+               ;; goes with a structure, like decorators and doc comments, is
+               ;; part of the entry, so it starts before its name.
                (eligible
                 (seq-take-while
-                 (pcase-lambda (`(,_ ,mpos ,doc . ,_))
-                   (<= (or (and f90-ts-toc-include-doc-comments
-                                doc)
-                           mpos)
-                       eol))
+                 (pcase-lambda (`(,_ ,mpos ,beg . ,_))
+                   (<= (or beg mpos) eol))
                  (seq-filter #'cadr entries)))
                ;; non-struct entries only count on the line of POS
                (on-line

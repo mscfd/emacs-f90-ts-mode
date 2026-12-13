@@ -94,19 +94,6 @@
     (should (consp (f90-ts-toc--buffer-entry-span)))))
 
 
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--toggle-doc-comments ()
-  "Toggling doc comments flips `f90-ts-toc-include-doc-comments'."
-  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
-    (with-current-buffer src (f90-ts-toc-buffer-open))
-    (should-not f90-ts-toc-include-doc-comments)
-    (with-current-buffer f90-ts-toc--buffer-name
-      (f90-ts-toc-buffer-toggle-doc-comments))
-    (should f90-ts-toc-include-doc-comments)
-    (with-current-buffer f90-ts-toc--buffer-name
-      (f90-ts-toc-buffer-toggle-doc-comments))
-    (should-not f90-ts-toc-include-doc-comments)))
-
-
 ;;;-----------------------------------------------------------------------------
 ;; doc comments, spans and node operations (real grammar)
 
@@ -146,29 +133,30 @@ end module
 
 (defconst f90-ts-mode-test--toc-doc-text-tree
   `(nil ((,(make-f90-ts-toc-entry :key "module" :name "m"
-                                  :pos 49 :span '(42 . 435) :trimmed '(42 . 435)
-                                  :doc-beg 24))
+                                  :pos 49 :trimmed '(42 . 435)
+                                  :expanded '(24 . 435)))
          ((,(make-f90-ts-toc-entry :key "derived_type_definition" :name "t"
-                                   :pos 76 :span '(69 . 130) :trimmed '(71 . 130)
-                                   :doc-beg 53))
+                                   :pos 76 :trimmed '(71 . 130)
+                                   :expanded '(53 . 130)))
           ((,(make-f90-ts-toc-entry :key "variable_declaration" :name "i"
-                                    :pos 93 :span '(82 . 94) :trimmed '(82 . 94)))))
+                                    :pos 93 :trimmed '(82 . 94)))))
          ((,(make-f90-ts-toc-entry :key "interface" :name "gen"
-                                   :pos 188 :span '(176 . 238) :trimmed '(178 . 238)
-                                   :doc-beg 134))
+                                   :pos 188 :trimmed '(178 . 238)
+                                   :expanded '(134 . 238)))
           ((,(make-f90-ts-toc-entry :key "procedure_statement" :name "sub1"
-                                    :pos 214 :span '(197 . 218) :trimmed '(197 . 218)))))
+                                    :pos 214 :trimmed '(197 . 218)))))
          ((,(f90-ts-toc-separator-entry
-             240 "---contains---" "contains" '(240 . 248) '(240 . 248))))
+             240 "---contains---" "contains" '(240 . 248))))
          ((,(make-f90-ts-toc-entry :key "subroutine" :name "s"
-                                   :pos 325 :span '(312 . 345) :trimmed '(314 . 345)
-                                   :doc-beg 294)))
+                                   :pos 325 :trimmed '(314 . 345)
+                                   :expanded '(294 . 345))))
          ((,(make-f90-ts-toc-entry :key "function" :name "f"
-                                   :pos 406 :span '(395 . 424) :trimmed '(397 . 424)
-                                   :doc-beg 367)))))
+                                   :pos 406 :trimmed '(397 . 424)
+                                   :expanded '(367 . 424))))))
   "Sparse toc tree of `f90-ts-mode-test--toc-doc-text' from the real grammar.
-See `f90-ts-mode-test--toc-text-tree'.  The entries of structures have the
-start of their doc comments in DOC-BEG, and their span extends to line bounds.")
+See `f90-ts-mode-test--toc-text-tree'.  The entries of structures with doc
+comments have the expanded span, which starts at their doc comments and ends at
+the end of the trimmed span.")
 
 
 (defun f90-ts-mode-test--toc-line-of (pos)
@@ -177,23 +165,26 @@ start of their doc comments in DOC-BEG, and their span extends to line bounds.")
 
 
 (defun f90-ts-mode-test--toc-entry-info (src)
-  "Return a list (NAME DOC-LINE BEG-LINE END-LINE) per entry for SRC."
+  "Return a list (NAME DOC-LINE BEG-LINE END-LINE) per entry for SRC.
+The nodes have their doc comments, whatever `f90-ts-toc-include-doc-comments'
+is in the test."
   (with-current-buffer src
-    (mapcan
-     (lambda (entries)
-       (mapcar
-        (lambda (entry)
-          (let ((span (f90-ts-toc-entry-span entry)))
-            (list (f90-ts-toc-entry-name entry)
-                  (f90-ts-mode-test--toc-line-of
-                   (f90-ts-toc-entry-doc-beg entry))
-                  (f90-ts-mode-test--toc-line-of (car span))
-                  (f90-ts-mode-test--toc-line-of (cdr span)))))
-        entries))
-     (hash-table-values
-      (f90-ts-toc-treesit--node-table
-       f90-ts-toc--fortran-spec
-       (treesit-buffer-root-node))))))
+    (let ((f90-ts-toc-include-doc-comments t))
+      (mapcan
+       (lambda (entries)
+         (mapcar
+          (lambda (entry)
+            (let ((span (f90-ts-toc-entry-trimmed entry)))
+              (list (f90-ts-toc-entry-name entry)
+                    (f90-ts-mode-test--toc-line-of
+                     (car (f90-ts-toc-entry-expanded entry)))
+                    (f90-ts-mode-test--toc-line-of (car span))
+                    (f90-ts-mode-test--toc-line-of (cdr span)))))
+          entries))
+       (hash-table-values
+        (f90-ts-toc-treesit--node-table
+         f90-ts-toc--fortran-spec
+         (treesit-buffer-root-node)))))))
 
 
 (defun f90-ts-mode-test--toc-span-of (src begin-regexp end-regexp)
@@ -271,37 +262,37 @@ end module
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--sync-doc-comments ()
-  "A doc comment belongs to its entry only if enabled."
+  "A doc comment belongs to its entry only if the nodes have doc comments."
   (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-doc-text
     (let ((pos (with-current-buffer src
                  (f90-ts-mode-test--toc-pos "doc line 2 of gen"))))
       ;; without doc comments the previous entry is selected
       (should (equal (f90-ts-mode-test--toc-sync-at-pos src pos)
-                     "type: t"))
-      (let ((f90-ts-toc-include-doc-comments t))
-        (with-current-buffer f90-ts-toc--buffer-name
-          (setq f90-ts-toc--buffer-last-sync-pos nil))
-        (should (equal (f90-ts-mode-test--toc-sync-at-pos src pos)
-                       "ifc: gen"))
-        ;; first and second doc line of s: only the adjacent block counts
-        (should (equal (f90-ts-mode-test--toc-sync-at-match src "second doc of s")
-                       "subr: s"))
-        ;; separated from the doc block of s by an empty line, so it is no
-        ;; doc comment of s
-        (should (equal (f90-ts-mode-test--toc-sync-at-match src "first doc of s")
-                       "mod: m"))
-        ;; comment which is not adjacent to the doc block of f
-        (should (equal (f90-ts-mode-test--toc-sync-at-match src "not adjacent")
-                       "subr: s"))
-        (should (equal (f90-ts-mode-test--toc-sync-at-match src "adjacent a")
-                       "fun: f"))
-        (should (equal (f90-ts-mode-test--toc-sync-at-match src "adjacent b")
-                       "fun: f"))
-        (should (equal (f90-ts-mode-test--toc-sync-at-match src "doc of module m")
-                       "mod: m"))
-        ;; the file header is not a doc comment
-        (should (equal (f90-ts-mode-test--toc-sync-at-match src "file header")
-                       "mod: m"))))))
+                     "type: t"))))
+  (f90-ts-mode-test--toc-with-real-doc src f90-ts-mode-test--toc-doc-text
+    (let ((pos (with-current-buffer src
+                 (f90-ts-mode-test--toc-pos "doc line 2 of gen"))))
+      (should (equal (f90-ts-mode-test--toc-sync-at-pos src pos)
+                     "ifc: gen"))
+      ;; first and second doc line of s: only the adjacent block counts
+      (should (equal (f90-ts-mode-test--toc-sync-at-match src "second doc of s")
+                     "subr: s"))
+      ;; separated from the doc block of s by an empty line, so it is no
+      ;; doc comment of s
+      (should (equal (f90-ts-mode-test--toc-sync-at-match src "first doc of s")
+                     "mod: m"))
+      ;; comment which is not adjacent to the doc block of f
+      (should (equal (f90-ts-mode-test--toc-sync-at-match src "not adjacent")
+                     "subr: s"))
+      (should (equal (f90-ts-mode-test--toc-sync-at-match src "adjacent a")
+                     "fun: f"))
+      (should (equal (f90-ts-mode-test--toc-sync-at-match src "adjacent b")
+                     "fun: f"))
+      (should (equal (f90-ts-mode-test--toc-sync-at-match src "doc of module m")
+                     "mod: m"))
+      ;; the file header is not a doc comment
+      (should (equal (f90-ts-mode-test--toc-sync-at-match src "file header")
+                     "mod: m")))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--mark-node ()
@@ -321,28 +312,36 @@ end module
       (should-not (f90-ts-mode-test--toc-region-of src)))))
 
 
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--mark-node-with-doc ()
-  "The variant with doc comments starts at the first doc comment."
-  (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-doc-text
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--mark-node-expanded ()
+  "The expanded variant starts at the first doc comment."
+  (f90-ts-mode-test--toc-with-real-doc src f90-ts-mode-test--toc-doc-text
     (f90-ts-mode-test--toc-select-entry "fun: f")
-    (f90-ts-toc-buffer-mark-node-with-doc)
+    (f90-ts-toc-buffer-mark-node-expanded)
     (should (equal (f90-ts-mode-test--toc-region-of src)
                    (f90-ts-mode-test--toc-span-of src "! adjacent a" "end function")))
-    ;; a node without doc comments gets the plain span
+    ;; a node without expanded span gets the trimmed span
     (f90-ts-mode-test--toc-select-entry "var: i")
-    (f90-ts-toc-buffer-mark-node-with-doc)
+    (f90-ts-toc-buffer-mark-node-expanded)
     (should (equal (f90-ts-mode-test--toc-region-of src)
                    (f90-ts-mode-test--toc-span-of src "integer :: i" "")))))
 
 
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--mark-node-ignores-doc-option ()
-  "Marking does not depend on `f90-ts-toc-include-doc-comments'."
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--mark-node-expanded-without-doc ()
+  "Without doc comments in the nodes the expanded variant marks the trimmed span."
   (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-doc-text
-    (let ((f90-ts-toc-include-doc-comments t))
-      (f90-ts-mode-test--toc-select-entry "fun: f")
-      (f90-ts-toc-buffer-mark-node)
-      (should (equal (f90-ts-mode-test--toc-region-of src)
-                     (f90-ts-mode-test--toc-span-of src "function f()" "end function"))))))
+    (f90-ts-mode-test--toc-select-entry "fun: f")
+    (f90-ts-toc-buffer-mark-node-expanded)
+    (should (equal (f90-ts-mode-test--toc-region-of src)
+                   (f90-ts-mode-test--toc-span-of src "function f()" "end function")))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--mark-node-ignores-expanded ()
+  "Plain marking uses the trimmed span, also if the node has an expanded span."
+  (f90-ts-mode-test--toc-with-real-doc src f90-ts-mode-test--toc-doc-text
+    (f90-ts-mode-test--toc-select-entry "fun: f")
+    (f90-ts-toc-buffer-mark-node)
+    (should (equal (f90-ts-mode-test--toc-region-of src)
+                   (f90-ts-mode-test--toc-span-of src "function f()" "end function")))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--mark-node-switches-marked-node ()
@@ -395,15 +394,14 @@ end module
         (should (memq src updated))))))
 
 
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--narrow-node-doc-option ()
-  "Narrowing includes doc comments if the option is set."
-  (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-doc-text
-    (let ((f90-ts-toc-include-doc-comments t))
-      (f90-ts-mode-test--toc-select-entry "fun: f")
-      (f90-ts-toc-buffer-narrow-node)
-      (with-current-buffer src
-        (should (= (point-min)
-                   (car (f90-ts-mode-test--toc-span-of src "! adjacent a" "end function"))))))))
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--narrow-node-expanded ()
+  "Narrowing includes the doc comments if the nodes have them."
+  (f90-ts-mode-test--toc-with-real-doc src f90-ts-mode-test--toc-doc-text
+    (f90-ts-mode-test--toc-select-entry "fun: f")
+    (f90-ts-toc-buffer-narrow-node)
+    (with-current-buffer src
+      (should (= (point-min)
+                 (car (f90-ts-mode-test--toc-span-of src "! adjacent a" "end function")))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--narrow-node-other-node ()
@@ -580,7 +578,7 @@ Operations like selection of an entry are not allowed outside narrowed region."
           (restriction (with-current-buffer src (cons (point-min) (point-max)))))
       (cl-loop
        for command in '(f90-ts-toc-buffer-mark-node
-                        f90-ts-toc-buffer-mark-node-with-doc
+                        f90-ts-toc-buffer-mark-node-expanded
                         f90-ts-toc-buffer-comment-node)
        do (progn
             (f90-ts-mode-test--toc-select-entry "fun: f")
@@ -596,13 +594,15 @@ Operations like selection of an entry are not allowed outside narrowed region."
       (should (f90-ts-mode-test--toc-region-of src)))))
 
 
-(f90-ts-mode-test-defsub f90-ts-mode-test--toc--mark-with-doc-needs-doc-in-restriction ()
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--mark-expanded-needs-expanded-in-restriction ()
   "Narrowed to the plain node, the doc comments are outside the restriction."
-  (f90-ts-mode-test--toc-with-real src f90-ts-mode-test--toc-doc-text
+  (f90-ts-mode-test--toc-with-real-doc src f90-ts-mode-test--toc-doc-text
+    (let ((trimmed (f90-ts-mode-test--toc-span-of
+                    src "function f()" "end function")))
+      (with-current-buffer src
+        (narrow-to-region (car trimmed) (cdr trimmed))))
     (f90-ts-mode-test--toc-select-entry "fun: f")
-    (f90-ts-toc-buffer-narrow-node)
-    (f90-ts-mode-test--toc-select-entry "fun: f")
-    (should-error (f90-ts-toc-buffer-mark-node-with-doc) :type 'user-error)
+    (should-error (f90-ts-toc-buffer-mark-node-expanded) :type 'user-error)
     (f90-ts-mode-test--toc-select-entry "fun: f")
     (f90-ts-toc-buffer-mark-node)
     (should (f90-ts-mode-test--toc-region-of src))))
@@ -631,7 +631,7 @@ The list is in the order of the source.  The lines are those of the span."
                           (lambda (a b)
                             (< (f90-ts-toc-entry-pos a)
                                (f90-ts-toc-entry-pos b))))
-       for span = (f90-ts-toc-entry-span entry)
+       for span = (f90-ts-toc-entry-trimmed entry)
        collect (list (f90-ts-toc-entry-label entry)
                      (f90-ts-mode-test--toc-line-of (car span))
                      (f90-ts-mode-test--toc-line-of (cdr span)))))))
@@ -703,24 +703,24 @@ end module
 
 (defconst f90-ts-mode-test--toc-nested-text-tree
   `(nil ((,(make-f90-ts-toc-entry :key "module" :name "m"
-                                  :pos 8 :span '(1 . 180) :trimmed '(1 . 180)))
+                                  :pos 8 :trimmed '(1 . 180)))
          ((,(make-f90-ts-toc-entry :key "variable_declaration" :name "mv"
-                                   :pos 23 :span '(12 . 25) :trimmed '(12 . 25))))
+                                   :pos 23 :trimmed '(12 . 25))))
          ((,(f90-ts-toc-separator-entry
-             26 "---contains---" "contains" '(26 . 34) '(26 . 34))))
+             26 "---contains---" "contains" '(26 . 34))))
          ((,(make-f90-ts-toc-entry :key "subroutine" :name "s"
                                    :pos 48
-                                   :span '(35 . 137) :trimmed '(37 . 137)))
+                                   :trimmed '(37 . 137)))
           ((,(make-f90-ts-toc-entry :key "variable_declaration" :name "a"
-                                    :pos 65 :span '(54 . 69) :trimmed '(54 . 69))
+                                    :pos 65 :trimmed '(54 . 69))
             ,(make-f90-ts-toc-entry :key "variable_declaration" :name "b"
-                                    :pos 68 :span '(54 . 69) :trimmed '(54 . 69))))
+                                    :pos 68 :trimmed '(54 . 69))))
           ((,(f90-ts-toc-separator-entry
-              72 "---contains---" "contains" '(72 . 80) '(72 . 80))))
+              72 "---contains---" "contains" '(72 . 80))))
           ((,(make-f90-ts-toc-entry :key "subroutine" :name "inner"
-                                    :pos 96 :span '(81 . 120) :trimmed '(85 . 120)))))
+                                    :pos 96 :trimmed '(85 . 120)))))
          ((,(make-f90-ts-toc-entry :key "subroutine" :name "t"
-                                   :pos 151 :span '(138 . 169) :trimmed '(140 . 169))))))
+                                   :pos 151 :trimmed '(140 . 169))))))
   "Sparse toc tree of `f90-ts-mode-test--toc-nested-text' from the real grammar.
 See `f90-ts-mode-test--toc-text-tree'.")
 

@@ -39,12 +39,14 @@
 
 (defmacro f90-ts-mode-test--toc-with-root (root text &rest body)
   "Run BODY with ROOT bound to the root node of the parse of TEXT.
-TEXT is parsed in a temporary `f90-ts-mode' buffer, which is current in BODY."
+TEXT is parsed in a temporary `f90-ts-mode' buffer, which is current in BODY.
+`f90-ts-toc-include-doc-comments' is set, so the structures have doc comments."
   (declare (indent 2))
   `(with-temp-buffer
      (insert ,text)
      (f90-ts-mode)
-     (let ((,root (treesit-buffer-root-node)))
+     (let ((,root (treesit-buffer-root-node))
+           (f90-ts-toc-include-doc-comments t))
        ,@body)))
 
 
@@ -390,33 +392,34 @@ The separators are entries as well, see `f90-ts-mode-test--toc--tree-separator-e
         (should (= (f90-ts-toc-entry-pos (car module))
                    (+ (f90-ts-mode-test--toc-text-pos text "module m")
                       (length "module "))))
-        (should-not (f90-ts-toc-entry-doc-beg (car module)))
+        (should-not (f90-ts-toc-entry-expanded (car module)))
         ;; one struct node with two names: one entry each, in source order
         (should (equal (mapcar #'f90-ts-toc-entry-name (car decls)) '("a" "b")))
         (should (cl-every (lambda (e)
                             (equal (f90-ts-toc-entry-key e)
                                    "variable_declaration"))
                           (car decls)))
-        (should (equal (f90-ts-toc-entry-span (nth 0 (car decls)))
-                       (f90-ts-toc-entry-span (nth 1 (car decls)))))
-        (should (equal (f90-ts-toc-entry-span (caar decls))
+        (should (equal (f90-ts-toc-entry-trimmed (nth 0 (car decls)))
+                       (f90-ts-toc-entry-trimmed (nth 1 (car decls)))))
+        (should (equal (f90-ts-toc-entry-trimmed (caar decls))
                        (f90-ts-toc-treesit--node-span-trimmed decl-node)))
-        ;; lines have no doc comments, even if there is one
-        (should (f90-ts-toc-treesit--doc-start (f90-ts-mode-test--toc-spec) decl-node))
-        (should-not (cl-some #'f90-ts-toc-entry-doc-beg (car decls)))
+        ;; lines have no expanded span, even if there is a doc comment
+        (should (f90-ts-toc--fortran-doc-start decl-node))
+        (should-not (cl-some #'f90-ts-toc-entry-expanded (car decls)))
         ;; structures have the doc comments
         (should (equal (mapcar #'f90-ts-toc-entry-name type) '("t")))
-        (should (= (f90-ts-toc-entry-doc-beg (car type))
-                   (f90-ts-mode-test--toc-text-pos text "!> doc of t")))
+        (should (equal (f90-ts-toc-entry-expanded (car type))
+                       (cons (f90-ts-mode-test--toc-text-pos text "!> doc of t")
+                             (cdr (f90-ts-toc-entry-trimmed (car type))))))
         ;; the type-bound procedure is a line, like a variable
         (let ((bound (car (funcall entries "procedure_statement"))))
           (should (equal (mapcar #'f90-ts-toc-entry-key bound)
                          '("procedure_statement")))
           (should (equal (mapcar #'f90-ts-toc-entry-name bound) '("p")))
-          (should-not (cl-some #'f90-ts-toc-entry-doc-beg bound)))
+          (should-not (cl-some #'f90-ts-toc-entry-expanded bound)))
         ;; subroutine
         (should (equal (mapcar #'f90-ts-toc-entry-name sub) '("s")))
-        (should-not (f90-ts-toc-entry-doc-beg (car sub)))
+        (should-not (f90-ts-toc-entry-expanded (car sub)))
         ;; the `contains' statements: the one of the type comes first
         (let ((contains (f90-ts-mode-test--toc-nodes root "contains_statement")))
           (should (= (length contains) 2))
@@ -459,7 +462,7 @@ The separators are entries as well, see `f90-ts-mode-test--toc--tree-separator-e
          for node in listed
          do (let ((entry (car (gethash node table))))
               (should (equal (f90-ts-toc-entry-key entry) "procedure_statement"))
-              (should-not (f90-ts-toc-entry-doc-beg entry))))))))
+              (should-not (f90-ts-toc-entry-expanded entry))))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-node-table-type-bound ()
@@ -496,8 +499,8 @@ Each name of a statement is an entry, they share the span of the statement."
                                   es))
                 (should (f90-ts-toc--non-struct-kind-p (cdr spec)))
                 (should (cl-every (lambda (e)
-                                    (equal (f90-ts-toc-entry-span e)
-                                           (f90-ts-toc-entry-span (car es))))
+                                    (equal (f90-ts-toc-entry-trimmed e)
+                                           (f90-ts-toc-entry-trimmed (car es))))
                                   es)))))
       ;; the `contains' of the type is a separator entry, with its position
       (let ((contains (car (f90-ts-mode-test--toc-nodes
@@ -573,11 +576,10 @@ It is made as in `f90-ts-toc-treesit--node-table'."
         (should (equal (f90-ts-toc-entry-help entry) "contains"))
         (should-not (f90-ts-toc-entry-name entry))
         (should (= (f90-ts-toc-entry-pos entry) pos))
-        (should (equal (f90-ts-toc-entry-span entry)
-                       (cons pos (+ pos (length "contains")))))
+        ;; the trimmed span of a separator is also its line based span
         (should (equal (f90-ts-toc-entry-trimmed entry)
-                       (f90-ts-toc-entry-span entry)))
-        (should-not (f90-ts-toc-entry-doc-beg entry))))))
+                       (cons pos (+ pos (length "contains")))))
+        (should-not (f90-ts-toc-entry-expanded entry))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-separator-nesting ()
@@ -648,7 +650,7 @@ It is made as in `f90-ts-toc-treesit--node-table'."
         (let* ((table (f90-ts-toc-treesit--node-table spec root))
                (type  (car (f90-ts-mode-test--toc-nodes
                             root "derived_type_definition"))))
-          (should (= (f90-ts-toc-entry-doc-beg (car (gethash type table)))
+          (should (= (car (f90-ts-toc-entry-expanded (car (gethash type table))))
                      (f90-ts-mode-test--toc-text-pos
                       f90-ts-mode-test--toc-heading-text "!!! types"))))))
     ;; with the heading as separator the type has no doc comments
@@ -659,9 +661,12 @@ It is made as in `f90-ts-toc-treesit--node-table'."
                (type  (car (f90-ts-mode-test--toc-nodes
                             root "derived_type_definition")))
                (seps  (f90-ts-mode-test--toc-separator-table root)))
-          (should-not (f90-ts-toc-entry-doc-beg (car (gethash type table))))
-          (should-not (f90-ts-toc-treesit--doc-start spec type seps))
-          (should (f90-ts-toc-treesit--doc-start spec type)))))))
+          (should-not (f90-ts-toc-entry-expanded (car (gethash type table))))
+          (should-not (f90-ts-toc--fortran-doc-start
+                       type
+                       (lambda (n)
+                         (f90-ts-toc-treesit--separator-node-p n seps))))
+          (should (f90-ts-toc--fortran-doc-start type)))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-separator-in ()

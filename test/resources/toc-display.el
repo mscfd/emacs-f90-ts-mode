@@ -566,7 +566,7 @@ below the header."
     (with-current-buffer src
       (let ((node (f90-ts-toc--buffer-node-from-entry
                    (f90-ts-toc-separator-entry
-                    12 "-- part --" "the part" '(12 . 20) '(12 . 20))))
+                    12 "-- part --" "the part" '(12 . 20))))
             (plain (f90-ts-toc--buffer-node-from-entry
                     (f90-ts-toc-separator-entry 12 "-- part --"))))
         (should (equal (f90-ts-toc-buffer-node-kind node)
@@ -580,7 +580,7 @@ below the header."
         ;; a separator has a span, so registers are shown on its line
         (should (equal (f90-ts-toc-buffer-node-span node) '(12 . 20)))
         (should (equal (f90-ts-toc-buffer-node-trimmed node) '(12 . 20)))
-        (should-not (f90-ts-toc-buffer-node-doc-beg node))
+        (should-not (f90-ts-toc-buffer-node-expanded node))
         ;; the tooltip is the label unless there is one
         (should (equal (f90-ts-toc-buffer-node-help plain) "-- part --"))
         ;; a separator is not a structure
@@ -930,7 +930,7 @@ match of the first regexp."
 The comments are siblings of the tree also across an empty line, so the block
 of `comment-block-regexp' spans it.  Only the comments of the block are
 affected: an empty line still ends the doc comments, see
-`f90-ts-toc-treesit--doc-start'."
+`f90-ts-toc--fortran-doc-start'."
   (let ((text "module m\n  ! first: ab\n\n  ! x\n  integer :: v\nend module\n"))
     (f90-ts-mode-test--toc-with-separators
         '((comment-block-regexp ("!\\s-*first: \\(?1:\\w+\\)" "!\\s-*x$") "\\1"))
@@ -946,7 +946,7 @@ affected: an empty line still ends the doc comments, see
   "The comments of a block are no doc comments of the entry below it.
 They are in the separator table, and a comment which is a separator ends the
 doc comments, so neither the block nor the comment above it are doc comments
-of the subroutine, see `f90-ts-toc-treesit--doc-start'.  Only the comment below
+of the subroutine, see `f90-ts-toc--fortran-doc-start'.  Only the comment below
 the block is one.  Without the separators, all the comments above the
 subroutine are its doc comments."
   (cl-labels
@@ -968,13 +968,13 @@ subroutine are its doc comments."
           ;; the doc comments of s start at the comment below the block
           (f90-ts-mode-test--toc-with-separators
               f90-ts-mode-test--toc-separators-regexps
-            (should (equal (f90-ts-toc-entry-doc-beg
-                            (entry "s" (cdr (f90-ts-mode-test--toc-real-tree text))))
+            (should (equal (car (f90-ts-toc-entry-expanded
+                                  (entry "s" (cdr (f90-ts-mode-test--toc-real-tree text)))))
                            below)))
           ;; without the separators, the comment above the block is one as well
           (f90-ts-mode-test--toc-with-separators nil
-            (should (equal (f90-ts-toc-entry-doc-beg
-                            (entry "s" (cdr (f90-ts-mode-test--toc-real-tree text))))
+            (should (equal (car (f90-ts-toc-entry-expanded
+                                  (entry "s" (cdr (f90-ts-mode-test--toc-real-tree text)))))
                            above))))))))
 
 
@@ -1076,19 +1076,19 @@ end module
 
 (defconst f90-ts-mode-test--toc-iface-text-tree
   `(nil ((,(make-f90-ts-toc-entry :key "module" :name "m"
-                                  :pos 8 :span '(1 . 192) :trimmed '(1 . 192)))
+                                  :pos 8 :trimmed '(1 . 192)))
          ((,(make-f90-ts-toc-entry :key "interface" :name "gen"
-                                   :pos 22 :span '(10 . 105) :trimmed '(12 . 105)))
+                                   :pos 22 :trimmed '(12 . 105)))
           ((,(make-f90-ts-toc-entry :key "procedure_statement" :name "sub1"
-                                    :pos 48 :span '(31 . 52) :trimmed '(31 . 52))))
+                                    :pos 48 :trimmed '(31 . 52))))
           ((,(make-f90-ts-toc-entry :key "procedure_statement" :name "sub2"
-                                    :pos 75 :span '(58 . 85) :trimmed '(58 . 85))
+                                    :pos 75 :trimmed '(58 . 85))
             ,(make-f90-ts-toc-entry :key "procedure_statement" :name "sub3"
-                                    :pos 81 :span '(58 . 85) :trimmed '(58 . 85)))))
+                                    :pos 81 :trimmed '(58 . 85)))))
          ((,(make-f90-ts-toc-entry :key "interface" :name f90-ts-toc--fortran-unnamed-interface-name
-                                   :pos 108 :span '(106 . 181) :trimmed '(108 . 181)))
+                                   :pos 108 :trimmed '(108 . 181)))
           ((,(make-f90-ts-toc-entry :key "subroutine" :name "fs"
-                                    :pos 141 :span '(118 . 165) :trimmed '(123 . 165)))))))
+                                    :pos 141 :trimmed '(123 . 165)))))))
   "Sparse toc tree of `f90-ts-mode-test--toc-iface-text', from the real grammar.
 See `f90-ts-mode-test--toc-text-tree'.  The unnamed interface has the
 placeholder name `f90-ts-toc--fortran-unnamed-interface-name' and
@@ -1412,11 +1412,11 @@ end module
 
 (defconst f90-ts-mode-test--toc-long-text-tree
   `(nil ((,(make-f90-ts-toc-entry :key "module" :name "a_rather_long_module_name"
-                                  :pos 8 :span '(1 . 128) :trimmed '(1 . 128)))
+                                  :pos 8 :trimmed '(1 . 128)))
          ((,(f90-ts-toc-separator-entry
-             34 "---contains---" "contains" '(34 . 42) '(34 . 42))))
+             34 "---contains---" "contains" '(34 . 42))))
          ((,(make-f90-ts-toc-entry :key "subroutine" :name "very_long_subroutine_name_which_does_not_fit"
-                                   :pos 56 :span '(43 . 117) :trimmed '(45 . 117))))))
+                                   :pos 56 :trimmed '(45 . 117))))))
   "Sparse toc tree of `f90-ts-mode-test--toc-long-text' from the real grammar.
 See `f90-ts-mode-test--toc-text-tree'.")
 

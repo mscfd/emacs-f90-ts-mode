@@ -235,15 +235,27 @@ The hooks, which are given raw nodes, are
     It is called for the leaf node of a reference and its ancestors.
     For example, this is used to skip fortran end statements and references
     within fortran use statements.
+  EXPAND-FN (NODE KEY TRIMMED SEPARATOR-P): the expanded span of a structure,
+    see `f90-ts-toc-entry', or nil.  NODE is the structure node, KEY the key of
+    its kind and TRIMMED its trimmed span (BEG . END).  The function returns a
+    span (BEG . END), which is made to contain TRIMMED, so it can only add to
+    the structure.  What belongs to the structure itself, like the decorators of
+    a Python function, is not added here but part of the node the query
+    captures.  What goes with it, most often the doc comments, is up to the
+    backend.  SEPARATOR-P is a function (NODE) which returns non-nil if NODE is
+    a separator node or part of a block of separator comments, so that the
+    backend can end the doc comments there.  The buffer is widened while the
+    function runs.  The function may look at a user option, as long as the tree
+    is built again when the option changes.
 For a missing hook a default is used (no name, no comment, no reference is
-skipped).
+skipped, and no structure has an expanded span).
 
 CACHE is used by the engine for data derived from QUERIES, SEPARATOR-CACHE for
 the compiled queries of SEPARATORS.  Both slots are managed by
 `f90-ts-toc-treesit-cache' and hold nil or (KEYS . VALUE), not the value
 alone."
   language queries anonymous separators
-  anonymous-name comment-p ref-skip-p
+  anonymous-name comment-p ref-skip-p expand-fn
   cache separator-cache)
 
 
@@ -354,45 +366,11 @@ non-blank character of NODE."
             (point)))))
 
 
-(defun f90-ts-toc-treesit--node-span-line-bounds (node)
-  "Return the line based span of NODE as cons cell (BEG . END).
-This is the trimmed span extended to the start of the line of BEG and the end
-of the line of END, see `f90-ts-toc-treesit--node-span-trimmed'."
-  (save-excursion
-    (cons (progn
-            (goto-char (treesit-node-start node))
-            (skip-chars-forward " \t\n\r\f")
-            (beginning-of-line)
-            (point))
-          (progn
-            (goto-char (treesit-node-end node))
-            (skip-chars-backward " \t\n\r\f")
-            (end-of-line)
-            (point)))))
-
-
 (defun f90-ts-toc-treesit--comment-p (spec node)
   "Return non-nil if NODE is a comment, according to the hook of SPEC."
   (and node
        (when-let* ((fn (f90-ts-toc-treesit-spec-comment-p spec)))
          (funcall fn node))))
-
-
-(defun f90-ts-toc-treesit--prev-sibling (node)
-  "Return the previous sibling of NODE, or nil.
-If NODE is the first child of a parent which starts at the same position, use
-the previous sibling of the parent instead.  Tree-sitter may attach comments
-before the first entry of a wrapper node (like a list of declarations) to the
-wrapper's parent."
-  (cl-loop
-   for cur = node then parent
-   for parent = (treesit-node-parent cur)
-   for prev = (treesit-node-prev-sibling cur)
-   when prev
-   return prev
-   while (and parent
-              (= (treesit-node-start parent)
-                 (treesit-node-start cur)))))
 
 
 (defun f90-ts-toc-treesit--comment-starts-line-p (node)
@@ -404,52 +382,6 @@ This excludes trailing comments of a statement."
       (beginning-of-line)
       (skip-chars-forward " \t")
       (= pos (point)))))
-
-
-(defun f90-ts-toc-treesit--comments-adjacent-p (first second)
-  "Return non-nil if comment nodes FIRST and SECOND are on adjacent lines.
-FIRST is the earlier node.  There must be no empty line in between."
-  (save-excursion
-    (goto-char (treesit-node-end first))
-    (skip-chars-backward " \t\n")
-    (forward-line 1)
-    (= (point)
-       (progn
-         (goto-char (treesit-node-start second))
-         (line-beginning-position)))))
-
-
-(defun f90-ts-toc-treesit--doc-start (spec node &optional separators)
-  "Return the start of the doc comments before NODE, or nil.
-The comments are recognized by the hook of SPEC.  The doc comments are
-determined by the previous siblings of NODE, see
-`f90-ts-toc-treesit--prev-sibling'.  If the previous sibling is a comment, it is
-a doc comment, even if there is an empty line between it and NODE.  Further
-comments before it are doc comments as well, but only if there is no empty line
-between any two of them.  Trailing comments of a statement are not doc comments.
-A comment which is a separator ends the doc comments, it is not one itself and
-neither are the comments before it.  SEPARATORS is the table of
-`f90-ts-toc-treesit--separator-table', or nil.
-Return the start of the first (topmost) doc comment.  The restriction of the
-buffer is ignored."
-  (save-excursion
-    (save-restriction
-      (widen)
-      (cl-loop
-       for cur  = (f90-ts-toc-treesit--prev-sibling node)
-       then (f90-ts-toc-treesit--prev-sibling cur)
-       and last = nil
-       then cur
-       while (and cur
-                  (f90-ts-toc-treesit--comment-p spec cur)
-                  (f90-ts-toc-treesit--comment-starts-line-p cur)
-                  (not (and separators
-                            (f90-ts-toc-treesit--separator-node-p
-                             cur separators)))
-                  (or (null last)
-                      (f90-ts-toc-treesit--comments-adjacent-p cur last)))
-       finally return (when last
-                        (treesit-node-start last))))))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -553,40 +485,60 @@ ROOT must be the root node of the widened buffer, see
      finally return groups)))
 
 
+(defun f90-ts-toc-treesit--expanded (spec struct-node key trimmed separators)
+  "Return the expanded span of STRUCT-NODE of kind KEY, or nil if it has none.
+TRIMMED is the trimmed span of STRUCT-NODE, SEPARATORS the table of
+`f90-ts-toc-treesit--separator-table'.  The span is made by the `expand-fn' of
+SPEC, which gets a predicate for the separator nodes of SEPARATORS.  Without an
+`expand-fn' there is no expanded span.  The span always contains TRIMMED.  A
+span which is no larger than TRIMMED is no expanded span.  The buffer is
+widened while `expand-fn' runs."
+  (when-let* ((fn (f90-ts-toc-treesit-spec-expand-fn spec)))
+    (let* ((separator-p (lambda (node)
+                          (f90-ts-toc-treesit--separator-node-p
+                           node separators)))
+           (result      (save-excursion
+                          (save-restriction
+                            (widen)
+                            (funcall fn struct-node key trimmed
+                                     separator-p)))))
+      (when (and (consp result)
+                 (integerp (car result))
+                 (integerp (cdr result)))
+        (let ((span (cons (min (car result) (car trimmed))
+                          (max (cdr result) (cdr trimmed)))))
+          (and (not (equal span trimmed))
+               span))))))
+
+
 (defun f90-ts-toc-treesit--make-entries (spec struct-node specs separators)
   "Return the list of `f90-ts-toc-entry' structs for STRUCT-NODE.
 SPECS is the list of specs of STRUCT-NODE, in reverse order, see
-`f90-ts-toc-treesit--entity-groups'.  The trimmed span, the line-bounds span and
-the start of the doc comment only depend on STRUCT-NODE, so they are computed
-once and not per entry.  The kind of an entry selects what it gets: a structure
-kind has the line-bounds span and may have a doc comment, a non-struct kind has
-the trimmed span and no doc comment, even if the same node is captured for both
-sorts of kinds.  SEPARATORS is the table of
+`f90-ts-toc-treesit--entity-groups'.  The trimmed span and the expanded span
+only depend on STRUCT-NODE, so they are computed once and not per entry.  The
+kind of an entry selects what it gets: a structure kind has the expanded span,
+if there is one, a non-struct kind has none, even if the same node is captured
+for both sorts of kinds.  The expanded span is made for the first structure
+kind of the node.  SEPARATORS is the table of
 `f90-ts-toc-treesit--separator-table', which ends the doc comments.
 The buffer must be widened, see `f90-ts-toc-treesit--node-table'.  SPEC is the
 `f90-ts-toc-treesit-spec'."
-  (let* ((structure-p (cl-notevery
-                       (lambda (entry-spec)
-                         (f90-ts-toc--non-struct-kind-p (car entry-spec)))
-                       specs))
-         (doc-beg   (and structure-p
-                         (f90-ts-toc-treesit--doc-start
-                          spec struct-node separators)))
-         (bounds    (and structure-p
-                         (f90-ts-toc-treesit--node-span-line-bounds
-                          struct-node)))
-         (trimmed   (f90-ts-toc-treesit--node-span-trimmed struct-node)))
+  (let* ((trimmed  (f90-ts-toc-treesit--node-span-trimmed struct-node))
+         (key      (cl-loop for (key) in (reverse specs)
+                            unless (f90-ts-toc--non-struct-kind-p key)
+                            return key))
+         (expanded (and key
+                        (f90-ts-toc-treesit--expanded
+                         spec struct-node key trimmed separators))))
     (cl-loop
      for (key name pos) in (reverse specs)
-     for non-struct-p = (f90-ts-toc--non-struct-kind-p key)
      collect (make-f90-ts-toc-entry
               :key key
               :name name
               :pos pos
-              :span (if non-struct-p trimmed bounds)
               :trimmed trimmed
-              :doc-beg (and (not non-struct-p)
-                            doc-beg)))))
+              :expanded (and (not (f90-ts-toc--non-struct-kind-p key))
+                             expanded)))))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -790,7 +742,7 @@ see `f90-ts-toc-treesit-spec'."
           (cl-loop for n in nodes do (puthash n nil table))
           (f90-ts-toc-separator-entry
            (treesit-node-start node) (car block)
-           (plist-get sep :help) span span))))))
+           (plist-get sep :help) span))))))
 
 
 (defun f90-ts-toc-treesit--separator-entry (spec sep node following table)
@@ -808,7 +760,7 @@ of the separators found so far.  SPEC is the language specification, see
     (when-let* ((label (f90-ts-toc-treesit--separator-label sep node))
                 (span  (f90-ts-toc-treesit--node-span-trimmed node)))
       (f90-ts-toc-separator-entry
-       (treesit-node-start node) label (plist-get sep :help) span span))))
+       (treesit-node-start node) label (plist-get sep :help) span))))
 
 
 (defun f90-ts-toc-treesit--separator-captures (root query)
@@ -862,7 +814,7 @@ The buffer must be widened and ROOT must be its root node, as returned by
 `treesit-buffer-root-node' while widened.  The parser follows the restriction,
 so with a narrowed buffer the spans and positions would be computed against a
 different tree than the one the nodes belong to.  `f90-ts-toc--tree-build' takes
-care of this.  Nothing here widens, apart from `f90-ts-toc-treesit--doc-start'."
+care of this.  Nothing here widens, apart from `f90-ts-toc-treesit--expanded'."
   (let* ((groups     (f90-ts-toc-treesit--entity-groups spec root))
          (separators (f90-ts-toc-treesit--separator-table spec root groups))
          (table      (make-hash-table

@@ -335,17 +335,17 @@ and `f90-ts-toc--stop'.")
   "n"                #'next-line
   "g"                #'f90-ts-toc-buffer-refresh
   "m"                #'f90-ts-toc-buffer-mark-node
-  "M"                #'f90-ts-toc-buffer-mark-node-with-doc
+  "M"                #'f90-ts-toc-buffer-mark-node-expanded
   "c"                #'f90-ts-toc-buffer-comment-node
   "C"                #'f90-ts-toc-buffer-comment-node-custom
   "w"                #'f90-ts-toc-buffer-narrow-node
   "D"                #'f90-ts-toc-buffer-delete-registers
   "j"                #'f90-ts-toc-buffer-cycle-jump-registers
+  "F"                #'f90-ts-toc-buffer-toggle-diagnostics
   "TAB"              #'f90-ts-toc-buffer-toggle-fold
   ">"                #'f90-ts-toc-buffer-expand-subtree
   "<"                #'f90-ts-toc-buffer-collapse-subtree
   "Z"                #'f90-ts-toc-buffer-reset-folds
-  "d"                #'f90-ts-toc-buffer-toggle-doc-comments
   "a"                #'f90-ts-toc-buffer-cycle-label-style
   "s"                #'f90-ts-toc-buffer-toggle-side
   "t"                #'f90-ts-toc-buffer-cycle-shortening
@@ -371,8 +371,8 @@ and `f90-ts-toc--stop'.")
     ["Jump to entry"     f90-ts-toc-buffer-jump    :active t]
     ["Preview entry"     f90-ts-toc-buffer-preview :active t]
     ["Mark/unmark node"  f90-ts-toc-buffer-mark-node :active t]
-    ["Mark/unmark node with doc comments"
-     f90-ts-toc-buffer-mark-node-with-doc :active t]
+    ["Mark/unmark node with expanded span"
+     f90-ts-toc-buffer-mark-node-expanded :active t]
     ["Comment/uncomment node" f90-ts-toc-buffer-comment-node :active t]
     ["Comment/uncomment node (custom prefix)"
      f90-ts-toc-buffer-comment-node-custom :active t]
@@ -384,8 +384,6 @@ and `f90-ts-toc--stop'.")
     ["Expand subtree" f90-ts-toc-buffer-expand-subtree :active t]
     ["Collapse subtree" f90-ts-toc-buffer-collapse-subtree :active t]
     ["Reset folds" f90-ts-toc-buffer-reset-folds :active t]
-    ["Include doc comments" f90-ts-toc-buffer-toggle-doc-comments
-     :style toggle :selected f90-ts-toc-include-doc-comments]
     ("Label style"
      ["Full labels"  (f90-ts-toc-buffer-set-label-style 'full)
       :style radio :selected (eq f90-ts-toc-label-style 'full)]
@@ -492,8 +490,8 @@ The keys are the same as in `f90-ts-toc-mode-map'."
     (","   "Collapse all references" f90-ts-toc-buffer-collapse-all-refs :transient t)]
    ["Node"
     ("m"   "Mark/unmark"      f90-ts-toc-buffer-mark-node)
-    ("M"   "Mark/unmark with doc comments"
-     f90-ts-toc-buffer-mark-node-with-doc)
+    ("M"   "Mark/unmark expanded"
+     f90-ts-toc-buffer-mark-node-expanded)
     ("c"   "Comment/uncomment" f90-ts-toc-buffer-comment-node)
     ("C"   "Comment/uncomment (custom prefix)"
      f90-ts-toc-buffer-comment-node-custom)
@@ -501,10 +499,6 @@ The keys are the same as in `f90-ts-toc-mode-map'."
     ("D"   "Delete registers in span"
      f90-ts-toc-buffer-delete-registers :transient t)]]
   [["Options"
-    ("d" (lambda ()
-           (f90-ts-toc--transient-state
-            "Preceding doc comments" f90-ts-toc-include-doc-comments))
-     f90-ts-toc-buffer-toggle-doc-comments :transient t)
     ("a" (lambda ()
            (f90-ts-toc--transient-state
             "Label style" (format "[%s]" f90-ts-toc-label-style)))

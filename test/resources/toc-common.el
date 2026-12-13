@@ -101,6 +101,12 @@ that the kinds say which entries are collapsed initially, see the :collapsed
 property in `f90-ts-toc-lang'.")
 
 
+(defvar f90-ts-mode-test--toc-doc-comments nil
+  "Value of `f90-ts-toc-include-doc-comments' in the tests.
+It is nil unless a test binds it, see `f90-ts-mode-test--toc-with-real-doc'.
+The option decides when the tree is built whether the nodes have doc comments.")
+
+
 (defvar f90-ts-mode-test--toc-build-count 0
   "Number of mock tree builds, to detect needless refreshes.")
 
@@ -108,29 +114,30 @@ property in `f90-ts-toc-lang'.")
 (defconst f90-ts-mode-test--toc-text-tree
   `(nil ((,(make-f90-ts-toc-entry
             :key "module" :name "m" :pos 8
-             :span '(1 . 133) :trimmed '(1 . 133)))
+             :trimmed '(1 . 133)))
          ((,(make-f90-ts-toc-entry
              :key "variable_declaration" :name "a" :pos 23
-             :span '(12 . 27) :trimmed '(12 . 27))
+             :trimmed '(12 . 27))
            ,(make-f90-ts-toc-entry
              :key "variable_declaration" :name "b" :pos 26
-             :span '(12 . 27) :trimmed '(12 . 27))))
+             :trimmed '(12 . 27))))
          ((,(f90-ts-toc-separator-entry
-             28 "---contains---" "contains" '(28 . 36) '(28 . 36))))
+             28 "---contains---" "contains" '(28 . 36))))
          ((,(make-f90-ts-toc-entry
              :key "subroutine" :name "s" :pos 50
-             :span '(37 . 92) :trimmed '(39 . 92)))
+             :trimmed '(39 . 92)))
           ((,(make-f90-ts-toc-entry
               :key "variable_declaration" :name "x" :pos 64
-              :span '(56 . 65) :trimmed '(56 . 65)))))
+              :trimmed '(56 . 65)))))
          ((,(make-f90-ts-toc-entry
              :key "function" :name "f" :pos 104
-             :span '(93 . 122) :trimmed '(95 . 122))))))
+             :trimmed '(95 . 122))))))
   "Sparse toc tree of `f90-ts-mode-test--toc-text', built by the real grammar.
 A sparse node is (ENTRIES . CHILDREN), the root has no entries.  An entry is
 an `f90-ts-toc-entry' struct, see `f90-ts-toc--tree-node-table'.
-The span of a structure starts and ends at line bounds, its trimmed span does
-not, see `f90-ts--node-span-line-bounds'.  Keys are strings, as for the real
+An entry has its trimmed span, and a structure with doc comments has its
+expanded span, which starts at the doc comments.  The line based span is not
+part of the entry, the toc derives it.  Keys are strings, as for the real
 queries.  The test
 `f90-ts-mode-test--toc--real-tree-text' checks that this is the real tree.")
 
@@ -150,19 +157,18 @@ For tests which change the source text before the tree is built."
       ((shift (pos)
          (and pos (+ pos offset)))
        (entry (e)
-         (let ((span    (f90-ts-toc-entry-span e))
-               (trimmed (f90-ts-toc-entry-trimmed e)))
+         (let ((trimmed  (f90-ts-toc-entry-trimmed e))
+               (expanded (f90-ts-toc-entry-expanded e)))
            (make-f90-ts-toc-entry
             :key (f90-ts-toc-entry-key e)
             :name (f90-ts-toc-entry-name e)
             :pos (shift (f90-ts-toc-entry-pos e))
             :label (f90-ts-toc-entry-label e)
             :help (f90-ts-toc-entry-help e)
-            :span (and span (cons (shift (car span))
-                                  (shift (cdr span))))
             :trimmed (and trimmed (cons (shift (car trimmed))
                                         (shift (cdr trimmed))))
-            :doc-beg (shift (f90-ts-toc-entry-doc-beg e)))))
+            :expanded (and expanded (cons (shift (car expanded))
+                                          (shift (cdr expanded)))))))
        (node (n)
          (cons (mapcar #'entry (car n)) (mapcar #'node (cdr n)))))
     (node tree)))
@@ -197,7 +203,7 @@ user's customization.  All entries are expanded initially unless
 `f90-ts-mode-test--toc-expand-all' is nil."
   (declare (indent 1))
   `(let* ((f90-ts-toc-indent                       2)
-          (f90-ts-toc-include-doc-comments         nil)
+          (f90-ts-toc-include-doc-comments         f90-ts-mode-test--toc-doc-comments)
           (f90-ts-toc-filter-dim                   nil)
           (f90-ts-toc-buffer-side                  'left)
           (f90-ts-toc-buffer-width                 40)
@@ -280,6 +286,16 @@ The source is shown in the selected window and point is at its start, see
        (switch-to-buffer ,var)
        (with-current-buffer ,var (f90-ts-toc-buffer-open))
        ,@body)))
+
+
+;; The doc comments are part of the nodes only if the option is set when the
+;; tree is built, so the option is set before the panel is opened.
+(defmacro f90-ts-mode-test--toc-with-real-doc (var text &rest body)
+  "Like `f90-ts-mode-test--toc-with-real', with the doc comments in the nodes.
+`f90-ts-toc-include-doc-comments' is set for the whole BODY."
+  (declare (indent 2))
+  `(let ((f90-ts-mode-test--toc-doc-comments t))
+     (f90-ts-mode-test--toc-with-real ,var ,text ,@body)))
 
 
 (defmacro f90-ts-mode-test--toc-with-other-buffer (var &rest body)
@@ -446,10 +462,11 @@ EVENT is the event which started COMMAND, default is a key press."
 (defun f90-ts-mode-test--toc-real-tree (text)
   "Return the sparse toc tree which the real grammar builds for TEXT.
 TEXT is parsed in a temporary `f90-ts-mode' buffer, the tree is the one of
-`f90-ts-toc--tree-build'."
+`f90-ts-toc--tree-build', with the doc comments in the nodes."
   ;; the tree cache would keep the tree of the temporary buffer
   (let ((f90-ts-toc--tree-cache      nil)
-        (f90-ts-toc--tree-cache-root nil))
+        (f90-ts-toc--tree-cache-root nil)
+        (f90-ts-toc-include-doc-comments t))
     (with-temp-buffer
       (insert text)
       (f90-ts-mode)

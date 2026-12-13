@@ -39,6 +39,7 @@
 ;; at run time, after everything is loaded
 (declare-function f90-ts-toc--project-description "f90-ts-toc-core")
 (declare-function f90-ts-toc--diagnostics-changed "f90-ts-toc-indicators")
+(declare-function f90-ts-toc--doc-comments-changed "f90-ts-toc-operations")
 (declare-function f90-ts-toc--jump-chars-changed "f90-ts-toc-indicators")
 (declare-function f90-ts-toc--refs-fetch "f90-ts-toc-references")
 
@@ -368,19 +369,31 @@ that the state is forgotten."
 
 
 (defcustom f90-ts-toc-include-doc-comments t
-  "If non-nil, comments before a structure belong to its entry.
-This aims at documentation comments with a special comment prefix recognised
-by documentation tools.
+  "If non-nil, doc comments are part of the structure node when the tree is built.
+The backend then gives a structure an expanded span, which adds the doc
+comments before it to the trimmed span.  By default these are the comments
+before it, which aims at documentation comments with a special comment prefix
+recognised by documentation tools.  What is part of the structure itself, like
+the decorators of a Python function, always belongs to the entry, whatever this
+option says.
 It applies to structures, but not to entries made from a single statement.
-If the previous sibling of the structure in the syntax tree is a comment,
-it is a doc comment, even if separated from the structure by an empty line.
-Further comments before it only count if there is no empty line between them.
-Point in such a comment line is then synced to the entry of the structure,
-and narrowing the source buffer to the entry also includes the doc comments.
-Marking with and without doc comments is always available.
-Toggle interactively with `f90-ts-toc-buffer-toggle-doc-comments'."
+By default, if the previous sibling of the structure in the syntax tree is a
+comment, it is a doc comment, even if separated from the structure by an empty
+line.  Further comments before it only count if there is no empty line between
+them.
+Point in the expanded span outside of the structure is synced to its entry,
+and narrowing the source buffer to the entry includes the span.  Marking with
+the expanded span, see `f90-ts-toc-buffer-mark-node-expanded', uses the
+trimmed span if there is no expanded span.
+The option is read when the tree is built.  Setting it with Customize or
+`setopt' builds the tree again; with `setq' the change shows up after the next
+rebuild, for example `f90-ts-toc-buffer-refresh'."
   :type 'boolean
   :safe #'booleanp
+  :set (lambda (sym val)
+         (set-default sym val)
+         (when (fboundp 'f90-ts-toc--doc-comments-changed)
+           (f90-ts-toc--doc-comments-changed)))
   :group 'f90-ts-toc)
 
 

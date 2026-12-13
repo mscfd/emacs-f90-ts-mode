@@ -209,17 +209,19 @@ not touched.  The chars in the margin of the panel are updated.  Signal a
                (mapconcat #'char-to-string (sort chars #'<) " ")))))
 
 
-(defun f90-ts-toc--buffer-entry-extent (with-doc)
+(defun f90-ts-toc--buffer-entry-extent (expanded-p)
   "Return the span (BEG . END) of the entry at point in the source buffer.
-If WITH-DOC is non-nil and the entry has doc comments before it,
-the span starts at the first of these comments.  Otherwise it is the trimmed
-span of the node, which is what the mark, narrow and comment operations use,
-see `f90-ts-toc--buffer-entry-span'.  Signal a `user-error' as
+If EXPANDED-P is non-nil and the entry has an expanded span, that is the span.
+The backend decides which entries have one, for example the doc comments before
+a structure, see `f90-ts-toc-include-doc-comments'.  Otherwise it is the
+trimmed span of the node, which is what the comment operations use, see
+`f90-ts-toc--buffer-entry-span'.  Signal a `user-error' as
 `f90-ts-toc--buffer-entry-span'."
-  (let ((span (f90-ts-toc--buffer-entry-span t))
-        (doc  (get-text-property (line-beginning-position) 'f90-ts-toc-doc)))
-    (if (and with-doc doc)
-        (cons doc (cdr span))
+  (let ((span     (f90-ts-toc--buffer-entry-span t))
+        (expanded (get-text-property (line-beginning-position)
+                                     'f90-ts-toc-expanded)))
+    (if (and expanded-p expanded)
+        expanded
       span)))
 
 
@@ -258,16 +260,19 @@ visible there."
 The region is the trimmed span of the node, without comment lines before it.
 If this region is already active in the source buffer, deactivate it instead.
 Marking selects the source window, since the region is only visible there.
-See `f90-ts-toc-buffer-mark-node-with-doc' for the variant including comments."
+See `f90-ts-toc-buffer-mark-node-expanded' for the variant with the expanded
+span."
   (interactive)
   (f90-ts-toc--buffer-mark-extent (f90-ts-toc--buffer-entry-extent nil)))
 
 
-(defun f90-ts-toc-buffer-mark-node-with-doc ()
-  "Mark or unmark the node of the entry at point including its doc comments.
-This is like `f90-ts-toc-buffer-mark-node', but the region starts at the
-doc comments before the node, if there are any.  This does not depend
-on `f90-ts-toc-include-doc-comments'."
+(defun f90-ts-toc-buffer-mark-node-expanded ()
+  "Mark or unmark the node of the entry at point with its expanded span.
+This is like `f90-ts-toc-buffer-mark-node', but the region is the expanded
+span of the node, if it has one: it adds what the backend says goes with the
+node, for example the doc comments before it.  Without an expanded span, for
+example while `f90-ts-toc-include-doc-comments' is nil, the region is the
+trimmed span, as for `f90-ts-toc-buffer-mark-node'."
   (interactive)
   (f90-ts-toc--buffer-mark-extent (f90-ts-toc--buffer-entry-extent t)))
 
@@ -335,8 +340,7 @@ are reported as messages."
         (when-let* ((line (f90-ts-toc--buffer-structure-line))
                     (extent (save-excursion
                               (goto-char line)
-                              (f90-ts-toc--buffer-entry-extent
-                               f90-ts-toc-include-doc-comments))))
+                              (f90-ts-toc--buffer-entry-extent t))))
           (f90-ts-toc--buffer-narrow-source (car extent) (cdr extent))
           (f90-ts-toc--buffer-apply-confine)
           ;; the source point moved, but point in the panel must stay where
@@ -349,22 +353,22 @@ are reported as messages."
 
 (defun f90-ts-toc-buffer-narrow-node ()
   "Narrow the source buffer to the node of the entry at point, or widen it.
-Narrow to the trimmed span of the node and put point at its start.  If
-`f90-ts-toc-include-doc-comments' is non-nil, the doc comments before
-the node are included.  If the source buffer is already narrowed to exactly
-this span, widen it instead.  On a variable (or any other entry which is no
-structure) use the structure it belongs to, see
-`f90-ts-toc--buffer-structure-line'.  Narrowing to a structure inside the
-narrowed region narrows further.  While the source buffer is narrowed, the
-entries outside the narrowed region are dimmed and walking to one of them
-narrows the source buffer to its structure, see `f90-ts-toc--buffer-walk'."
+Narrow to the expanded span of the node if it has one, otherwise to its
+trimmed span, and put point at its start.  The expanded span includes the doc
+comments before the node, see `f90-ts-toc-include-doc-comments'.  If the
+source buffer is already narrowed to exactly this span, widen it instead.  On
+a variable (or any other entry which is no structure) use the structure it
+belongs to, see `f90-ts-toc--buffer-structure-line'.  Narrowing to a structure
+inside the narrowed region narrows further.  While the source buffer is
+narrowed, the entries outside the narrowed region are dimmed and walking to one
+of them narrows the source buffer to its structure, see
+`f90-ts-toc--buffer-walk'."
   (interactive)
   (let* ((line   (or (f90-ts-toc--buffer-structure-line)
                      (user-error "No node on this line")))
          (extent (save-excursion
                    (goto-char line)
-                   (f90-ts-toc--buffer-entry-extent
-                    f90-ts-toc-include-doc-comments)))
+                   (f90-ts-toc--buffer-entry-extent t)))
          (beg    (car extent))
          (end    (cdr extent))
          (src    f90-ts-toc--buffer-source))
@@ -607,19 +611,6 @@ This also releases the markers which keep the folds, see
   (f90-ts-toc--fold-reset)
   (f90-ts-toc--buffer-rerender t)
   (message "F90-TS-TOC: folds reset"))
-
-
-(defun f90-ts-toc-buffer-toggle-doc-comments ()
-  "Toggle whether doc comments before a structure belong to its entry.
-See `f90-ts-toc-include-doc-comments'."
-  (interactive)
-  (setq f90-ts-toc-include-doc-comments
-        (not f90-ts-toc-include-doc-comments))
-  (f90-ts-toc--buffer-sync-now)
-  (message "F90-TS-TOC: doc comments %s"
-           (if f90-ts-toc-include-doc-comments
-               "included"
-             "not included")))
 
 
 (defun f90-ts-toc-buffer-set-jump-registers (mode)
@@ -927,6 +918,20 @@ All cached references become stale, and the expanded ones are fetched again."
     (f90-ts-toc--project-changed (f90-ts-toc--project-key src))
     (f90-ts-toc--buffer-rerender)
     (f90-ts-toc--refs-schedule-refresh-if-stale)))
+
+
+(defun f90-ts-toc--doc-comments-changed ()
+  "Build the toc tree again after `f90-ts-toc-include-doc-comments' changed.
+The option decides when the tree is built whether the backend gives structures
+an expanded span, and the tree is cached, so drop the cached tree of every
+source buffer and render the toc buffer again, if there is one.
+This is the `:set' function of `f90-ts-toc-include-doc-comments'."
+  (f90-ts-toc--call-in-source-buffers
+   (lambda () (setq f90-ts-toc--tree-cache nil)))
+  (when-let* ((toc (get-buffer f90-ts-toc--buffer-name)))
+    (with-current-buffer toc
+      (when (buffer-live-p f90-ts-toc--buffer-source)
+        (f90-ts-toc--buffer-rerender)))))
 
 
 (provide 'f90-ts-toc-operations)

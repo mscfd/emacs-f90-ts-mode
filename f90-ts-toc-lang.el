@@ -228,22 +228,25 @@ All positions are integers of the widened source buffer.
 KEY is the key of the kind, see `f90-ts-toc-lang'.
 NAME is the name of the entry, or nil for an anonymous one or a separator.
 POS is the start of the name, or of the structure if there is no name.
-SPAN is the span (BEG . END) of the structure used for the registers.  It
-starts at the beginning of the first line of the structure and ends at the end
-of its last line, where leading and trailing whitespace of the structure,
-including blank lines, is not part of it.  For non-struct kinds, see
-`f90-ts-toc--non-struct-kind-p', it is the trimmed span.
 TRIMMED is the trimmed span (BEG . END) of the structure, from its first to
-its last non-blank character, which the mark operations use.  An entry without
-TRIMMED, for example one made by hand, is treated as if TRIMMED were SPAN.
-DOC-BEG is the start of the doc comments before the structure, or nil.  Only
-structures have DOC-BEG, not the non-struct kinds.  The engine fills it: a
-backend which does not set it has no doc comments, and the toc then treats
-comments before a structure like any other text outside its span.
+its last non-blank character.  It is what the mark, narrow and comment
+operations use.  What belongs to the structure itself is part of it, for
+example the decorators of a Python function.  The toc derives the line based
+span, which the registers and the indicators use, from it: it starts at the
+beginning of the line of BEG and ends at the end of the line of END.  For the
+non-struct kinds, see `f90-ts-toc--non-struct-kind-p', the line based span is
+the trimmed span itself.
+EXPANDED is the expanded span (BEG . END) of a structure, or nil.  It contains
+TRIMMED and adds what goes with the structure without being part of it, most
+often the doc comments before it.  The narrow and association operations and
+the command which marks the expanded node use it instead of TRIMMED, if there
+is one.  The backend decides which structures have one.  Only structures have
+an expanded span, not the non-struct kinds.  If an expanded span is not set,
+then the trimmed or line-based span is used.
 LABEL is the text of a separator as shown in the toc buffer, and HELP its
-tooltip, nil for LABEL.  Both are nil for the entries of all other kinds, whose
-text is made of their kind and name.  See `f90-ts-toc-separator-entry'."
-  key name pos span trimmed doc-beg label help)
+tooltip, nil for LABEL.  Both are nil for the entries of all other kinds,
+whose text is made of their kind and name.  See `f90-ts-toc-separator-entry'."
+  key name pos trimmed expanded label help)
 
 
 ;;;-----------------------------------------------------------------------------
@@ -275,17 +278,16 @@ span is the trimmed span of its node, as for any non-struct kind.")
   (equal kind f90-ts-toc--separator-kind))
 
 
-(defun f90-ts-toc-separator-entry (pos label &optional help span trimmed)
+(defun f90-ts-toc-separator-entry (pos label &optional help trimmed)
   "Return the `f90-ts-toc-entry' of a separator.
 POS is the position of the separator in the source buffer.  LABEL is the text
-shown in the toc buffer, HELP its tooltip, default LABEL.  SPAN and TRIMMED are
-the span and the trimmed span of the separator, which are the same for a
-non-struct kind.  Without them the separator shows no registers."
+shown in the toc buffer, HELP its tooltip, default LABEL.  TRIMMED is the
+trimmed span of the separator, which is also its line based span, as for any
+non-struct kind.  Without it the separator shows no registers."
   (make-f90-ts-toc-entry :key f90-ts-toc--separator-kind
                          :pos pos
                          :label label
                          :help help
-                         :span span
                          :trimmed trimmed))
 
 
