@@ -40,12 +40,10 @@
 (declare-function f90-ts-toc-buffer-mouse-toggle-regexp "f90-ts-toc-operations")
 
 
-
 ;;;-----------------------------------------------------------------------------
-;;; View state of the toc buffer
+;; View state of the toc buffer
 
-
-(defvar f90-ts-toc--buffer-name "*F90-TS TOC*"
+(defvar f90-ts-toc--buffer-name "*tree-toc*"
   "Buffer name for the f90-ts toc buffer.")
 
 
@@ -855,7 +853,7 @@ narrowed, or if the narrowed region contains no entry."
 
 
 ;;;-----------------------------------------------------------------------------
-;;; Source buffer and window helpers
+;; Source buffer and window helpers
 
 
 (defun f90-ts-toc--buffer-marker-at-point ()
@@ -888,7 +886,7 @@ If BUFFER is not visible, display it in some window other than the toc panel."
 
 
 ;;;-----------------------------------------------------------------------------
-;;; toc buffer: sync of point
+;; toc buffer: sync of point
 
 
 (defun f90-ts-toc--buffer-associated-line (pos)
