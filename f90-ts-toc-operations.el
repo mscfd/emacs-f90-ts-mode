@@ -45,8 +45,7 @@
 
 
 ;;;-----------------------------------------------------------------------------
-;;; Filter and menu state
-
+;; Filter and menu state
 
 (defvar f90-ts-toc-mode-menu)
 
@@ -68,8 +67,7 @@
 
 
 ;;;-----------------------------------------------------------------------------
-;;; toc buffer: interaction
-
+;; toc buffer: interaction
 
 (defun f90-ts-toc--buffer-target-pos (marker)
   "Return the position in the source buffer to show for the entry at point.
@@ -739,8 +737,7 @@ STYLE is one of `full', `short' and `symbol', see `f90-ts-toc-label-style'."
 
 
 ;;;-----------------------------------------------------------------------------
-;;; toc buffer: filter commands
-
+;; toc buffer: filter commands
 
 (defun f90-ts-toc--buffer-refilter ()
   "Render the toc buffer again after the filter changed.
@@ -900,7 +897,24 @@ EVENT is the click on the filter line."
 
 
 ;;;-----------------------------------------------------------------------------
-;;; toc buffer: refresh
+;; toc buffer: text ratio
+
+(defun f90-ts-toc-buffer-set-text-ratio (ratio)
+  "Set the size of the toc text relative to the normal text size to RATIO.
+See `f90-ts-toc-text-scale-ratio'.  The panel keeps its window width and is
+rendered again for the number of columns which now fit."
+  (interactive
+   (list (read-number "Toc text size relative to normal text: "
+                      f90-ts-toc-text-scale-ratio)))
+  (unless (> ratio 0)
+    (user-error "The ratio must be positive (usually between 0.5 and 2.0)"))
+  (setq f90-ts-toc-text-scale-ratio (float ratio))
+  (f90-ts-toc--buffer-refresh-text-ratio)
+  (message "F90-TS-TOC: text size ratio %.2f" f90-ts-toc-text-scale-ratio))
+
+
+;;;-----------------------------------------------------------------------------
+;; toc buffer: refresh
 
 (defun f90-ts-toc-buffer-refresh ()
   "Rebuild the toc buffer from the source buffer.

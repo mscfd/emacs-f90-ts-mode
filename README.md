@@ -14,6 +14,21 @@ For a comprehensive overview see [MANUAL.md](MANUAL.md).
 ### Changelog (recent)
 
 **12-2026**
+- Prepare f90-ts-toc to be moved into a separate package independent of
+  fortran and usable with other languages as well. This includes:
+  * Rename the toc buffer from "F90-TS TOC" to "tree-toc". 
+  * Refactor the TOC implementation to decouple language and tree-sitter
+    layer from toc implementation.
+  * Introduce abstract concepts which generalise to other languages (like
+    expanded span as a generalisation to doc comments).
+  * Fix or improve many minor details.
+- Handle text scaling within toc buffer. This decouples the column width
+  provided by `f90-ts-toc-buffer-width` (in normal text size) from the
+  text size used for the toc text.  The scale factor is provided by
+  `f90-ts-toc-text-scale-ratio` and can be customized.
+- Allow customizable toc separators (example: a special comment line
+  separating the implementation of different derived types within the
+  same module, see `f90-ts-toc-fortran-separators`.
 - Make the whole TOC tree properly foldable. This replaces awkward options
   for variables and interfaces.
 - Add single char symbol option for entry kinds in TOC, see

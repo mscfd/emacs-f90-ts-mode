@@ -1083,6 +1083,7 @@ without the `?` to open the menu first, except `F`, which is only available in t
 | `a`              | Cycle label style (`full`, `short`, `symbol`)                              |
 | `t`              | Cycle shortening of long names (`truncate`, `left`, `right`)               |
 | `s`              | Toggle panel between left and right side of the frame                      |
+| `S`              | Change scale factor for toc text relative to normal text size              |
 | `g`              | Rebuild the TOC buffer                                                     |
 | `?`              | Open the transient menu                                                    |
 | `q` / `C-g`      | Quit the panel                                                             |
@@ -1104,6 +1105,7 @@ subgroup `f90-ts-toc-fortran`.
 |----------------------------------------|------------------|--------------------------------------------------------------------------------------|
 | `f90-ts-toc-buffer-side`               | `left`           | Side of the frame (`left` or `right`); toggle with `s`                               |
 | `f90-ts-toc-buffer-width`              | `40`             | Width of the panel                                                                   |
+| `f90-ts-toc-text-scale-ratio`          | 1.0              | Size of toc text relative to normal text size
 | `f90-ts-toc-indent`                    | `1`              | Columns of indentation per nesting level, for entries and reference lines            |
 | `f90-ts-toc-buffer-auto-sync`          | `t`              | Point in the panel follows point in the source buffer                                |
 | `f90-ts-toc-buffer-idle-delay`         | `0.5`            | Idle time in seconds before the panel is updated                                     |

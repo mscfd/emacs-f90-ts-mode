@@ -31,6 +31,7 @@
 
 (require 'cl-lib)
 (require 'hl-line)
+(require 'face-remap)
 
 (require 'f90-ts-toc-core)
 
@@ -226,23 +227,6 @@ their lines at point, each terminated by a newline.  The lines must not carry
 
 (defvar f90-ts-toc--clear-hook nil
   "Hook run in the toc buffer by `f90-ts-toc--buffer-clear' after it was emptied.")
-
-
-(defun f90-ts-toc--buffer-text-width (win)
-  "Return the number of columns available for lines in window WIN.
-If WIN is nil use `f90-ts-toc-buffer-width'."
-  (if win
-      (window-body-width win)
-    f90-ts-toc-buffer-width))
-
-
-(defun f90-ts-toc--width-stale-p (toc-buf win)
-  "Return non-nil if TOC-BUF must be rendered again to fit window WIN.
-That is the case if the window width has changed since the last render,
-because the filter line is as wide as the window and, if names are shortened,
-the names depend on it."
-  (not (eql (window-body-width win)
-            (buffer-local-value 'f90-ts-toc--buffer-rendered-width toc-buf))))
 
 
 (defun f90-ts-toc--buffer-body-start ()
@@ -853,8 +837,68 @@ narrowed, or if the narrowed region contains no entry."
 
 
 ;;;-----------------------------------------------------------------------------
-;; Source buffer and window helpers
+;; Panel resizing
 
+(defvar-local f90-ts-toc--buffer-ratio nil
+  "The value of `f90-ts-toc-text-scale-ratio' applied to this buffer.")
+
+
+(defvar-local f90-ts-toc--buffer-ratio-cookie nil
+  "Cookie of the face remapping which implements the text size ratio.
+It is the value returned by `face-remap-add-relative' and is needed to remove
+exactly this remapping with `face-remap-remove-relative', because relative
+remappings accumulate (heights multiply).
+Value nil maps to ratio 1.")
+
+
+(defun f90-ts-toc--buffer-apply-text-ratio ()
+  "Apply `f90-ts-toc-text-scale-ratio' to the toc buffer.
+The toc buffer is expected to be the current buffer."
+  (when f90-ts-toc--buffer-ratio-cookie
+    (face-remap-remove-relative f90-ts-toc--buffer-ratio-cookie)
+    (setq f90-ts-toc--buffer-ratio-cookie nil))
+  (setq f90-ts-toc--buffer-ratio f90-ts-toc-text-scale-ratio)
+  (unless (= f90-ts-toc-text-scale-ratio 1)
+    (setq f90-ts-toc--buffer-ratio-cookie
+          (face-remap-add-relative 'default :height f90-ts-toc-text-scale-ratio))))
+
+
+(defun f90-ts-toc--buffer-refresh-text-ratio ()
+  "Apply a changed `f90-ts-toc-text-scale-ratio' to a live toc buffer."
+  (when-let* ((buf (get-buffer f90-ts-toc--buffer-name)))
+    (with-current-buffer buf
+      (f90-ts-toc--buffer-apply-text-ratio))
+    (f90-ts-toc--rerender-if-width-stale buf)))
+
+
+(defun f90-ts-toc--buffer-text-width (win)
+  "Return the number of columns available for lines in window WIN.
+Columns are those of the text scaled by the ratio.  If WIN is nil, use
+`f90-ts-toc-buffer-width' corrected by the ratio."
+  (max 1
+       (floor
+        ;; add a minor epsilon to use width as best as possible (necessary?)
+        (+ 1e-3
+           (if win
+               (/ (float (window-body-width win t))
+                  (* (frame-char-width (window-frame win))
+                     (buffer-local-value 'f90-ts-toc--buffer-ratio
+                                         (window-buffer win))))
+             (/ (float f90-ts-toc-buffer-width)
+                (or f90-ts-toc--buffer-ratio 1)))))))
+
+
+(defun f90-ts-toc--width-stale-p (toc-buf win)
+  "Return non-nil if TOC-BUF must be rendered again to fit window WIN.
+That is the case if the window width has changed since the last render,
+because the filter line is as wide as the window and, if names are shortened,
+the names depend on it."
+  (not (eql (window-body-width win)
+            (buffer-local-value 'f90-ts-toc--buffer-rendered-width toc-buf))))
+
+
+;;;-----------------------------------------------------------------------------
+;; Source buffer and window helpers
 
 (defun f90-ts-toc--buffer-marker-at-point ()
   "Return the marker stored on the current line, or nil."
@@ -1099,6 +1143,15 @@ key typed into the filter."
            src (f90-ts-toc--source-tree-nodes src)
            (buffer-chars-modified-tick src))))
       (f90-ts-toc--buffer-sync-now pos (f90-ts-toc--buffer-source-point)))))
+
+
+(defun f90-ts-toc--rerender-if-width-stale (toc-buf)
+  "Render TOC-BUF again if its window was resized.
+Shortened names and the filter line must fit the new width."
+  (when-let* ((win (get-buffer-window toc-buf 'visible))
+              ((f90-ts-toc--width-stale-p toc-buf win)))
+    (with-current-buffer toc-buf
+      (f90-ts-toc--buffer-rerender))))
 
 
 (provide 'f90-ts-toc-render)

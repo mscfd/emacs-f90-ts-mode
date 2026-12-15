@@ -261,6 +261,24 @@ value the next time it is rendered, for example by refreshing it."
   :group 'f90-ts-toc-display)
 
 
+(defcustom f90-ts-toc-text-scale-ratio 1.0
+  "Size of the toc text relative to the normal text size.
+A value below 1 gives smaller text, so that more columns fit into the panel
+of width `f90-ts-toc-buffer-width'.  The lines are rendered for as many columns
+as fit.  Scaling the panel with the mouse wheel or `text-scale-adjust'
+changes this value.  Such a change lasts for the session.  Customize this value
+to save it across session."
+  :type  'number
+  :safe  (lambda (x)
+           (and (numberp x)
+                (> x 0)))
+  :set   (lambda (sym val)
+           (set-default sym val)
+           (when (fboundp 'f90-ts-toc--buffer-refresh-text-ratio)
+             (f90-ts-toc--buffer-refresh-text-ratio)))
+  :group 'f90-ts-toc-display)
+
+
 (defcustom f90-ts-toc-buffer-side 'left
   "Side of the frame where the toc buffer is displayed.
 Toggle interactively with `f90-ts-toc-buffer-toggle-side', which also moves a

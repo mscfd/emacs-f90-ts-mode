@@ -298,7 +298,7 @@
 
 
 ;;;-----------------------------------------------------------------------------
-;;; Timer and keymaps
+;; Timer and keymaps
 
 ;; There is exactly one toc buffer, with two global timers.
 ;; The idle timer follows the selected window: whenever Emacs is idle and the
@@ -325,7 +325,7 @@ and `f90-ts-toc--stop'.")
 
 
 ;;;-----------------------------------------------------------------------------
-;;; toc buffer: keymaps and menu
+;; toc buffer: keymaps and menu
 
 (defvar-keymap f90-ts-toc-mode-map
   :doc "Keymap for `f90-ts-toc-mode'."
@@ -439,7 +439,7 @@ and `f90-ts-toc--stop'.")
 
 
 ;;;-----------------------------------------------------------------------------
-;;; toc buffer: update
+;; toc buffer: update
 
 (defun f90-ts-toc--buffer-update (src)
   "Rebuild the toc buffer from the f90-ts source buffer SRC and return it.
@@ -455,8 +455,25 @@ This only fills the buffer, and might adjust point.  It does not display it."
     toc-buf))
 
 
+(defun f90-ts-toc--buffer-text-scale-changed ()
+  "Fold a text scale change of the toc buffer into the text size ratio.
+The mouse wheel and `text-scale-adjust' scale the buffer with
+`text-scale-mode'.  Its factor is multiplied into
+`f90-ts-toc-text-scale-ratio' and the text scale is reset, so that the ratio
+is the only text size state of the panel.  Resetting runs this hook again,
+now with an amount of zero, which does nothing."
+  (when (and (bound-and-true-p text-scale-mode)
+             (/= text-scale-mode-amount 0))
+    (setq f90-ts-toc-text-scale-ratio
+          (/ (round (* 100 f90-ts-toc-text-scale-ratio
+                       (expt text-scale-mode-step text-scale-mode-amount)))
+             100.0))
+    (text-scale-set 0)
+    (f90-ts-toc--buffer-refresh-text-ratio)))
+
+
 ;;;-----------------------------------------------------------------------------
-;;; toc buffer: transient menu
+;; toc buffer: transient menu
 
 (defun f90-ts-toc--transient-state (label state)
   "Return LABEL followed by the indicator STATE, for a suffix description.
@@ -543,12 +560,16 @@ The keys are the same as in `f90-ts-toc-mode-map'."
            (f90-ts-toc--transient-state
             "Side" (format "[%s]" f90-ts-toc-buffer-side)))
      f90-ts-toc-buffer-toggle-side)
+    ("S" (lambda ()
+           (f90-ts-toc--transient-state
+            "Text scale" (format "[%.2f]" f90-ts-toc-text-scale-ratio)))
+     f90-ts-toc-buffer-set-text-ratio :transient t)
     ("g"   "Refresh"          f90-ts-toc-buffer-refresh :transient t)
     ("q"   "Quit panel"       f90-ts-toc-buffer-quit)]])
 
 
 ;;;-----------------------------------------------------------------------------
-;;; toc buffer: background timer
+;; toc buffer: background timer
 
 (defun f90-ts-toc--cancel-timers ()
   "Cancel the idle timers of the toc buffer.
@@ -675,15 +696,6 @@ IN-PANEL indicates whether the TOC buffer is currently selected."
       (f90-ts-toc--buffer-clear))))
 
 
-(defun f90-ts-toc--rerender-if-width-stale (toc-buf)
-  "Render TOC-BUF again if its window was resized.
-Shortened names and the filter line must fit the new width."
-  (when-let* ((win (get-buffer-window toc-buf 'visible))
-              ((f90-ts-toc--width-stale-p toc-buf win)))
-    (with-current-buffer toc-buf
-      (f90-ts-toc--buffer-rerender))))
-
-
 (defun f90-ts-toc--refresh-from-source (toc-buf buf)
   "Bring TOC-BUF up to date with BUF, doing only the first applicable step.
 A source edit rebuilds the tree, a changed project resolver or key re-renders
@@ -778,8 +790,7 @@ in a row stop it."
 
 
 ;;;-----------------------------------------------------------------------------
-;;; toc buffer: mode and entry points
-
+;; toc buffer: mode and entry points
 
 (define-derived-mode f90-ts-toc-mode special-mode "F90-TS-TOC"
   "Major mode for the F90-TS TOC side panel."
@@ -798,11 +809,14 @@ in a row stop it."
   (add-hook 'post-command-hook #'f90-ts-toc--buffer-walk nil t)
   ;; the header is not selectable; this must run before walking
   (add-hook 'post-command-hook #'f90-ts-toc--buffer-keep-off-header -50 t)
-  ;; dimmed filtered entries are skipped by motion; this must run before
-  ;; walking, too
+  ;; dimmed filtered entries are skipped by motion, this must also run
+  ;; before walking
   (add-hook 'pre-command-hook #'f90-ts-toc--buffer-remember-line nil t)
   (add-hook 'post-command-hook #'f90-ts-toc--buffer-skip-dimmed -40 t)
-  (f90-ts-toc--buffer-apply-jump-margin))
+  (f90-ts-toc--buffer-apply-jump-margin)
+  ;; handle text scaling within toc buffer
+  (f90-ts-toc--buffer-apply-text-ratio)
+  (add-hook 'text-scale-mode-hook #'f90-ts-toc--buffer-text-scale-changed nil t))
 
 
 (defun f90-ts-toc--buffer-show (toc-buf)
@@ -856,6 +870,7 @@ Reference peek windows opened by previews are closed as well."
       (kill-buffer toc-buf)))
   ;; the filter belongs to the source buffer and stays there
   (f90-ts-toc--stop))
+
 
 (provide 'f90-ts-toc)
 
