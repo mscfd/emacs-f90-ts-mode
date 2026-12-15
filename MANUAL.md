@@ -876,7 +876,7 @@ is shown with `f90-ts-toc-filter-invalid-face`, the panel keeps the last valid f
 refused. The filter line shows an active filter with `f90-ts-toc-filter-face`.
 A mouse click on the filter text edits the filter, a click on the checkbox toggles regexp matching.
 
-By default entries which do not match are removed. With `f90-ts-toc-filter-dim` (toggle with `f`)
+By default entries which do not match are removed. With `f90-ts-toc-filter-dim-hide` (toggle with `f`)
 they are shown dimmed with `f90-ts-toc-filter-dimmed-face` instead, with all folds as they are. The
 undimmed lines are the same as the lines of the panel without dimming: the matching entries and the
 ancestors which lead to them. Moving point with the keyboard skips dimmed lines and jumps from one
@@ -1117,7 +1117,7 @@ subgroup `f90-ts-toc-fortran`.
 | `f90-ts-toc-fortran-separators`        | `nil`            | Additional separators made of comments, see [Separators in TOC](#separators-in-toc)  |
 | `f90-ts-toc-name-shortening`           | `truncate`       | How names not fitting into the panel are shown: `truncate`, `left`, `right`; cycle with `t` |
 | `f90-ts-toc-ellipsis`                  | `"…"`            | Single character marking a cut name for `left` and `right`                           |
-| `f90-ts-toc-filter-dim`                | `nil`            | Dim entries not matching the filter instead of removing them; toggle with `f`        |
+| `f90-ts-toc-filter-dim-hide`           | `nil`            | Dim entries not matching the filter instead of removing them; toggle with `f`        |
 | `f90-ts-toc-show-refs`                 | `nil`            | Show reference indicators, needs a non-etags xref backend; toggle with `R`           |
 | `f90-ts-toc-refs-refresh-delay`        | `0.3`            | Idle time in seconds between refetches of stale reference lists                      |
 | `f90-ts-toc-refs-function`             | see description  | Function fetching the references for an entry marker; the default uses xref, replace it to test without a server |

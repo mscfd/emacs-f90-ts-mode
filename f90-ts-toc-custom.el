@@ -124,7 +124,8 @@ It is applied on top of the faces of the entries by overlays."
 (defface f90-ts-toc-filter-dimmed-face
   '((t :inherit f90-ts-toc-dimmed-face))
   "Face for entries not matching the filter if they are shown dimmed.
-See `f90-ts-toc-filter-dim'.  It is applied on top of the faces of the entries."
+See `f90-ts-toc-filter-dim-hide'.  It is applied on top of the faces of the
+entries."
   :group 'f90-ts-toc-faces)
 
 
@@ -415,8 +416,8 @@ rebuild, for example `f90-ts-toc-buffer-refresh'."
   :group 'f90-ts-toc)
 
 
-(defcustom f90-ts-toc-filter-dim nil
-  "If non-nil, entries not matching the filter are dimmed instead of removed.
+(defcustom f90-ts-toc-filter-dim-hide nil
+  "If non-nil, entries not matching the filter are dimmed instead of hidden.
 All entries stay in the panel, with the folds as they are.  An entry which the
 filter would not show, see `f90-ts-toc--filter-shown-markers', is shown with
 `f90-ts-toc-filter-dimmed-face', and point cannot be put on it with the

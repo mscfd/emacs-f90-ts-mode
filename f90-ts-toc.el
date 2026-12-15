@@ -352,7 +352,7 @@ and `f90-ts-toc--stop'.")
   "/"                #'f90-ts-toc-buffer-filter
   "r"                #'f90-ts-toc-buffer-toggle-regexp
   "x"                #'f90-ts-toc-buffer-filter-clear
-  "f"                #'f90-ts-toc-buffer-toggle-filter-dim
+  "f"                #'f90-ts-toc-buffer-toggle-filter-dim-hide
   "."                #'f90-ts-toc-buffer-toggle-refs
   ","                #'f90-ts-toc-buffer-collapse-all-refs
   "R"                #'f90-ts-toc-buffer-toggle-refs-show
@@ -423,8 +423,8 @@ and `f90-ts-toc--stop'.")
     ["Filter entries..." f90-ts-toc-buffer-filter :active t]
     ["Filter is regexp" f90-ts-toc-buffer-toggle-regexp
      :style toggle :selected f90-ts-toc--filter-is-regexp]
-    ["Dim filtered entries" f90-ts-toc-buffer-toggle-filter-dim
-     :style toggle :selected f90-ts-toc-filter-dim]
+    ["Hide filtered entries" f90-ts-toc-buffer-toggle-filter-dim-hide
+     :style toggle :selected (not f90-ts-toc-filter-dim-hide)]
     ["Clear filter" f90-ts-toc-buffer-filter-clear
      :active (not (string-empty-p f90-ts-toc--filter))]
     "---"
@@ -551,8 +551,8 @@ The keys are the same as in `f90-ts-toc-mode-map'."
            (f90-ts-toc--transient-state "Regexp" f90-ts-toc--filter-is-regexp))
      f90-ts-toc-buffer-toggle-regexp :transient t)
     ("f" (lambda ()
-           (f90-ts-toc--transient-state "Dim filtered" f90-ts-toc-filter-dim))
-     f90-ts-toc-buffer-toggle-filter-dim :transient t)
+           (f90-ts-toc--transient-state "Hide filtered" (not f90-ts-toc-filter-dim-hide)))
+     f90-ts-toc-buffer-toggle-filter-dim-hide :transient t)
     ("x"   "Clear filter"     f90-ts-toc-buffer-filter-clear :transient t)]
    ["Panel"
     ;; moving the panel deletes and recreates its window: close the menu

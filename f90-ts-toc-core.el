@@ -803,8 +803,8 @@ called with the toc buffer as current buffer.  This is a function of
 ;; toc buffer: filter
 
 ;; The filter restricts the nodes before they are rendered, or, with
-;; `f90-ts-toc-filter-dim', decides which lines are dimmed.  An entry is shown
-;; if its line matches the filter, see `f90-ts-toc--filter-line-match-p'.
+;; `f90-ts-toc-filter-dim-hide', decides which lines are dimmed.  An entry is
+;; shown if its line matches the filter, see `f90-ts-toc--filter-line-match-p'.
 ;; Either its name matches, or (for a collapsed entry) an entry below it.  An
 ;; entry is shown as well if one of its descendants is shown, so that the
 ;; parents of a match give the context.  The folds stay in effect, see
@@ -888,8 +888,8 @@ the entry stands for what is below it."
 That is so if the name of NODE matches.  A collapsed node with children stands
 for the entries below it, since their lines are not shown, so its line matches
 if any of them matches: it is kept by the filter and not dimmed, see
-`f90-ts-toc-filter-dim'.  An expanded node matches only through its name; its
-children are filtered on their own."
+`f90-ts-toc-filter-dim-hide'.  An expanded node matches only through its name;
+its children are filtered on their own."
   (or (f90-ts-toc--filter-match-p node regexp)
       (and (f90-ts-toc-buffer-node-children node)
            (not (f90-ts-toc--expanded-p node))
@@ -941,7 +941,7 @@ These are the lines which `f90-ts-toc--filter-nodes' keeps, namely
 the matching entries, including the separators whose label matches, and their
 ancestors.  All lines associated with NODES and their descendents are
 filtered.  The keys of the table, indexed by marker, are the lines of the
-panel with REGEXP as filter and without `f90-ts-toc-filter-dim'.
+panel with REGEXP as filter and without `f90-ts-toc-filter-dim-hide'.
 The table is empty if the filter shows no lines.  See
 `f90-ts-toc--buffer-render', which dims the other lines instead of
 removing them."
@@ -976,8 +976,8 @@ The entry of POS is the one which is associated with POS without filter, see
 entry or a separator, and it is hidden if the filter does not show it, whether
 its parent is shown or not.  So the position of a hidden variable or of the gap
 behind a hidden procedure is hidden, too.  Without filter, nothing is hidden by
-it.  Dimmed entries, see `f90-ts-toc-filter-dim', are hidden as well: point
-in the panel never stays on them.  Must be called with the toc buffer as
+it.  Dimmed entries, see `f90-ts-toc-filter-dim-hide', are hidden as well.  The
+point in the panel never stays on them.  Must be called with the toc buffer as
 current buffer."
   (when-let* ((regexp (f90-ts-toc--filter-pattern))
               (nodes  (f90-ts-toc--flatten-nodes f90-ts-toc--buffer-nodes))

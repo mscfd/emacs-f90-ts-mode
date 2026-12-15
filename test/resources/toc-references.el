@@ -677,7 +677,7 @@ dimmed, they get the face and the property of the dimmed entries, so that
 walking skips them.  A parent of a match is shown, so it is not dimmed."
   (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
     (f90-ts-mode-test--toc-xref-fill)
-    (setq f90-ts-toc-filter-dim t)
+    (setq f90-ts-toc-filter-dim-hide t)
     (f90-ts-mode-test--toc-open-selected src)
     (f90-ts-mode-test--toc-goto-line 5)
     (f90-ts-toc-buffer-toggle-refs)
@@ -726,7 +726,7 @@ the entry is collapsed.  The references belong to the entry, so they are not
 dimmed either.  The entries which do not lead to a match are dimmed."
   (f90-ts-mode-test--toc-with-refs ((src "a.f90"))
     (f90-ts-mode-test--toc-xref-fill)
-    (setq f90-ts-toc-filter-dim t)
+    (setq f90-ts-toc-filter-dim-hide t)
     (f90-ts-mode-test--toc-open-selected src)
     (f90-ts-mode-test--toc-goto-line 5)
     (f90-ts-toc-buffer-toggle-refs)

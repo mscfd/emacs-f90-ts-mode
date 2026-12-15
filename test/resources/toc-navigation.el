@@ -305,7 +305,7 @@ Not dimmed are the lines which the filter shows without dimming: the matching
 entries, their parents and the separators whose label matches."
   (f90-ts-mode-test--toc-with-filter-state
     (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
-      (let ((f90-ts-toc-filter-dim t))
+      (let ((f90-ts-toc-filter-dim-hide t))
         (with-current-buffer src (f90-ts-toc-buffer-open))
         ;; no filter: nothing is dimmed
         (should (equal (f90-ts-mode-test--toc-lines)
@@ -341,7 +341,7 @@ Point in the panel never stays on a dimmed line, so the position is marked
 below the nearest line which is not dimmed."
   (f90-ts-mode-test--toc-with-filter-state
     (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
-      (let ((f90-ts-toc-filter-dim t))
+      (let ((f90-ts-toc-filter-dim-hide t))
         (with-current-buffer src (f90-ts-toc-buffer-open))
         (f90-ts-toc--set-filter "s")
         ;; function f does not match, it is dimmed: the line above is marked
@@ -365,7 +365,7 @@ below the nearest line which is not dimmed."
 The parents of matches are not dimmed, point stops on them."
   (f90-ts-mode-test--toc-with-filter-state
     (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
-      (let ((f90-ts-toc-filter-dim t))
+      (let ((f90-ts-toc-filter-dim-hide t))
         (with-current-buffer src (f90-ts-toc-buffer-open))
         (f90-ts-toc--set-filter-is-regexp t)
         ;; matches are a, x and f, parents of them are m and s, only b and the
@@ -411,7 +411,7 @@ The parents of matches are not dimmed, point stops on them."
                              (line-beginning-position) (line-end-position)))
                            "var: b"))))
         ;; without dimming every line can be visited
-        (setq f90-ts-toc-filter-dim nil)
+        (setq f90-ts-toc-filter-dim-hide nil)
         (f90-ts-toc--buffer-refilter)
         (with-current-buffer f90-ts-toc--buffer-name
           (goto-char (f90-ts-toc--buffer-body-start)))
@@ -1053,20 +1053,20 @@ Uses a fake click event on the toc window."
   (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
     (with-current-buffer src (f90-ts-toc-buffer-open))
     (let ((inhibit-message t))
-      (should-not f90-ts-toc-filter-dim)
+      (should-not f90-ts-toc-filter-dim-hide)
       (f90-ts-toc--set-filter "x")
       (should (equal (f90-ts-mode-test--toc-lines)
                      '("mod: m" "  subr: s" "    var: x")))
       (should-not (f90-ts-mode-test--toc-filter-dimmed-lines))
-      (f90-ts-toc-buffer-toggle-filter-dim)
-      (should f90-ts-toc-filter-dim)
+      (f90-ts-toc-buffer-toggle-filter-dim-hide)
+      (should f90-ts-toc-filter-dim-hide)
       (should (equal (f90-ts-mode-test--toc-lines)
                      f90-ts-mode-test--toc-all-lines))
       ;; the entries which the filtered panel shows are not dimmed
       (should (equal (f90-ts-mode-test--toc-filter-dimmed-lines)
                      '("var: a" "var: b" "---contains---" "fun: f")))
-      (f90-ts-toc-buffer-toggle-filter-dim)
-      (should-not f90-ts-toc-filter-dim)
+      (f90-ts-toc-buffer-toggle-filter-dim-hide)
+      (should-not f90-ts-toc-filter-dim-hide)
       (should (equal (f90-ts-mode-test--toc-lines)
                      '("mod: m" "  subr: s" "    var: x")))
       (should-not (f90-ts-mode-test--toc-filter-dimmed-lines)))))

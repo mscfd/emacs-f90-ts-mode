@@ -461,7 +461,7 @@ Undimmed are the lines which the filter shows without dimming: the matching
 entries and the entries which lead to them, collapsed ones included.  Their
 folds can be toggled, which shows or hides the matches below them."
   (f90-ts-mode-test--toc-fold-with-real src
-    (setq f90-ts-toc-filter-dim t)
+    (setq f90-ts-toc-filter-dim-hide t)
     ;; x is below the collapsed p: p is not dimmed, the entries without a
     ;; match are, the lines are those of the folds
     (f90-ts-toc--set-filter "x")

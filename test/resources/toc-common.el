@@ -204,7 +204,7 @@ user's customization.  All entries are expanded initially unless
   (declare (indent 1))
   `(let* ((f90-ts-toc-indent                       2)
           (f90-ts-toc-include-doc-comments         f90-ts-mode-test--toc-doc-comments)
-          (f90-ts-toc-filter-dim                   nil)
+          (f90-ts-toc-filter-dim-hide              nil)
           (f90-ts-toc-buffer-side                  'left)
           (f90-ts-toc-buffer-width                 40)
           (f90-ts-toc-name-shortening              'truncate)
@@ -401,8 +401,8 @@ other overlays, for example the position mark, hide their face for
 
 (defun f90-ts-mode-test--toc-filter-dimmed-lines ()
   "Return the trimmed toc lines dimmed due to not match the filter regexp.
-This applies if `f90-ts-toc-filter-dim' is non-nil.  The lines are found by the
-text property `f90-ts-toc-nomatch', and each of them must also have
+This applies if `f90-ts-toc-filter-dim-hide' is non-nil.  The lines are found
+by the text property `f90-ts-toc-nomatch', and each of them must also have
 `f90-ts-toc-filter-dimmed-face' on its label, the suffix has a face of its own.
 Dimming outside the confine is not included,
  see `f90-ts-mode-test--toc-confine-dimmed-lines'."

@@ -161,7 +161,7 @@ Clicking it toggles regexp matching, other clicks do nothing."
 (defvar f90-ts-toc--render-dim nil
   "Non-nil while rendering the toc buffer with dimmed filtered entries.
 Then all entries are rendered, and the ones which the filter would not show
-are dimmed, see `f90-ts-toc-filter-dim'.")
+are dimmed, see `f90-ts-toc-filter-dim-hide'.")
 
 
 (defvar f90-ts-toc--render-shown nil
@@ -402,7 +402,7 @@ This is a `pre-command-hook' function of the toc buffer, see
   "Return the start of the nearest toc buffer line with a matching entry, or nil.
 Search from the line of point, which is included, forward if DIR is positive and
 backward otherwise.  Only lines with an entry count, and if filtered entries are
-dimmed, see `f90-ts-toc-filter-dim', not the dimmed ones."
+dimmed, see `f90-ts-toc-filter-dim-hide', not the dimmed ones."
   (let ((forward (> dir 0)))
     (car (cl-find-if
           (lambda (line)
@@ -417,11 +417,11 @@ dimmed, see `f90-ts-toc-filter-dim', not the dimmed ones."
 (defun f90-ts-toc--buffer-skip-dimmed ()
   "Move point off a dimmed line, to the nearest matching line in its direction.
 This makes point jump from one undimmed line to the next one if filtered
-entries are dimmed, see `f90-ts-toc-filter-dim'.  It applies if a command has
-moved point onto a dimmed line, see `f90-ts-toc--buffer-pre-command'.  Point
-goes in the direction of the motion, or in the other direction if there is no
-undimmed line that way, and stays if there is no undimmed line at all.  The
-undimmed ancestors of matches are not skipped.  The point can be moved onto
+entries are dimmed, see `f90-ts-toc-filter-dim-hide'.  It applies if a command
+has moved point onto a dimmed line, see `f90-ts-toc--buffer-pre-command'.
+Point goes in the direction of the motion, or in the other direction if there
+is no undimmed line that way, and stays if there is no undimmed line at all.
+The undimmed ancestors of matches are not skipped.  The point can be moved onto
 them and their folds toggled, hiding or showing the matches below, as without
 dimming.  Mouse commands are left alone, so any line can be clicked.  Nothing
 happens if the command did not change the line of point, so a command on a
@@ -690,9 +690,9 @@ is not live."
 (defun f90-ts-toc--buffer-render (tree-nodes &optional keep-view)
   "Render TREE-NODES into the current toc buffer.
 The entries are restricted by the filter, see `f90-ts-toc--filter-nodes', or,
-if `f90-ts-toc-filter-dim' is non-nil, all are shown and the ones which the
-filter would not show, see `f90-ts-toc--filter-shown-markers', are dimmed, so
-the undimmed lines are the same as the lines of the panel without dimming.
+if `f90-ts-toc-filter-dim-hide' is non-nil, all are shown and the ones which
+the filter would not show, see `f90-ts-toc--filter-shown-markers', are dimmed,
+so the undimmed lines are the same as the lines of the panel without dimming.
 The folds stay in effect in both cases: the panel shows what it showed without
 filter, with the entries which do not match removed or dimmed.
 If KEEP-VIEW is non-nil, restore the line of point and the first visible line
@@ -705,7 +705,7 @@ The extensions (references, indicators) take part by
          (view (and keep-view (f90-ts-toc--buffer-view-state win)))
          (f90-ts-toc--render-width  (f90-ts-toc--buffer-text-width win))
          (f90-ts-toc--render-regexp (f90-ts-toc--filter-pattern))
-         (f90-ts-toc--render-dim    (and f90-ts-toc-filter-dim
+         (f90-ts-toc--render-dim    (and f90-ts-toc-filter-dim-hide
                                          f90-ts-toc--render-regexp))
          (f90-ts-toc--render-shown  (and f90-ts-toc--render-dim
                                          (f90-ts-toc--filter-shown-markers
@@ -994,7 +994,7 @@ its name, for example on a decorator, is associated with its entry.  If the
 structure has an expanded span, which includes the doc comments before it, see
 `f90-ts-toc-include-doc-comments', a position there is associated with this
 entry as well.  See `f90-ts-toc--associated-entry'.  Dimmed lines, see
-`f90-ts-toc-filter-dim', are left out: they are associated with nothing."
+`f90-ts-toc-filter-dim-hide', are left out: they are associated with nothing."
   (f90-ts-toc--associated-entry
    (cl-loop
     for (bol . props) in (f90-ts-toc--lines (f90-ts-toc--buffer-body-start))
@@ -1026,8 +1026,8 @@ If the source buffer is shown in a window, this is the point of that window."
 (defun f90-ts-toc--buffer-position-line (pos)
   "Return the start of the first toc buffer line with an entry after POS.
 POS is a position in the source buffer.  If there is no such line, return the
-end of the buffer.  Dimmed lines, see `f90-ts-toc-filter-dim', do not count.
-Must be called with the toc buffer as current buffer."
+end of the buffer.  Dimmed lines, see `f90-ts-toc-filter-dim-hide', do not
+count.  Must be called with the toc buffer as current buffer."
   (or (car (cl-find-if
             (lambda (line)
               (when-let* ((marker (f90-ts-toc--line-get line 'f90-ts-toc-marker))
@@ -1074,7 +1074,7 @@ above it.  That is an entry line or, if the references of the entry are
 expanded, their last line: the references belong to the entry and are shown
 below it, so the mark has to be below them.  Reference lines have no
 `f90-ts-toc-marker', but the property `f90-ts-toc-ref'.  Dimmed lines do not
-count, see `f90-ts-toc-filter-dim'.  Never a line of the
+count, see `f90-ts-toc-filter-dim-hide'.  Never a line of the
 header is used if there is an entry line.  With no entry line above, the last
 header line is used.  Must be called with the toc buffer as current buffer."
   (let ((bol   (f90-ts-toc--buffer-position-line pos))

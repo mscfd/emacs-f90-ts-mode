@@ -823,10 +823,10 @@ The names of the entries are compared ignoring case.  The parents of matching
 entries are shown as well.  The folds stay in effect: an entry below a
 collapsed one matches only through the line of the entry which holds it, and
 an entry has to be expanded to see the matches below it.  If
-`f90-ts-toc-filter-dim' is non-nil, the other entries are dimmed instead of
-removed.  The filter string is a regexp if the checkbox in the filter line is
-set, see `f90-ts-toc-buffer-toggle-regexp'.  Every source buffer has its own
-filter, which is saved while the toc buffer shows another buffer."
+`f90-ts-toc-filter-dim-hide' is non-nil, the other entries are dimmed instead
+of removed.  The filter string is a regexp if the checkbox in the filter line
+is set, see `f90-ts-toc-buffer-toggle-regexp'.  Every source buffer has its
+own filter, which is saved while the toc buffer shows another buffer."
   (interactive)
   (let ((toc-buf    (current-buffer))
         (old        f90-ts-toc--filter)
@@ -863,15 +863,16 @@ Otherwise the entries have to contain it as substring."
            (if f90-ts-toc--filter-is-regexp "a regexp" "a plain substring")))
 
 
-(defun f90-ts-toc-buffer-toggle-filter-dim ()
+(defun f90-ts-toc-buffer-toggle-filter-dim-hide ()
   "Toggle whether entries not matching the filter are dimmed or removed.
-If dimmed, the panel looks as without filter, and moving point with the keyboard
-jumps from one matching line to the next one.  See `f90-ts-toc-filter-dim'."
+If dimmed, the panel looks as without filter, and moving point with the
+keyboard jumps from one matching line to the next one.
+See `f90-ts-toc-filter-dim-hide'."
   (interactive)
-  (setq f90-ts-toc-filter-dim (not f90-ts-toc-filter-dim))
+  (setq f90-ts-toc-filter-dim-hide (not f90-ts-toc-filter-dim-hide))
   (f90-ts-toc--buffer-refilter)
   (message "F90-TS-TOC: filtered entries are %s"
-           (if f90-ts-toc-filter-dim "dimmed" "removed")))
+           (if f90-ts-toc-filter-dim-hide "dimmed" "removed")))
 
 
 (defun f90-ts-toc-buffer-filter-clear ()
