@@ -66,8 +66,10 @@ The plist has the properties
   :short     short label, used if `f90-ts-toc-label-style' is `short'.
   :symbol    character (or string) shown instead of the label if
              `f90-ts-toc-label-style' is `symbol'.  It is followed by one
-             space, so the label always has two characters, whatever width
-             the font gives to the symbol.
+             space, so the label always has two characters.  In a graphical
+             display the space is stretched so that symbol and space together
+             are as wide as \"xx\", whatever width the font gives to the
+             symbol, also in a proportional font.
   :struct-p  nil for kinds of entries made from a single statement, which
              may yield several entries sharing one span, for example a
              declaration of several names.  Such entries have no body, no

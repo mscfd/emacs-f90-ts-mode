@@ -151,6 +151,61 @@ and then the name would touch a wide glyph."
           (should (string-suffix-p " " label))))))
 
 
+(defun f90-ts-mode-test--toc-pad-displays ()
+  "Return (SYMBOL . DISPLAY) for each symbol line of the toc buffer.
+DISPLAY is the `display' property of the space behind the symbol, nil if the
+space is shown as it is.  Lines without a symbol label, like the separators,
+are left out."
+  (with-current-buffer f90-ts-toc--buffer-name
+    (save-excursion
+      (goto-char (f90-ts-toc--buffer-body-start))
+      (let (result)
+        (while (not (eobp))
+          (when-let* ((pad (text-property-any (line-beginning-position)
+                                              (line-end-position)
+                                              'f90-ts-toc-symbol-pad t)))
+            (push (cons (string (char-before pad))
+                        (get-text-property pad 'display))
+                  result))
+          (forward-line 1))
+        (nreverse result)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--symbol-width ()
+  "On a graphical display symbol and space together are as wide as \"xx\".
+The space is stretched by the pixels which the symbol leaves of the width of
+\"xx\", at least by the minimal gap.  The widths are mocked, because they depend
+on the font.  The text of the lines does not change, and on a text terminal the
+space is shown as it is."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (let ((f90-ts-toc-label-style 'symbol)
+          ;; the minimal gap is 1/8 of \"xx\", that is 3 pixels
+          (widths '(("xx" . 24) ("M" . 14) ("v" . 8) ("S" . 14) ("F" . 40)))
+          (lines '("M m" "  v a" "  v b" "  ---contains---"
+                   "  S s" "    v x" "  F f")))
+      (cl-letf (((symbol-function 'f90-ts-toc--pixel-width)
+                 (lambda (string)
+                   (alist-get (substring-no-properties string) widths
+                              14 nil #'equal))))
+        (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t)))
+          (with-current-buffer src (f90-ts-toc-buffer-open))
+          (should (equal (f90-ts-mode-test--toc-pad-displays)
+                         '(("M" . (space :width (10)))  ; 24 - 14
+                           ("v" . (space :width (16)))  ; 24 - 8
+                           ("v" . (space :width (16)))
+                           ("S" . (space :width (10)))
+                           ("v" . (space :width (16)))
+                           ("F" . (space :width (3)))))) ; wider than "xx"
+          (should (equal (f90-ts-mode-test--toc-lines) lines)))
+        (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) nil)))
+          (with-current-buffer f90-ts-toc--buffer-name
+            (f90-ts-toc--buffer-rerender))
+          (should (= (length (f90-ts-mode-test--toc-pad-displays)) 6))
+          (should-not (delq nil (mapcar #'cdr
+                                        (f90-ts-mode-test--toc-pad-displays))))
+          (should (equal (f90-ts-mode-test--toc-lines) lines)))))))
+
+
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--fortran-labels-merge ()
   "Customized labels replace :short and :symbol only, the kind table is cached.
 Other properties of a kind stay, the kinds and their order do not change, and

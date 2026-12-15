@@ -475,6 +475,47 @@ to START.  TEXT is changed."
     text))
 
 
+(defconst f90-ts-toc--symbol-min-gap 0.125
+  "Minimal gap behind a symbol, as fraction of the width of \"xx\".
+It applies if the glyph of the symbol is as wide as \"xx\" or wider.")
+
+
+(defun f90-ts-toc--pixel-width (string)
+  "Return the width of STRING in pixels, as displayed in the toc buffer.
+The face remapping of the current buffer, the text size ratio, is taken over."
+  (let ((remap face-remapping-alist))
+    (with-temp-buffer
+      (setq-local face-remapping-alist remap)
+      (insert string)
+      (car (buffer-text-pixel-size nil nil t)))))
+
+
+(defun f90-ts-toc--fix-symbol-width (text face)
+  "Make the symbol label at the start of TEXT as wide as \"xx\".
+Return TEXT.
+The label is a symbol followed by a space with the property
+`f90-ts-toc-symbol-pad', see `f90-ts-toc--kind-symbol-label'.  Fonts give
+symbols all kinds of widths, even in a monospace font, usually less than
+\"xx\", and in a proportional font the width of a column is not defined at all.
+Therefore the space is displayed as a stretch of the pixel width that is left
+when the symbol is taken from the width of \"xx\" in FACE.  If the symbol is
+too wide, a minimal gap remains, see `f90-ts-toc--symbol-min-gap'.
+TEXT is changed."
+  (when-let* (((display-graphic-p))
+              (pad (text-property-any 0 (length text)
+                                      'f90-ts-toc-symbol-pad t text))
+              ((> pad 0)))
+    (let* ((width-xx (f90-ts-toc--pixel-width (propertize "xx" 'face face)))
+           (sym (f90-ts-toc--pixel-width
+                 (propertize (substring text 0 pad) 'face face)))
+           (gap (max 1
+                     (- width-xx sym)
+                     (round (* f90-ts-toc--symbol-min-gap width-xx)))))
+      (put-text-property pad (1+ pad) 'display (list 'space :width (list gap))
+                         text)))
+  text)
+
+
 (defun f90-ts-toc--buffer-node-text (node depth reserve)
   "Return the label of toc buffer NODE at DEPTH as shown in the toc buffer.
 RESERVE is the number of columns reserved at the end of the line for the
@@ -492,6 +533,7 @@ in the name are highlighted."
                            (f90-ts-toc--indent-width depth)
                            reserve))))
                  (f90-ts-toc-buffer-node-face node))))
+    (f90-ts-toc--fix-symbol-width text (f90-ts-toc-buffer-node-face node))
     (when (and f90-ts-toc--render-highlight
                name
                (not (string-empty-p name))

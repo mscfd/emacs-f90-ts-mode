@@ -59,13 +59,16 @@ non-nil and non-empty it is appended as \"LABEL: NAME\"."
 (defun f90-ts-toc--kind-symbol-label (key)
   "Return the symbol label of kind KEY, or nil if it has no symbol.
 This is the symbol of the backend, followed by one space.  The label always has
-two characters, independent of the width the font gives to the symbol, so that
-the name never touches a symbol which is rendered double width."
+two characters, independent of the width the font gives to the symbol.  The
+space carries the property `f90-ts-toc-symbol-pad', which makes the renderer
+stretch it so that symbol and space together are as wide as \"xx\", see
+`f90-ts-toc--fix-symbol-width'.  This keeps a small gap between the symbol and
+the name, whatever the width of the symbol glyph and the font is."
   (when-let* ((symbol (f90-ts-toc--kind-prop key :symbol)))
     (concat (if (characterp symbol)
                 (char-to-string symbol)
               symbol)
-            " ")))
+            (propertize " " 'f90-ts-toc-symbol-pad t))))
 
 
 (defun f90-ts-toc--entry-short-label (key name)
