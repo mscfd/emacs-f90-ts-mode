@@ -51,7 +51,35 @@
 
 
 (defvar f90-ts-toc--filter-history nil
-  "Minibuffer history of the filter strings of the toc buffer.")
+  "Minibuffer history of the filter strings of the toc buffer.
+Each element is a string carrying the text property `f90-ts-toc-regexp', whose
+value is `regexp' or `substring', the regexp option the filter was used with.
+Inserting an element into the minibuffer as a whole, as
+`previous-history-element' does, restores that option,
+see `f90-ts-toc--filter-history-restore-option'.
+The property is plain text property data, so `savehist' keeps it.")
+
+
+(defun f90-ts-toc--filter-history-add (text is-regexp)
+  "Add the filter TEXT with its regexp option IS-REGEXP to the filter history.
+An element with the same string and option is moved to the front.  An empty
+TEXT is not added."
+  (unless (string-empty-p text)
+    (let ((item (propertize text 'f90-ts-toc-regexp
+                            (if is-regexp 'regexp 'substring)))
+          (max  (or (get 'f90-ts-toc--filter-history 'history-length)
+                    history-length)))
+      (setq f90-ts-toc--filter-history
+            (cons item
+                  (cl-remove-if
+                   (lambda (old)
+                     (and (equal old text)
+                          (eq (get-text-property 0 'f90-ts-toc-regexp old)
+                              (get-text-property 0 'f90-ts-toc-regexp item))))
+                   f90-ts-toc--filter-history)))
+      (when (and (natnump max)
+                 (> (length f90-ts-toc--filter-history) max))
+        (setcdr (nthcdr (1- max) f90-ts-toc--filter-history) nil)))))
 
 
 (defvar f90-ts-toc--filter-toc-buffer nil
@@ -783,13 +811,35 @@ Do nothing else, there is no error message while typing."
       (overlay-put ov 'face 'f90-ts-toc-filter-invalid-face))))
 
 
-(defun f90-ts-toc--filter-live (&rest _)
+(defun f90-ts-toc--filter-history-restore-option (beg end len)
+  "Set the regexp option from a history element inserted as a whole.
+BEG, END and LEN are the arguments of `after-change-functions'.  This is the
+case if the whole contents of the minibuffer are new, and are inserted with
+the text property `f90-ts-toc-regexp', see `f90-ts-toc--filter-history'.
+Return non-nil if the option changed.  Typing and editing never change the
+option, so `f90-ts-toc-buffer-toggle-regexp' stays in charge afterwards."
+  (when (and (= len 0)
+             (= beg (minibuffer-prompt-end))
+             (= end (point-max)))
+    (let ((kind (get-text-property beg 'f90-ts-toc-regexp)))
+      (when (and kind
+                 (not (eq (eq kind 'regexp) f90-ts-toc--filter-is-regexp)))
+        (setq f90-ts-toc--filter-is-regexp (eq kind 'regexp))
+        t))))
+
+
+(defun f90-ts-toc--filter-live (beg end len)
   "Apply the filter string typed so far in the minibuffer.
 This is an `after-change-functions' function of the minibuffer which reads the
-filter, see `f90-ts-toc-buffer-filter', so it is called with the arguments of
-such functions, which it ignores.  An invalid regexp is only coloured."
+filter, see `f90-ts-toc-buffer-filter'; BEG, END and LEN are the arguments of
+such functions.  A history element also sets the regexp option, see
+`f90-ts-toc--filter-history-restore-option'.  An invalid regexp is only
+coloured."
   (when (buffer-live-p f90-ts-toc--filter-toc-buffer)
-    (f90-ts-toc--set-filter (minibuffer-contents-no-properties))
+    (let ((option-changed (f90-ts-toc--filter-history-restore-option
+                           beg end len)))
+      (f90-ts-toc--set-filter (minibuffer-contents-no-properties)
+                              option-changed))
     (f90-ts-toc--filter-mark-input)))
 
 
@@ -815,8 +865,10 @@ In that case stay in the minibuffer and show the error."
 Read the filter in the minibuffer, starting with the current one.  The panel is
 updated while typing, \\<f90-ts-toc--filter-minibuffer-map>\\[f90-ts-toc--filter-minibuffer-toggle-regexp] toggles regexp matching, `C-g' restores
 the old filter, and an empty string shows all entries again.
-The parts of the names matching the filter are highlighted while typing, and
-no more after RET.
+The history of the minibuffer (`M-p', `M-n' or the history commands of your
+completion framework) brings back an earlier filter together with its regexp
+option.  The parts of the names matching the filter are highlighted while
+typing, and no more after RET.
 While the regexp is invalid, the text is coloured and the panel keeps the last
 valid filter; \\[f90-ts-toc--filter-minibuffer-exit] on an invalid regexp is refused with an error message.
 The names of the entries are compared ignoring case.  The parents of matching
@@ -839,10 +891,13 @@ own filter, which is saved while the toc buffer shows another buffer."
                         (lambda ()
                           (add-hook 'after-change-functions
                                     #'f90-ts-toc--filter-live nil t))
-                      (read-from-minibuffer
-                       "Filter (M-r: toggle regexp): " old
-                       f90-ts-toc--filter-minibuffer-map
-                       nil 'f90-ts-toc--filter-history))))
+                      ;; the history is maintained here, because its elements
+                      ;; carry the regexp option
+                      (let ((history-add-new-input nil))
+                        (read-from-minibuffer
+                         "Filter (M-r: toggle regexp): " old
+                         f90-ts-toc--filter-minibuffer-map
+                         nil 'f90-ts-toc--filter-history)))))
       ;; After C-g there is no new string: restore the old filter together
       ;; with its regexp flag, which M-r may have toggled.  The flag has to be
       ;; back before the pattern is recomputed, otherwise the old filter could
@@ -851,6 +906,8 @@ own filter, which is saved while the toc buffer shows another buffer."
       ;; The filter is done, so render again, now without highlighted matches.
       (unless new
         (setq f90-ts-toc--filter-is-regexp old-regexp))
+      (when new
+        (f90-ts-toc--filter-history-add new f90-ts-toc--filter-is-regexp))
       (f90-ts-toc--set-filter (or new old) t))))
 
 
@@ -876,8 +933,12 @@ See `f90-ts-toc-filter-dim-hide'."
 
 
 (defun f90-ts-toc-buffer-filter-clear ()
-  "Remove the filter of the toc buffer, so that all entries are shown."
+  "Remove the filter of the toc buffer, so that all entries are shown.
+The filter is added to the history first, see `f90-ts-toc-buffer-filter', so
+it can be brought back with its regexp option."
   (interactive)
+  (f90-ts-toc--filter-history-add f90-ts-toc--filter
+                                  f90-ts-toc--filter-is-regexp)
   (f90-ts-toc--set-filter "")
   (message "F90-TS-TOC: filter cleared"))
 
