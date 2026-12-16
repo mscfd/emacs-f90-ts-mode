@@ -27,39 +27,35 @@
 ;; main structures in a buffer as a table of content tree, and allows some
 ;; navigation and operations on the structure.
 ;;
-;; The panel follows the selected window: a single idle timer switches the
+;; The panel follows the selected window.  A single idle timer switches the
 ;; panel to the current source buffer, refreshes it after edits, and moves
-;; point in the panel to the entry belonging to point in the source.  If the
-;; panel itself is selected, it follows the source window selected last, so
-;; that a quick switch from one source buffer to another and then to the panel
-;; does not leave the panel behind.
-;; Besides this core navigation facility, it offers operations like mark and
-;; comment region based on toc entry span, narrowing, filtering, xref
-;; references and register, margin and diagnostic indicators.
+;; point in the panel to the entry belonging to point in the source.
+;; From the panel, entries under point can be viewed or jumped to.  Besides
+;; this core navigation facility, the panel offers operations like folding,
+;; filtering, narrowing, mark and comment region based on toc entry span and
+;; xref reference lists.  It also can show and record jump registers and
+;; show diagnostic indicators.
 ;;
-;; The package is split into several files.  Each requires only files above it
-;; in this list, except `f90-ts-toc-lang', which requires none of the others:
+;; The package is split into several files:
 ;;   f90-ts-toc-custom      group, faces and options
 ;;   f90-ts-toc-auxiliary   stateless helpers
-;;   f90-ts-toc-lang        language backend interface
+;;   f90-ts-toc-lang        language backend interface, loads backends on demand
 ;;   f90-ts-toc-core        model: project, toc tree, filter
 ;;   f90-ts-toc-render      panel buffer state and rendering
-;;   f90-ts-toc-indicators  registers, margin and diagnostic marks
+;;   f90-ts-toc-indicators  registers and diagnostic marks
 ;;   f90-ts-toc-references  xref reference expansion
 ;;   f90-ts-toc-operations  entry commands, toggles, filter commands
 ;;   f90-ts-toc             transient menu, timer, mode and entry points
 ;;
-;; Optional helper of the package, which the panel never requires:
-;;   f90-ts-toc-treesit     tree-sitter helper layer for backends, language
-;;                          neutral, requires only f90-ts-toc-lang
+;; Optional helper of the package, the toolbox of the backends, which the panel
+;; never requires:
+;;   f90-ts-toc-treesit      tree-sitter helper layer for backends, language
+;;                           neutral, requires only f90-ts-toc-lang.  It holds
+;;                           stateless helpers on tree-sitter nodes too, for
+;;                           example the search for doc comments.
 ;;
-;; Not part of the package, but of the mode which uses it:
-;;   f90-ts-toc-fortran     the Fortran backend, belongs to f90-ts-mode, loadable
-;;                          without the toc, installs itself when the toc is there
-;;
-;; All files but f90-ts-toc-fortran form the independent toc package.  They
-;; require no file of f90-ts-mode.  The dependency runs from a backend to the
-;; toc package, and only at run time, never the other way.
+;; Available backends are lists in `f90-ts-toc-backend-features':
+;;   f90-ts-toc-fortran      the Fortran backend, for f90-ts-mode
 
 ;;; Code:
 
@@ -79,7 +75,7 @@
 
 
 ;;;-----------------------------------------------------------------------------
-;; TOC package modules overview (omitting `f90-ts-' prefix)
+;; TOC package modules overview (mostly omitting `f90-ts-' prefix)
 ;;
 ;;                 +------------------------------------+
 ;;                 |  f90-ts-toc:                       |
@@ -132,60 +128,55 @@
 ;;    +-------------------------+       +--------------------------------+
 ;;    | toc-custom:             |       | toc-treesit: OPTIONAL HELPER   |
 ;;    | defcustoms, faces       |       | spec, queries, node table,     |
-;;    +-------------------------+       | sparse tree, stamp, ref-skip   |
-;;                                      | requires toc-lang and          |
-;;    required by toc-auxiliary,        | treesit.el only; the panel     |
-;;    toc-core and toc                  | never requires it              |
+;;    +-------------------------+       | sparse tree, stamp, ref-skip,  |
+;;                                      | node and comment utilities;    |
+;;    required by toc-auxiliary,        | requires toc-lang and          |
+;;    toc-core and toc                  | treesit.el; the panel never    |
+;;                                      | requires it                    |
 ;;                                      +--------------------------------+
-;;                                                                      ^
-;;                                                                      .
-;;     toc package above, f90-ts-mode below - - - - - - - - - - - - - - .
-;;                                                                      .
-;;    toc is optional: no require of it, the backend is installed by    .
-;;    declare-function and `with-eval-after-load' on toc-lang           .
-;;                                                                      .
-;;       +--------------------------+                                   .
-;;       | f90-ts-auxiliary,        |                                   .
-;;       | f90-ts-mark-region,      |                                   .
-;;       | f90-ts-comment-region    |                                   .
-;;       | (from f90-ts-mode)       |                                   .
-;;       +--------------------------+                                   .
-;;            ^                                                         .
-;;            |                                                         .
-;;       +----+----------------------------+                            .
-;;       | toc-fortran: FORTRAN BACKEND    |.............................
-;;       | queries, kinds, hook functions, |  installs itself in
-;;       | install function                |  toc-lang, toc-treesit
-;;       +---------------------------------+
+;;
+;;    panel and helper above, backends below, loaded by the toc on demand
+;;    -------------------------------------------------------------------
+;;
+;;    A backend requires toc-lang, toc-treesit and toc-custom and registers
+;;    itself with toc-lang when loaded.  The toc loads it when a buffer needs
+;;    it, see `f90-ts-toc-backend-features', whose default lists both backends.
+;;
+;;    +---------------------------------+
+;;    | toc-fortran: FORTRAN BACKEND    |
+;;    | queries, kinds, hook functions, |
+;;    | install function; declares      |
+;;    | functions of f90-ts-mode and    |
+;;    | asserts that it is loaded       |
+;;    +---------------------------------+
 ;;
 ;;
 ;; additionally: workarounds for tree-sitter core library bugs with the Fortran
-;; grammar via
-;;     f90-ts-toc-fortran --> f90-ts-workaround
+;; grammar via f90-ts-workaround (installed by f90-ts-mode)
 ;;
 ;;
 ;;;-----------------------------------------------------------------------------
 ;; Defining a backend
 ;;
-;; A backend teaches the toc about one language.  It is a `f90-ts-toc-lang'
+;; A backend provides support for one language.  It is a `f90-ts-toc-lang'
 ;; struct, made with `make-f90-ts-toc-lang' and passed to
-;; `f90-ts-toc-register-lang'.  All slots are documented in f90-ts-toc-lang.el,
-;; this is how they fit together.  The toc serves a buffer with the first
-;; registered backend whose `modes' contain the major mode of the buffer or a
-;; mode it is derived from.  Registering a backend under the name of another
-;; one replaces it.
+;; `f90-ts-toc-register-lang'.  All slots are documented in f90-ts-toc-lang.el.
+;; The toc serves a buffer with the first registered backend whose `modes'
+;; contain the major mode of the buffer.
 ;;
-;; A backend has to provide very little:
+;; A backend has to provide:
 ;;   - `name' and `modes';
 ;;   - `kinds', the table of the sorts of entries, an alist from the kind (a
-;;     string like "module") to a plist with its label, short label, symbol,
-;;     face, and whether it is a structure which can hold other entries;
+;;     string like "module", "function", "class", etc.) to a plist with its
+;;     label, short label, symbol, face, and whether it is a structure which
+;;     can hold other entries;
 ;;   - `tree-fn', a function without arguments which returns the sparse toc
-;;     tree of the current buffer, widened.  The tree consists of
-;;     `f90-ts-toc-entry' structs, which only hold positions and the kind, see
-;;     `f90-ts-toc--tree-build' for the shape.  Separators are made with
+;;     tree of the current buffer.  The tree consists of `f90-ts-toc-entry'
+;;     structs, which only hold positions and the kind, see
+;;     `f90-ts-toc--tree-build' for the shape.  Separators (like fortran
+;;     "contains" or customizable special comments) are made with
 ;;     `f90-ts-toc-separator-entry'.
-;; Everything else is optional and a missing slot is a neutral default or
+;; Everything else is optional and a missing slot resolves to a default or
 ;; disables a feature.  `tree-stamp' and `tree-stamp-equal' tell the panel when
 ;; the tree is stale, by default the modification tick of the buffer is used.
 ;; `referenceable-p', `ref-skip-p' and `with-ref-session' serve the xref
@@ -195,8 +186,8 @@
 ;; names a mode, a grammar or a node type, it only calls the slots.
 ;;
 ;; A tree-sitter backend does not have to write the tree builder.  The helper
-;; layer f90-ts-toc-treesit does it for any grammar.  The backend describes its
-;; grammar in a `f90-ts-toc-treesit-spec': the tree-sitter language, the
+;; layer in f90-ts-toc-treesit does it for any grammar.  The backend describes
+;; its grammar in a `f90-ts-toc-treesit-spec': the tree-sitter language, the
 ;; queries (one per kind, and the keys are the kinds of `kinds'), the node
 ;; types which are listed even without a name, the separators which divide an
 ;; entry into sections, and a few hooks which look at nodes.  The helper turns
@@ -218,15 +209,11 @@
 ;; reference in the parse tree of the file, parsing files which are not visited
 ;; in a hidden buffer, at most once per session.
 ;;
-;; Installing a backend is the job of the mode which owns it, because the toc
-;; is optional for the mode.  The backend file therefore requires nothing of
-;; the toc.  It declares the toc functions it calls with `declare-function',
-;; collects the registration in an install function, and runs that function
-;; when `f90-ts-toc-lang' is loaded, whether that happens before or after the
-;; backend file is loaded:
+;; The backend file requires what it needs of the toc, as the file is only
+;; loaded by the toc, or by a user who has it.  It collects the registration in
+;; an install function and runs that function when the file is loaded:
 ;;
-;;   (declare-function f90-ts-toc-register-lang "f90-ts-toc-lang" (lang))
-;;   (declare-function make-f90-ts-toc-lang "f90-ts-toc-lang" (&rest args))
+;;   (require 'f90-ts-toc-lang)
 ;;
 ;;   (defun my-mode-toc-install ()
 ;;     (f90-ts-toc-register-lang
@@ -234,19 +221,23 @@
 ;;                            :kinds #'my-mode-toc-kinds
 ;;                            :tree-fn #'my-mode-toc-tree)))
 ;;
-;;   (with-eval-after-load 'f90-ts-toc-lang
-;;     (my-mode-toc-install))
+;;   (my-mode-toc-install)
 ;;
-;; A tree-sitter backend also requires `f90-ts-toc-treesit' in its install
-;; function and declares the two functions of the helper it uses, the spec
-;; constructor and `f90-ts-toc-treesit-lang-slots'.
-;; f90-ts-toc-fortran.el is the complete example.
-
+;; A tree-sitter based language backend also requires `f90-ts-toc-treesit'.
+;;
+;; To get the file loaded, there needs to be an entry (MODE . FEATURE) in the
+;; option `f90-ts-toc-backend-features'.  If the toc meets a buffer without
+;; backend, it looks the mode up there, requires the feature, which registers
+;; the backend, and tries again.  A backend is thus loaded only when it is
+;; needed first.
+;; A user can add (or remove for that matter) additional language backend in
+;; the `:config' of `use-package' for the toc, see the documentation of the
+;; option.  Entries added with `add-to-list' come first and take precedence.
 
 ;; Language backend structure:
 ;;
 ;; cl-defstruct f90-ts-toc-lang:  registered by the backend, for example
-;;                                  f90-ts-toc-fortran.el
+;;                                f90-ts-toc-fortran.el
 ;;
 ;;  data slots:
 ;;      name             name of the backed
@@ -254,17 +245,17 @@
 ;;      ...              other language specific stuff
 ;;
 ;;  tree slots:
-;;      tree-fn ()                             f90-ts-toc--tree-build           core
-;;      tree-stamp ()                          f90-ts-toc--tree-build           core
-;;      tree-stamp-equal (old new)             f90-ts-toc--tree-build           core
+;;      tree-fn ()                          f90-ts-toc--tree-build             core
+;;      tree-stamp ()                       f90-ts-toc--tree-build             core
+;;      tree-stamp-equal (old new)          f90-ts-toc--tree-build             core
 ;;
 ;;  hook functions:
-;;      ref-skip-p (file line)                 f90-ts-toc--ref-skip-p           references
-;;      with-ref-session (fn)                  f90-ts-toc--call-with-ref-session  references
-;;      referenceable-p (kind name)            f90-ts-toc--referenceable-p      references
-;;      mark-region (beg end)                  f90-ts-toc--mark-region          operations
-;;      comment-region (beg end prefix)        f90-ts-toc--comment-region       operations
-;;      comment-prefixes ()                    f90-ts-toc--comment-prefixes     operations
+;;      ref-skip-p (file line)              f90-ts-toc--ref-skip-p             references
+;;      with-ref-session (fn)               f90-ts-toc--call-with-ref-session  references
+;;      referenceable-p (kind name)         f90-ts-toc--referenceable-p        references
+;;      mark-region (beg end)               f90-ts-toc--mark-region            operations
+;;      comment-region (beg end prefix)     f90-ts-toc--comment-region         operations
+;;      comment-prefixes ()                 f90-ts-toc--comment-prefixes       operations
 ;;
 ;;
 ;; runtime: from backend registering to rendering
@@ -272,15 +263,16 @@
 ;;            |
 ;;            |
 ;;            v
-;;     f90-ts-toc--lang-for-buffer  --scans-->  f90-ts-toc--langs
-;;            |                                 (list of registered backends)
+;;     f90-ts-toc--lang-for-buffer          --scans-->  f90-ts-toc--langs
+;;            |   (no match: requires the               (list of registered backends)
+;;            |   feature of f90-ts-toc-
+;;            |   backend-features, scans again)
 ;;            |                                         ^
 ;;            | f90-ts-toc-lang struct                  | f90-ts-toc-register-lang
 ;;            |                                         | (by the install function of the backend)
-;;            v
-;;     generic API in toc-lang.el / toc-core.el:
-;;       lang-require (can signal "No toc backend for major mode X")
-;;       kind-prop, entry-face, group-kind-p, non-struct-kind-p,
+;;            v                                         |
+;;     generic API in toc-lang.el / toc-core.el:      --+
+;;       (can signal "No toc backend for major mode X")
 ;;            |
 ;;            v
 ;;     core: tree-build --tree-fn--> sparse tree -> buffer nodes
@@ -294,7 +286,8 @@
 ;;
 ;;
 ;; Remark: fortran specific behaviour is decoupled but some parts of the toc are
-;; still very much tailored towards fortran and prog modes.
+;; still very much tailored towards prog modes (and driven by fortran specific
+;; structure, like the "contains" separator)
 
 
 ;;;-----------------------------------------------------------------------------
@@ -836,7 +829,8 @@ The side is given by `f90-ts-toc-buffer-side'.  Return the window."
   "Open (or refresh) the F90-TS TOC side panel for the current buffer."
   (interactive)
   (unless (f90-ts-toc--lang-supported-p)
-    (user-error "Not a F90-TS source buffer, toc buffer not available"))
+    (user-error "No toc backend for major mode %s, toc buffer not available"
+                major-mode))
   (let ((toc-buf (f90-ts-toc--buffer-update (current-buffer))))
     (when-let* ((win (f90-ts-toc--buffer-show toc-buf))
                 ((f90-ts-toc--width-stale-p toc-buf win)))

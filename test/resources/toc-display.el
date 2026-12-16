@@ -985,7 +985,7 @@ match of the first regexp."
 The comments are siblings of the tree also across an empty line, so the block
 of `comment-block-regexp' spans it.  Only the comments of the block are
 affected: an empty line still ends the doc comments, see
-`f90-ts-toc--fortran-doc-start'."
+`f90-ts-toc-treesit-doc-start'."
   (let ((text "module m\n  ! first: ab\n\n  ! x\n  integer :: v\nend module\n"))
     (f90-ts-mode-test--toc-with-separators
         '((comment-block-regexp ("!\\s-*first: \\(?1:\\w+\\)" "!\\s-*x$") "\\1"))
@@ -1001,7 +1001,7 @@ affected: an empty line still ends the doc comments, see
   "The comments of a block are no doc comments of the entry below it.
 They are in the separator table, and a comment which is a separator ends the
 doc comments, so neither the block nor the comment above it are doc comments
-of the subroutine, see `f90-ts-toc--fortran-doc-start'.  Only the comment below
+of the subroutine, see `f90-ts-toc-treesit-doc-start'.  Only the comment below
 the block is one.  Without the separators, all the comments above the
 subroutine are its doc comments."
   (cl-labels

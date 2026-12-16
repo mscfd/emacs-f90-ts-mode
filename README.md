@@ -14,31 +14,42 @@ For a comprehensive overview see [MANUAL.md](MANUAL.md).
 ### Changelog (recent)
 
 **12-2026**
-- Prepare f90-ts-toc to be moved into a separate package independent of
-  fortran and usable with other languages as well. This includes:
-  * Rename the toc buffer from "F90-TS TOC" to "tree-toc". 
-  * Refactor the TOC implementation to decouple language and tree-sitter
+- `f90-ts-toc` prepared for moving into a separate package independent of
+  fortran and usable with other languages as well.  This includes:
+  * TOC buffer from \"F90-TS TOC\" to \"tree-toc\" renamed
+  * TOC implementation refactored to decouple language and tree-sitter
     layer from toc implementation.
-  * Introduce abstract concepts which generalise to other languages (like
+  * Abstract concepts which generalise to other languages introduced (like
     expanded span as a generalisation to doc comments).
-  * Fix or improve many minor details.
-- Handle text scaling within toc buffer. This decouples the column width
+  * Language backends of the toc loaded only on demand, see the option
+    `f90-ts-toc-backend-features`.  It lists the Fortran backend by default.
+    `f90-ts-mode` does not know about the toc backends any more, and the
+    Fortran backend declares the functions of `f90-ts-mode` it uses instead
+    of requiring them.
+  * Many minor details fixed or improved.
+  * Some defcustom and defface variables renamed, removed and changed,
+    for example:
+    + `f90-ts-toc-contains-label` renamed to
+      `f90-ts-toc-fortran-contains-label`,
+    + `f90-ts-toc-show-variables` and
+      `f90-ts-toc-show-interface-procedures` removed,
+    + `f90-ts-toc-abbreviate-labels` changed to `f90-ts-toc-label-style`,
+      and `f90-ts-toc-short-labels` integrated into language backend.
+- Text scaling within toc buffer added. This decouples the column width
   provided by `f90-ts-toc-buffer-width` (in normal text size) from the
   text size used for the toc text.  The scale factor is provided by
   `f90-ts-toc-text-scale-ratio` and can be customized.
-- Allow customizable toc separators (example: a special comment line
+- Customizable toc separators added (example: a special comment line
   separating the implementation of different derived types within the
   same module, see `f90-ts-toc-fortran-separators`.
-- Make the whole TOC tree properly foldable. This replaces awkward options
+- The whole TOC tree made properly foldable. This replaces awkward options
   for variables and interfaces.
-- Add single char symbol option for entry kinds in TOC, see
-  `f90-ts-toc-fortran-labels' and `f90-ts-toc-label-style'.
+- Single char symbol option for entry kinds in TOC added, see
+  `f90-ts-toc-fortran-labels` and `f90-ts-toc-label-style`.
 - Flymake diagnostics markers added to TOC side panel.
 - History tracking via registers (`jump-to-register`) and markers added to TOC side panel.
 - Project-aware `xref` provided references added to TOC side panel.
 - Filter option added to TOC side panel.
-- Defcustom `f90-ts-toc-show-interface-blocks` renamed to
-  `f90-ts-toc-show-interface-blocks`.
 
 **11-2026**
 - Alignment of rhs-operands in operator expressions added.
@@ -120,9 +131,10 @@ including syntax highlighting, indentation, navigation, and structural editing f
 - Coarray keywords and statements
 - Imenu and a Fortran menu in the menu bar
 - Navigation (defun, things, Xref)
-- TOC side panel to show interactive table of content for a f90-ts buffer
+- TOC side panel to show interactive table of content for a source buffer,
+  with language backends for Fortran and Python
   (see [optional package](#4-enable-optional-packages))
-- LSP server support (tested with: fortls, eglot, flymake, eldoc) and
+- LSP server support (tested with: fortls, eglot, lsp-mode, flymake, eldoc) and
   integration with TOC (references and diagnostics)
 - Hideshow, outline and treesit-fold support
 - Abbreviations via abbrev-mode or via a transient menu
@@ -311,6 +323,7 @@ When reporting a bug, please include a small code snippet, showing the issue or 
 There are a number of features still missing or incomplete.
 The following list provides features planned for implementation (somewhat ordered by priority):
 
+- Split off the TOC feature into a separate package (mostly prepared and already properly decoupled).
 - Add rules for some remaining list contexts for alignment in continued lines.
 - Fill operations with lower column width (before joining).
 - Fill operation similar to `f90-fill-paragraph`. In conjunction with mark operations: determine interesting

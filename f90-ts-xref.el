@@ -297,7 +297,7 @@ use the f90-ts backend by returning the symbol f90-ts.
 Because this function is typically installed buffer-locally, it
 activates the backend only for buffers using `f90-ts-mode'."
   (cond
-   ;; prefer LSP and eglot if active
+   ;; prefer lsp-mode and eglot if active
    ((bound-and-true-p lsp-mode) nil)
    ((bound-and-true-p eglot--managed-mode) nil)
 

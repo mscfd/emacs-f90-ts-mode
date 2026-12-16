@@ -17,8 +17,9 @@
 ;; one subtest per `f90-ts-mode-test-defsub' form below.
 ;;
 ;; These subtests check the building blocks of the sparse toc tree, one by one:
-;; the cache of the query specifications, pairing of captures, the key of an
-;; entity, the separators and the entries of a struct node.  The
+;; the cache and the cache macro, the query and kind tables of the Fortran
+;; backend, pairing of captures, the key of an entity, the node helpers for doc
+;; comments, the separators and the entries of a struct node.  The
 ;; functions do not depend on the display options, so the tests do not use the
 ;; toc buffer.  The complete tree is checked in toc-display.el.
 ;;
@@ -191,6 +192,223 @@ major mode."
       (should (equal (f90-ts-toc--kind-prop "procedure_statement" :label)
                      "procedure"))
       (should-not (f90-ts-toc--kind-prop "no_such_kind" :label))))))
+
+
+;;;-----------------------------------------------------------------------------
+;; cache macro
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-cache-valid-p ()
+  "Keys are compared element by element with `eq'."
+  (let ((a (list 1))
+        (b (list 2)))
+    (should (f90-ts-toc-treesit-cache--valid-p nil nil))
+    (should (f90-ts-toc-treesit-cache--valid-p (list a b) (list a b)))
+    (should-not (f90-ts-toc-treesit-cache--valid-p (list a b) (list b a)))
+    (should-not (f90-ts-toc-treesit-cache--valid-p (list a b) (list a)))
+    (should-not (f90-ts-toc-treesit-cache--valid-p (list a) (list a b)))
+    ;; equal, but not the same object
+    (should-not (f90-ts-toc-treesit-cache--valid-p (list a) (list (list 1))))
+    ;; data of another format
+    (should-not (f90-ts-toc-treesit-cache--valid-p (list a) 'x))
+    (should-not (f90-ts-toc-treesit-cache--valid-p (list a) '(1 . 2)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-cache-macro ()
+  "The value is kept as long as all keys are `eq', and made again otherwise."
+  (let ((cell  nil)
+        (calls 0)
+        (a (list 1))
+        (b (list 2)))
+    (cl-flet ((value ()
+                (f90-ts-toc-treesit-cache cell (a b)
+                  (cl-incf calls)
+                  (list calls))))
+      (let ((first (value)))
+        (should (= calls 1))
+        (should (eq first (value)))
+        (should (= calls 1))
+        ;; the place holds (KEYS . VALUE)
+        (should (equal (car cell) (list a b)))
+        (should (eq (cdr cell) first))
+        ;; a key with equal content but another identity is stale
+        (setq a (list 1))
+        (should-not (eq first (value)))
+        (should (= calls 2))
+        (should (eq (caar cell) a))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-cache-macro-nil ()
+  "A value of nil is cached, and data of another format is replaced."
+  (let ((cell  nil)
+        (calls 0)
+        (key   (list 1)))
+    (cl-flet ((value ()
+                (f90-ts-toc-treesit-cache cell (key)
+                  (cl-incf calls)
+                  nil)))
+      (should-not (value))
+      (should-not (value))
+      (should (= calls 1))
+      ;; what a variable may still hold after loading a changed file again
+      (cl-loop
+       for stale in (list 'garbage '(x . 5) (cons (list key key) nil))
+       for before = calls
+       do (progn
+            (setq cell stale)
+            (should-not (value))
+            (should (= calls (1+ before)))
+            (should (equal (car cell) (list key))))))))
+
+
+;;;-----------------------------------------------------------------------------
+;; queries and kinds of the Fortran backend
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-fortran-queries-cache ()
+  "The queries are `nav-queries' and the extra ones, made again if one changes."
+  (let ((queries (f90-ts-toc--fortran-queries)))
+    (should (eq queries (f90-ts-toc--fortran-queries)))
+    (should (equal queries (append f90-ts--nav-queries
+                                   f90-ts-toc--fortran-extra-queries)))
+    (let ((f90-ts-toc--fortran-extra-queries nil))
+      (should-not (eq queries (f90-ts-toc--fortran-queries)))
+      (should (equal (f90-ts-toc--fortran-queries) f90-ts--nav-queries)))
+    ;; back to the original value
+    (should (equal queries (f90-ts-toc--fortran-queries)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-fortran-kinds-add-labels ()
+  "The :label of a query is added to its kind, a kind with a :label keeps it."
+  (should (equal (f90-ts-toc--fortran-kinds-add-labels
+                  '(("a" :face fa)
+                    ("b" :label "keep" :face fb)
+                    ("c" :face fc))
+                  '(("a" :label "A")
+                    ("b" :label "B")
+                    ("c")
+                    ("d" :label "D")
+                    ("a" :label "A2")))
+                 ;; the first query of a key wins, a query without kind adds one
+                 '(("a" :face fa :label "A")
+                   ("b" :label "keep" :face fb)
+                   ("c" :face fc)
+                   ("d" :label "D")))))
+
+
+;;;-----------------------------------------------------------------------------
+;; node helpers for doc comments
+
+(defconst f90-ts-mode-test--toc-doc-helper-text
+  (concat "module m\n"
+          "  integer :: a  ! trailing\n"
+          "  ! far\n"
+          "\n"
+          "  ! near 1\n"
+          "  ! near 2\n"
+          "  type t\n"
+          "    integer :: i\n"
+          "  end type\n"
+          "end module\n")
+  "Source with a trailing comment and a doc block, separated by an empty line.")
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-comment-helpers ()
+  "Comments which start a line, and comments on adjacent lines."
+  (f90-ts-mode-test--toc-with-root root f90-ts-mode-test--toc-doc-helper-text
+    (let ((comments (f90-ts-mode-test--toc-nodes root "comment")))
+      (should (= (length comments) 4))
+      ;; the trailing comment is not the first thing of its line
+      (should (equal (mapcar #'f90-ts-toc-treesit-comment-starts-line-p comments)
+                     '(nil t t t)))
+      (cl-flet ((adjacent (i j)
+                  (f90-ts-toc-treesit-comments-adjacent-p
+                   (nth i comments) (nth j comments))))
+        (should (adjacent 0 1))
+        ;; an empty line in between
+        (should-not (adjacent 1 2))
+        (should (adjacent 2 3))
+        (should-not (adjacent 0 2))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-prev-sibling ()
+  "The direct previous sibling, or the one above a wrapper at the same start."
+  (f90-ts-mode-test--toc-with-root root f90-ts-mode-test--toc-doc-helper-text
+    (should-not (f90-ts-toc-treesit-prev-sibling root))
+    (cl-loop
+     for node in (append
+                  (f90-ts-mode-test--toc-nodes root "comment")
+                  (f90-ts-mode-test--toc-nodes root "variable_declaration")
+                  (f90-ts-mode-test--toc-nodes root "derived_type_definition"))
+     for direct = (treesit-node-prev-sibling node)
+     for result = (f90-ts-toc-treesit-prev-sibling node)
+     do (if direct
+            (should (treesit-node-eq result direct))
+          (should (or (null result)
+                      (<= (treesit-node-end result)
+                          (treesit-node-start node))))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-doc-start ()
+  "Tests for doc comments (adjacent block, separators, predicates)."
+  (let ((text f90-ts-mode-test--toc-doc-helper-text))
+    (f90-ts-mode-test--toc-with-root root text
+      (let* ((comment-p #'f90-ts-toc--fortran-comment-p)
+             (type (car (f90-ts-mode-test--toc-nodes
+                         root "derived_type_definition")))
+             (decl (car (f90-ts-mode-test--toc-nodes
+                         root "variable_declaration")))
+             (starts (lambda (string)
+                       (lambda (node)
+                         (string-prefix-p string (treesit-node-text node t))))))
+        ;; the block of adjacent comments, not the one above the empty line
+        (should (= (f90-ts-toc-treesit-doc-start type comment-p)
+                   (f90-ts-mode-test--toc-text-pos text "! near 1")))
+        ;; a separator is not a doc comment and ends them
+        (should (= (f90-ts-toc-treesit-doc-start
+                    type comment-p (funcall starts "! near 1"))
+                   (f90-ts-mode-test--toc-text-pos text "! near 2")))
+        (should-not (f90-ts-toc-treesit-doc-start
+                     type comment-p (funcall starts "! near 2")))
+        ;; what a comment is, is up to the language
+        (should-not (f90-ts-toc-treesit-doc-start type #'ignore))
+        ;; no comments before the first declaration
+        (should-not (f90-ts-toc-treesit-doc-start decl comment-p))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-doc-start-trailing ()
+  "A trailing comment of the statement before is not a doc comment."
+  (f90-ts-mode-test--toc-with-root root
+      (concat "module m\n"
+              "  integer :: a  ! trailing\n"
+              "  type t\n"
+              "    integer :: i\n"
+              "  end type\n"
+              "end module\n")
+    (should-not (f90-ts-toc-treesit-doc-start
+                 (car (f90-ts-mode-test--toc-nodes
+                       root "derived_type_definition"))
+                 #'f90-ts-toc--fortran-comment-p))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-fortran-expand ()
+  "The expanded span starts at the doc comments, if the option asks for them."
+  (let ((text f90-ts-mode-test--toc-doc-helper-text))
+    (f90-ts-mode-test--toc-with-root root text
+      (let* ((type    (car (f90-ts-mode-test--toc-nodes
+                            root "derived_type_definition")))
+             (decl    (car (f90-ts-mode-test--toc-nodes
+                            root "variable_declaration")))
+             (trimmed (f90-ts-toc-treesit--node-span-trimmed type)))
+        (should (equal (f90-ts-toc--fortran-expand
+                        type "derived_type_definition" trimmed nil)
+                       (cons (f90-ts-mode-test--toc-text-pos text "! near 1")
+                             (cdr trimmed))))
+        ;; no doc comments implies no expanded span
+        (should-not (f90-ts-toc--fortran-expand
+                     decl "variable_declaration"
+                     (f90-ts-toc-treesit--node-span-trimmed decl) nil))
+        (let ((f90-ts-toc-include-doc-comments nil))
+          (should-not (f90-ts-toc--fortran-expand
+                       type "derived_type_definition" trimmed nil)))))))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -404,7 +622,8 @@ The separators are entries as well, see `f90-ts-mode-test--toc--tree-separator-e
         (should (equal (f90-ts-toc-entry-trimmed (caar decls))
                        (f90-ts-toc-treesit--node-span-trimmed decl-node)))
         ;; lines have no expanded span, even if there is a doc comment
-        (should (f90-ts-toc--fortran-doc-start decl-node))
+        (should (f90-ts-toc-treesit-doc-start
+                 decl-node #'f90-ts-toc--fortran-comment-p))
         (should-not (cl-some #'f90-ts-toc-entry-expanded (car decls)))
         ;; structures have the doc comments
         (should (equal (mapcar #'f90-ts-toc-entry-name type) '("t")))
@@ -662,11 +881,12 @@ It is made as in `f90-ts-toc-treesit--node-table'."
                             root "derived_type_definition")))
                (seps  (f90-ts-mode-test--toc-separator-table root)))
           (should-not (f90-ts-toc-entry-expanded (car (gethash type table))))
-          (should-not (f90-ts-toc--fortran-doc-start
-                       type
+          (should-not (f90-ts-toc-treesit-doc-start
+                       type #'f90-ts-toc--fortran-comment-p
                        (lambda (n)
                          (f90-ts-toc-treesit--separator-node-p n seps))))
-          (should (f90-ts-toc--fortran-doc-start type)))))))
+          (should (f90-ts-toc-treesit-doc-start
+                   type #'f90-ts-toc--fortran-comment-p)))))))
 
 
 (f90-ts-mode-test-defsub f90-ts-mode-test--toc--tree-separator-in ()

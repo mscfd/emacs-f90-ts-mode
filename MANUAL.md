@@ -39,6 +39,7 @@ for implementation.
   - [Xref](#xref)
   - [Imenu](#imenu)
   - [TOC buffer](#toc-buffer)
+    - [TOC backends](#toc-backends)
     - [TOC header](#toc-header)
     - [TOC entries](#toc-entries)
     - [Folding entries in TOC](#folding-entries-in-toc)
@@ -263,7 +264,7 @@ Example setups provided below should be adjusted to ones requirements.
 
 A table-of-content (TOC) side panel, showing the structure of the source buffer,
 can be enabled by loading the optional package `f90-ts-toc`
-(see [TOC buffer](#toc-buffer)):
+(see [TOC buffer](#toc-buffer)).
 
 If installed through package manager like melpa, it can be loaded deferred.
 There are two autoload functions, which appear in the transient or fortran menu
@@ -280,6 +281,11 @@ If installed locally via `load-path`, then the two autoload functions should be 
   :commands (f90-ts-toc-buffer-open
              f90-ts-toc-buffer-focus))
 ```
+
+The TOC does not depend on `f90-ts-mode`. The language specific part is provided by backends which
+are loaded on demand, see [TOC backends](#toc-backends). By default, the Fortran backend
+`f90-ts-toc-fortran` is loaded when the TOC is opened for a buffer in `f90-ts-mode`, so no further
+setup is needed for Fortran.
 
 
 #### Development setup via local clone
@@ -414,8 +420,8 @@ in the `:bind` section as shown above, or simply by:
 - Coarray keywords and statements
 - Imenu and a Fortran menu in the menu bar
 - Navigation (defun, things, Xref)
-- TOC side panel to show interactive table of content for a f90-ts buffer (optional package)
-- LSP server support (tested with: fortls, eglot, flymake, eldoc) and
+- TOC side panel to show interactive table of content for a source buffer (optional package)
+- LSP server support (tested with: fortls, eglot, lsp-mode, flymake, eldoc) and
   integration with TOC (references and diagnostics)
 - Hideshow, outline and treesit-fold support
 - Abbreviations via abbrev-mode or via a transient menu
@@ -656,18 +662,60 @@ sparse version of the tree-sitter tree, restricted to relevant nodes, and reflec
 program units. The panel is used to get an overview, to jump to entries, to filter entries by name,
 to list the references of an entry, and to mark, comment or narrow to whole structures.
 
-The package must be loaded explicitly, see [Optional packages](#optional-packages).
+The package must be loaded, see [Optional packages](#optional-packages).
 It can be opened with `f90-ts-toc-buffer-open` (`B` in the transient popup, also in the fortran
 menu) and focused with `f90-ts-toc-buffer-focus` (`F` in the transient popup). Pressing `q`
 (or `C-g`) in the panel closes it, kills the TOC buffer, closes reference peek windows and stops all
 background activity, including the tracking of edits in other buffers (see
 [Projects](#projects-within-toc)). Filters are kept in the source buffers and survive closing the panel.
 
-The Fortran support is provided by `f90-ts-toc-fortran`, which is part of `f90-ts-mode` and can be
-loaded and customized without the panel. It registers itself as soon as the panel is loaded.
-Everything Fortran specific (which entries exist, their labels and symbols, the initial folding,
-doc comments, separators) is described below. The Fortran options are in the customization group
-`f90-ts-toc-fortran`.
+The language specific part is provided by backends, see [TOC backends](#toc-backends). Everything Fortran
+specific (which entries exist, their labels and symbols, the initial folding, doc comments, separators)
+is provided by the Fortran backend `f90-ts-toc-fortran` and described below. Its options are in the
+customization group `f90-ts-toc-fortran`.
+
+#### TOC backends
+
+A backend describes one language to the TOC: which entries exist, how the tree is built from the
+buffer, and how regions are marked and commented. The TOC itself never refers to a grammar, a node
+type or a major mode. The package comes with one backend and one internal experimental backend for
+testing the abstraction layers:
+
+| Feature              | Major mode       | Remark                                                          |
+|----------------------|------------------|-----------------------------------------------------------------|
+| `f90-ts-toc-fortran` | `f90-ts-mode`    | Described in this manual. Needs `f90-ts-mode` to be loaded.     |
+| `f90-ts-toc-python`  | `python-ts-mode` | Not covered here (available as wip commit in a feature branch). |
+
+Backends are loaded on demand. If the TOC meets a buffer whose major mode is not served by a registered
+backend, it looks the mode up in the option `f90-ts-toc-backend-features`, requires the feature found
+there, which registers the backend, and tries again. The first entry whose mode the major mode is
+derived from wins. A backend is thus only loaded when a TOC is opened for a buffer of its mode.
+A feature which cannot be loaded is reported once as a warning. If there is no entry for the mode,
+opening the TOC fails with `No toc backend for major mode ...`.
+
+The option is a list of `(MODE . FEATURE)` entries. The default lists both backends above.
+The feature must be found on the `load-path`. Because the Fortran backend (and with it the customization
+group `f90-ts-toc-fortran` and its options) is only loaded when needed.
+
+Both forms below have to run after `f90-ts-toc` was loaded, otherwise the option is not bound yet and
+the default list would not be in it. Example using `use-package`:
+
+```elisp
+(use-package f90-ts-toc
+  :defer t
+  :config    ; executed after package has been loaded
+  ;; remove a backend, here python
+  (setf (alist-get 'python-ts-mode f90-ts-toc-backend-features nil 'remove) nil)
+
+  ;; add a backend, or serve another mode by an existing backend.
+  ;; Entries added with add-to-list come first and take precedence.
+  (add-to-list 'f90-ts-toc-backend-features
+               '(my-mode . my-toc-backend)))
+```
+
+Setting the option with `:custom` or in Customize replaces the whole list, so it has to contain all
+required backends, there are no default wants outside of this list.
+See the comment section "Defining a backend" in `f90-ts-toc.el` for how to write a backend.
 
 
 #### TOC header
@@ -910,7 +958,7 @@ with `%s`. Edits are tracked in all `f90-ts-mode` buffers as long as the panel e
 #### References in TOC
 
 If enabled by option `f90-ts-toc-show-refs`, references of an entry are fetched from the xref backend
-of the source buffer and inserted where requested in the toc. This requires a backend like eglot.
+of the source buffer and inserted where requested in the toc. This requires a backend like eglot or lsp-mode.
 The feature can be toggled with `R`.
 
 With references enabled, each entry gets an indicator at the end of its line: `▸` if collapsed,
@@ -1003,8 +1051,8 @@ The marks use the bitmaps and faces of Flymake (`flymake-error-bitmap`, `flymake
 An entry is marked if a diagnostic overlaps its region, so the parents of a marked entry are marked
 as well. If both errors and warnings are present, the error symbol is shown.
 Notes are ignored currently.
-This works with any Flymake backend, in particular with eglot in Emacs core. Flymake has no hook for
-new diagnostics, so the panel picks them up with the idle timer.
+This works with any Flymake backend, in particular with eglot in Emacs core and lsp-mode.
+Flymake has no hook for new diagnostics, so the panel picks them up with the idle timer.
 
 
 #### Node operations in TOC
@@ -1099,10 +1147,11 @@ to enter a new filter or toggle regexp selection.
 All options are in the customization group `f90-ts-toc` (`M-x customize-group RET f90-ts-toc`), with
 the subgroups `f90-ts-toc-display`, `f90-ts-toc-references`, `f90-ts-toc-registers` and
 `f90-ts-toc-faces`. The options of the Fortran backend (labels, `contains` text, separators) are in the
-subgroup `f90-ts-toc-fortran`.
+subgroup `f90-ts-toc-fortran`, which exists once the Fortran backend is loaded, see [TOC-backends](#toc-backends).
 
 | Option                                 | Default          | Description                                                                          |
 |----------------------------------------|------------------|--------------------------------------------------------------------------------------|
+| `f90-ts-toc-backend-features`          | Fortran and Python | Alist `(MODE . FEATURE)` of the backends loaded on demand, see [TOC-backends](#toc-backends) |
 | `f90-ts-toc-buffer-side`               | `left`           | Side of the frame (`left` or `right`); toggle with `s`                               |
 | `f90-ts-toc-buffer-width`              | `40`             | Width of the panel                                                                   |
 | `f90-ts-toc-text-scale-ratio`          | 1.0              | Size of toc text relative to normal text size

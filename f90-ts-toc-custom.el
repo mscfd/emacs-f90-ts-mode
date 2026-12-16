@@ -44,9 +44,11 @@
 (declare-function f90-ts-toc--refs-fetch "f90-ts-toc-references")
 
 
+;;;###autoload
 (defgroup f90-ts-toc nil
   "TOC buffer (table of content) options used by `f90-ts-toc'.
-This is optionally provided by `f90-ts-mode'."
+The toc does not depend on `f90-ts-mode'.  The languages it serves are provided
+by backends, which are loaded on demand, see `f90-ts-toc-backend-features'."
   :prefix "f90-ts-"
   :group  'f90-ts)
 
@@ -438,9 +440,9 @@ is marked as well if there is a diagnostic in one of its children.  Errors take
 precedence over warnings, notes are ignored.  The marks are the bitmaps of
 Flymake, see `flymake-error-bitmap' and `flymake-warning-bitmap', drawn in the
 left fringe, so they need a graphical display with a left fringe.  This works
-with any Flymake backend, including Eglot's LSP integration.  Flymake has no
-hook for new diagnostics, so the panel picks them up with the idle timer,
-see `f90-ts-toc-buffer-idle-delay'.
+with any Flymake backend, including Eglot's LSP integration and lsp-mode.
+Flymake has no hook for new diagnostics, so the panel picks them up with the
+idle timer, see `f90-ts-toc-buffer-idle-delay'.
 Toggle interactively with `f90-ts-toc-buffer-toggle-diagnostics'."
   :type 'boolean
   :safe #'booleanp

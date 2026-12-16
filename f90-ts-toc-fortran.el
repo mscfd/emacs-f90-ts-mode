@@ -29,14 +29,21 @@
 ;; `f90-ts-mode'.  See `f90-ts-toc-lang' for the interface of a backend and
 ;; `f90-ts-toc-treesit' for the tree-sitter helper it is built on.
 ;;
-;; This file belongs to `f90-ts-mode', not to the toc package, and it is the
-;; only file which uses the grammar and the Fortran mode functions.  The toc
-;; package is optional: this file can be loaded, and the customization
-;; below used, without it.  It does not require any toc file.  The backend is
-;; installed by `f90-ts-toc-fortran-install', which runs as soon as
-;; `f90-ts-toc-lang' is loaded, and each toc function it needs is declared
-;; below with `declare-function'.  See the section "Defining a backend" in
-;; `f90-ts-toc.el' for the general scheme.
+;; This file belongs to the toc package, like the other backends, but it is the
+;; one file which uses the grammar and the functions of `f90-ts-mode'.  It
+;; requires the backend interface `f90-ts-toc-lang' and the helpers
+;; `f90-ts-toc-treesit' of the toc package, and installs itself with
+;; `f90-ts-toc-fortran-install' when it is loaded.  The toc loads it on demand,
+;; when a Fortran buffer first needs it.  The entry which tells it is in the
+;; default of `f90-ts-toc-backend-features', where it can be removed.
+;;
+;; The backend expects `f90-ts-mode', but does not require it: the functions
+;; and variables of the mode it uses are only declared, see the section
+;; "Declarations of `f90-ts-mode'", and loading this file without the mode
+;; signals an error, see `f90-ts-toc-fortran-install'.  As the toc loads the
+;; backend for a buffer in `f90-ts-mode', the mode is loaded then.  Byte
+;; compiling this file needs the toc package on the `load-path'.  See the
+;; section "Defining a backend" in `f90-ts-toc.el' for the general scheme.
 
 ;;; Code:
 
@@ -44,78 +51,28 @@
 (require 'treesit)
 (require 'wid-edit)
 
-(require 'f90-ts-auxiliary)
-(require 'f90-ts-mark-region)
-(require 'f90-ts-comment-region)
+;; the toc package: the backend interface and the helpers it is built on
+(require 'f90-ts-toc-custom)
+(require 'f90-ts-toc-lang)
+(require 'f90-ts-toc-treesit)
 
 
 ;;;-----------------------------------------------------------------------------
-;; Toc functions used to install the backend
+;; Declarations of `f90-ts-mode'
 ;;
-;; The toc package is optional, so nothing of it is required at load time, see
-;; `f90-ts-toc-fortran-install' at the end of this file.
+;; Not required, see the commentary: `f90-ts-toc-fortran-install' checks that
+;; the mode is loaded, which makes all of its files available.
 
-;; the backend interface
-(declare-function f90-ts-toc-register-lang "f90-ts-toc-lang"
-                  (lang))
-(declare-function make-f90-ts-toc-lang "f90-ts-toc-lang"
-                  (&rest args))
+(declare-function f90-ts--mark-region "f90-ts-mark-region" (beg end order))
+(declare-function f90-ts-comment-region-with-prefix "f90-ts-comment-region"
+                  (beg end prefix))
+(declare-function f90-ts-comment-region-default "f90-ts-comment-region"
+                  (beg end))
 
-;; the optional tree-sitter helper
-(declare-function make-f90-ts-toc-treesit-spec "f90-ts-toc-treesit"
-                  (&rest args))
-(declare-function f90-ts-toc-treesit-lang-slots "f90-ts-toc-treesit"
-                  (spec))
-(declare-function f90-ts-toc-treesit-user-separator-spec "f90-ts-toc-treesit"
-                  (element comment-type))
-(declare-function f90-ts-toc-treesit--comment-starts-line-p "f90-ts-toc-treesit"
-                  (node))
-
-;; defined by the toc, which is optional, see `f90-ts-toc--fortran-expand'
-(defvar f90-ts-toc-include-doc-comments)
-
-
-;;;-----------------------------------------------------------------------------
-;; Cache handling
-;;
-;; Caches are used to avoid frequent computations of various items in the
-;; backend.  As long as the KEYS in (KEYS . VALUE) pairs all match exactly,
-;; the VALUE from the cache is used, otherwise the cache is updated
-;; (same as `f90-ts-toc-treesit-cache')
-
-(defun f90-ts-toc-fortran-cache--valid-p (keys cached)
-  "Return non-nil if the list CACHED is `eq' to KEYS, element by element.
-Lists of different length are not valid, and so is a CACHED which is no proper
-list.  The latter happens if a variable still holds data of another format,
-for example after loading a changed file again, as `defvar' does not reset it."
-  (and (proper-list-p cached)
-       (= (length keys) (length cached))
-       (cl-every #'eq keys cached)))
-
-
-(defmacro f90-ts-toc-fortran-cache (place keys &rest body)
-  "Return the value of BODY, kept in PLACE as long as KEYS do not change.
-PLACE is a variable representing some cache, or another place for `setf'.
-It is evaluated twice, so it must not have side effects.  It holds nil
-or (KEYS . VALUE).  KEYS is a list of forms, which are evaluated each time.
-If their values are all `eq' to the ones the cache was built with, and in the
-same number, the cached VALUE is returned, else BODY is evaluated, its value
-is stored with the current keys and returned.  A value of nil is cached as well.
-
-BODY does not see any variable of this macro.  The value is shared, so the
-callers must not modify it."
-  (declare (indent 2) (debug (form form body)))
-  (let ((new-keys (make-symbol "keys"))
-        (cell     (make-symbol "cell"))
-        (value    (make-symbol "value")))
-    `(let* ((,new-keys (list ,@keys))
-            (,cell     ,place))
-       (if (and (consp ,cell)
-                (f90-ts-toc-fortran-cache--valid-p ,new-keys (car ,cell)))
-           (cdr ,cell)
-         (let ((,value (progn ,@body)))
-           (setf ,place (cons ,new-keys ,value))
-           ,value)))))
+(defvar f90-ts--nav-queries)
+(defvar f90-ts-mark-region-order)
+(defvar f90-ts-extra-comment-prefixes)
+(defvar f90-ts-comment-region-prefix)
 
 
 ;;;-----------------------------------------------------------------------------
@@ -154,7 +111,7 @@ which case the binding name is listed.")
 
 
 (defvar f90-ts-toc--fortran-queries-cache nil
-  "Cache of `f90-ts-toc--fortran-queries', see `f90-ts-toc-fortran-cache'.")
+  "Cache of `f90-ts-toc--fortran-queries', see `f90-ts-toc-treesit-cache'.")
 
 
 (defun f90-ts-toc--fortran-queries ()
@@ -162,7 +119,7 @@ which case the binding name is listed.")
 The list is computed once and shared, so it must not be modified.  It is
 computed again if one of the two constants was redefined, for example by
 evaluating it again.  This keeps the result `eq' as long as nothing changed."
-  (f90-ts-toc-fortran-cache f90-ts-toc--fortran-queries-cache
+  (f90-ts-toc-treesit-cache f90-ts-toc--fortran-queries-cache
       (f90-ts--nav-queries f90-ts-toc--fortran-extra-queries)
     (append f90-ts--nav-queries
             f90-ts-toc--fortran-extra-queries)))
@@ -314,7 +271,7 @@ its short label."
 
 
 (defvar f90-ts-toc--fortran-kinds-cache nil
-  "Cache of `f90-ts-toc--fortran-kinds', see `f90-ts-toc-fortran-cache'.
+  "Cache of `f90-ts-toc--fortran-kinds', see `f90-ts-toc-treesit-cache'.
 The keys are the value of `f90-ts-toc-fortran-labels' and the list returned by
 `f90-ts-toc--fortran-queries'.  The value is the merge of the default
 `f90-ts-toc--fortran-kind-table', the :label of the queries and the
@@ -354,7 +311,7 @@ This is `f90-ts-toc--fortran-kind-table' with the :label of the queries, see
 The table is recomputed if defcustom `f90-ts-toc-fortran-labels' is changed, or
 if the queries are.  The table must satisfy `eq' as long as neither changed."
   (let ((queries (f90-ts-toc--fortran-queries)))
-    (f90-ts-toc-fortran-cache f90-ts-toc--fortran-kinds-cache
+    (f90-ts-toc-treesit-cache f90-ts-toc--fortran-kinds-cache
         (f90-ts-toc-fortran-labels queries)
       (f90-ts-toc--fortran-labels-merge
        (f90-ts-toc--fortran-kinds-add-labels
@@ -481,7 +438,7 @@ The change is used when the toc tree is built again."
 
 
 (defvar f90-ts-toc--fortran-separators-cache nil
-  "Cache of `f90-ts-toc--fortran-separators', see `f90-ts-toc-fortran-cache'.")
+  "Cache of `f90-ts-toc--fortran-separators', see `f90-ts-toc-treesit-cache'.")
 
 
 (defun f90-ts-toc--fortran-separators ()
@@ -490,7 +447,7 @@ These are the one of the `contains' statement, if any, see
 `f90-ts-toc-fortran-contains-label', followed by those made from
 `f90-ts-toc-fortran-separators'.  The list is computed again if one of the
 options was set, and satisfies `eq' as long as they did not change."
-  (f90-ts-toc-fortran-cache f90-ts-toc--fortran-separators-cache
+  (f90-ts-toc-treesit-cache f90-ts-toc--fortran-separators-cache
       (f90-ts-toc-fortran-separators f90-ts-toc-fortran-contains-label)
     (append (f90-ts-toc--fortran-contains-specs
              f90-ts-toc-fortran-contains-label)
@@ -514,7 +471,7 @@ This is \"abstract\" for an abstract interface, and otherwise
     (if (and statement
              (cl-some
               (lambda (child)
-                (f90-ts--node-type-p child "abstract_specifier"))
+                (f90-ts-toc-treesit--node-type-p child "abstract_specifier"))
               (treesit-node-children statement)))
         "abstract"
       f90-ts-toc--fortran-unnamed-interface-name)))
@@ -522,14 +479,14 @@ This is \"abstract\" for an abstract interface, and otherwise
 
 (defun f90-ts-toc--fortran-comment-p (node)
   "Return non-nil if NODE is a comment."
-  (f90-ts--node-type-p node "comment"))
+  (f90-ts-toc-treesit--node-type-p node "comment"))
 
 
 (defun f90-ts-toc--fortran-ref-skip-p (node)
   "Return non-nil if a reference inside NODE is no real reference.
 That is the case in a use statement, and in an end statement like
 `end subroutine s' or `end type t', which repeat the name of the declaration."
-  (or (f90-ts--node-type-p node "use_statement")
+  (or (f90-ts-toc-treesit--node-type-p node "use_statement")
       (string-match-p "\\`end_.*_statement\\'" (treesit-node-type node))))
 
 
@@ -549,80 +506,22 @@ marker does not sit on an identifier."
 ;; Doc comments
 ;;
 ;; The expanded span of a structure starts at its doc comments, see the
-;; `expand-fn' of `f90-ts-toc-treesit-spec'.
-
-(defun f90-ts-toc--fortran-prev-sibling (node)
-  "Return the previous sibling of NODE, or nil.
-If NODE is the first child of a parent which starts at the same position, use
-the previous sibling of the parent instead.  Tree-sitter may attach comments
-before the first entry of a wrapper node (like a list of declarations) to the
-wrapper's parent."
-  (cl-loop
-   for cur = node then parent
-   for parent = (treesit-node-parent cur)
-   for prev = (treesit-node-prev-sibling cur)
-   when prev
-   return prev
-   while (and parent
-              (= (treesit-node-start parent)
-                 (treesit-node-start cur)))))
-
-
-(defun f90-ts-toc--fortran-comments-adjacent-p (first second)
-  "Return non-nil if comment nodes FIRST and SECOND are on adjacent lines.
-FIRST is the earlier node.  There must be no empty line in between."
-  (save-excursion
-    (goto-char (treesit-node-end first))
-    (skip-chars-backward " \t\n")
-    (forward-line 1)
-    (= (point)
-       (progn
-         (goto-char (treesit-node-start second))
-         (line-beginning-position)))))
-
-
-(defun f90-ts-toc--fortran-doc-start (node &optional separator-p)
-  "Return the start of the doc comments before NODE, or nil.
-The doc comments are determined by the previous siblings of NODE, see
-`f90-ts-toc--fortran-prev-sibling'.  If the previous sibling is a comment, it is
-a doc comment, even if there is an empty line between it and NODE.  Further
-comments before it are doc comments as well, but only if there is no empty line
-between any two of them.  Trailing comments of a statement are not doc comments.
-SEPARATOR-P is a function (NODE), or nil.  A comment for which it returns
-non-nil is a separator, which ends the doc comments: it is not one itself and
-neither are the comments before it.
-Return the start of the first (topmost) doc comment.  The restriction of the
-buffer is ignored."
-  (save-excursion
-    (save-restriction
-      (widen)
-      (cl-loop
-       for cur  = (f90-ts-toc--fortran-prev-sibling node)
-       then (f90-ts-toc--fortran-prev-sibling cur)
-       and last = nil
-       then cur
-       while (and cur
-                  (f90-ts-toc--fortran-comment-p cur)
-                  (f90-ts-toc-treesit--comment-starts-line-p cur)
-                  (not (and separator-p
-                            (funcall separator-p cur)))
-                  (or (null last)
-                      (f90-ts-toc--fortran-comments-adjacent-p cur last)))
-       finally return (when last
-                        (treesit-node-start last))))))
-
+;; `expand-fn' of `f90-ts-toc-treesit-spec'.  The search for them is
+;; `f90-ts-toc-treesit-doc-start', shared by the backends, which only has to
+;; be told what a comment node is.
 
 (defun f90-ts-toc--fortran-expand (node _key trimmed separator-p)
   "Return the expanded span of the structure NODE with the doc comments.
 This is the `expand-fn' of `f90-ts-toc-treesit-spec' for Fortran, see there for
 the arguments.  TRIMMED is the trimmed span of NODE, SEPARATOR-P tells the
 separators, which end the doc comments.  The span runs from the start of the
-doc comments, see `f90-ts-toc--fortran-doc-start', to the end of TRIMMED.  It
+doc comments, see `f90-ts-toc-treesit-doc-start', to the end of TRIMMED.  It
 is nil if there are no doc comments, or if `f90-ts-toc-include-doc-comments' is
 nil: then the doc comments are not part of the node.  A change of the option
 is used when the toc tree is built again."
   (when (bound-and-true-p f90-ts-toc-include-doc-comments)
-    (when-let* ((beg (f90-ts-toc--fortran-doc-start node separator-p)))
+    (when-let* ((beg (f90-ts-toc-treesit-doc-start
+                      node #'f90-ts-toc--fortran-comment-p separator-p)))
       (cons beg (cdr trimmed)))))
 
 
@@ -661,11 +560,14 @@ It holds the query cache of the backend, which tests can reset.")
 
 (defun f90-ts-toc-fortran-install ()
   "Register the Fortran backend with the toc package.
-This requires `f90-ts-toc-treesit', the tree-sitter helper of the toc, and
-needs `f90-ts-toc-lang' to be loaded already.  It is called when
-`f90-ts-toc-lang' is loaded, so it only has to be called by hand to install
-the backend again, for example after the spec was changed."
-  (require 'f90-ts-toc-treesit)
+This is called when this file is loaded, so it only has to be called by hand to
+install the backend again, for example after the spec was changed.  The backend
+uses the functions and variables of `f90-ts-mode', which are only declared, so
+`f90-ts-mode' must be loaded: an error is signalled if it is not.  Any buffer
+which gets this backend is in `f90-ts-mode' or a mode which is mapped to the
+backend in `f90-ts-toc-backend-features' and then must have loaded it."
+  (cl-assert (featurep 'f90-ts-mode) nil
+             "The toc Fortran backend needs `f90-ts-mode' to be loaded")
   (setq f90-ts-toc--fortran-spec
         (make-f90-ts-toc-treesit-spec
          :language       'fortran
@@ -692,10 +594,9 @@ the backend again, for example after the spec was changed."
           (f90-ts-toc-treesit-lang-slots f90-ts-toc--fortran-spec))))
 
 
-;; The toc is optional.  Install the backend when it is there, no matter
-;; whether it was loaded before this file or is loaded later.
-(with-eval-after-load 'f90-ts-toc-lang
-  (f90-ts-toc-fortran-install))
+;; `f90-ts-toc-lang' is required above, so the backend can be installed right
+;; away.  Loading this file without `f90-ts-mode' is an error.
+(f90-ts-toc-fortran-install)
 
 (provide 'f90-ts-toc-fortran)
 

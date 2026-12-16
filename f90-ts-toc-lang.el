@@ -29,10 +29,12 @@
 ;; `f90-ts-toc-register-lang'.  See the section "Defining a backend" in
 ;; `f90-ts-toc.el' for how a backend is defined and installed.
 ;;
-;; This file requires no other file of the package, so that a backend which
-;; belongs to a mode can use it without the panel.  The optional helper for
-;; backends which build the tree from tree-sitter is `f90-ts-toc-treesit', which
-;; this file does not require either.
+;; This file requires no other file of the package.  A backend requires it, and
+;; the toc loads the backend on demand.  The option
+;; `f90-ts-toc-backend-features' tells which feature serves which major mode,
+;; its default lists the backends of the package.  The optional helper layer
+;; for backends which build the tree from tree-sitter, `f90-ts-toc-treesit', is
+;; not required by this file either.
 ;;
 ;; The panel code (core, render, references, indicators, operations) never
 ;; names a grammar, a node type or a mode of the language.  It uses the
@@ -122,8 +124,8 @@ The panel keeps the last tree together with its stamp, and only calls TREE-FN
 if the stamp changed.
 
 The function slots are:
-  REF-SKIP-P (FILE LINE): non-nil if the reference at the 1-based LINE of FILE
-    is no real reference.  FILE is not necessarily visited.
+  REF-SKIP-P (FILE LINE): non-nil if the reference at the LINE of FILE is no
+  real reference.  Line counting starts at 1.  FILE is not necessarily visited.
   WITH-REF-SESSION (FN): call FN without arguments.  All the REF-SKIP-P calls
     made while FN runs belong to one session, in which the backend may keep
     what it needs between them, for example parsed files, and discard it
@@ -133,7 +135,7 @@ The function slots are:
   COMMENT-REGION (BEG END PREFIX): comment or uncomment the region, with the
     default prefix if PREFIX is nil.
   COMMENT-PREFIXES (): list of the comment prefixes to choose from.
-Missing function slots disable the feature, or use a neutral default."
+Missing function slots disable the feature, or use a default."
   name modes kinds identifier-chars
   tree-fn tree-stamp tree-stamp-equal
   ref-skip-p with-ref-session referenceable-p
@@ -142,6 +144,53 @@ Missing function slots disable the feature, or use a neutral default."
 
 (defvar f90-ts-toc--langs nil
   "List of the registered `f90-ts-toc-lang' backends.")
+
+
+;;;###autoload
+(defcustom f90-ts-toc-backend-features
+  '((f90-ts-mode . f90-ts-toc-fortran))
+  "Alist (MODE . FEATURE) of the toc backends which are loaded on demand.
+If the toc encounters a buffer whose major mode is not served by any registered
+backend, it looks up the mode in this list, requires FEATURE, which registers
+the backend with `f90-ts-toc-register-lang', and tries again.  The first entry
+whose MODE the major mode is derived from wins.  An entry only maps a mode to
+its backend.  The backend itself is only loaded when a toc is opened for a
+buffer of its mode, not before.  A feature which cannot be loaded is reported
+once.  It must be found on the `load-path'.
+
+To remove a backend, delete its entry, for example
+  (use-package f90-ts-toc
+    :config
+    (setf (alist-get \\='f90-ts-mode f90-ts-toc-backend-features
+                     nil \\='remove)
+          nil))
+or customize the variable.
+
+To add a backend, for example of another package, add its entry:
+  (use-package f90-ts-toc
+    :config
+    (add-to-list \\='f90-ts-toc-backend-features
+                 \\='(my-mode . my-toc-backend)))
+`add-to-list' puts the entry first, so it takes precedence over the ones which
+are there.  Use it to serve a mode by another backend as well, like another
+Fortran mode by the Fortran backend, or to replace a backend by your own.
+
+Both forms shown above have to run after this file was loaded, otherwise the
+option is not bound yet, or the default list would not be set.  Putting the
+statements in the :config section of the `use-package' statements ensures
+execution right after the package has been loaded.
+
+This variables contains all backends, there are no other default backends.
+If this list does not contain a mode, then toc is not available for files of
+the this mode."
+  :type '(alist :key-type (symbol :tag "Major mode")
+                :value-type (symbol :tag "Feature"))
+  :group 'f90-ts-toc)
+
+
+(defvar f90-ts-toc--backend-failed nil
+  "Features of `f90-ts-toc-backend-features' which could not be loaded.
+They are not tried again, as the lookup runs for each buffer the toc looks at.")
 
 
 (defun f90-ts-toc--lang-check-stamps (lang)
@@ -180,14 +229,47 @@ Signal an error if its stamp slots do not belong together, see
 This is only set in the toc buffer, see `f90-ts-toc--buffer-update-nodes'.")
 
 
+(defun f90-ts-toc--lang-find (mode)
+  "Return the registered backend which serves major mode MODE, or nil."
+  (cl-find-if (lambda (lang)
+                (apply #'provided-mode-derived-p
+                       mode (f90-ts-toc-lang-modes lang)))
+              f90-ts-toc--langs))
+
+
+(defun f90-ts-toc--lang-load (mode)
+  "Load the backend feature `f90-ts-toc-backend-features' gives for MODE.
+Return non-nil if a feature was loaded now.  Nothing is done if there is no
+entry for MODE, or if its feature is loaded already or failed to load before.
+A failure is reported as a warning and not signalled, as this runs from
+timers."
+  (when-let* ((entry (cl-find-if
+                      (lambda (e)
+                        (provided-mode-derived-p mode (car e)))
+                      f90-ts-toc-backend-features))
+              (feature (cdr entry))
+              ((not (featurep feature)))
+              ((not (memq feature f90-ts-toc--backend-failed))))
+    (condition-case err
+        (require feature)
+      (error
+       (push feature f90-ts-toc--backend-failed)
+       (display-warning
+        'f90-ts-toc
+        (format "Cannot load toc backend `%s' for %s: %s"
+                feature mode (error-message-string err)))
+       nil))))
+
+
 (defun f90-ts-toc--lang-for-buffer (buffer)
-  "Return the backend which serves the major mode of BUFFER, or nil."
+  "Return the backend which serves the major mode of BUFFER, or nil.
+If no registered backend does, try to load the one which
+`f90-ts-toc-backend-features' gives for the mode, and look again."
   (when (buffer-live-p buffer)
     (let ((mode (buffer-local-value 'major-mode buffer)))
-      (cl-find-if (lambda (lang)
-                    (apply #'provided-mode-derived-p
-                           mode (f90-ts-toc-lang-modes lang)))
-                  f90-ts-toc--langs))))
+      (or (f90-ts-toc--lang-find mode)
+          (and (f90-ts-toc--lang-load mode)
+               (f90-ts-toc--lang-find mode))))))
 
 
 (defun f90-ts-toc--lang (&optional buffer)
@@ -218,7 +300,8 @@ buffer is the toc buffer, otherwise the one of the current buffer."
 (defun f90-ts-toc--lang-require ()
   "Return the current backend, or signal a `user-error' if there is none."
   (or (f90-ts-toc--lang)
-      (user-error "No toc backend for major mode %s" major-mode)))
+      (user-error "No toc backend for major mode %s, see \
+`f90-ts-toc-backend-features'" major-mode)))
 
 
 ;;;-----------------------------------------------------------------------------

@@ -32,7 +32,9 @@
 ;; only a backend does, and a backend does not need it: any function which
 ;; returns the toc tree can be the `tree-fn' of a `f90-ts-toc-lang'.  Only
 ;; this file needs the tree-sitter library of Emacs.  It requires nothing of
-;; the toc package but `f90-ts-toc-lang', whose entry struct it fills.
+;; the toc package but `f90-ts-toc-lang', whose entry struct it fills.  It also
+;; holds a few stateless node helpers, like `f90-ts-toc-treesit-doc-start',
+;; which a backend can use as well.
 ;;
 ;; The engine turns the captures of the queries into `f90-ts-toc-entry'
 ;; structs, which only hold positions, and nests them by the structure of the
@@ -338,17 +340,30 @@ again when the query specifications were redefined."
 ;; Nodes and positions
 
 (defun f90-ts-toc-treesit--node-type-p (node type)
-  "Compare the type of NODE with TYPE.
-If TYPE is nil, return non-nil and ignore NODE.  If NODE is nil and TYPE is
-non-nil, return nil.  If TYPE is a string, return non-nil if the type of NODE is
-TYPE.  If TYPE is a list of strings, return non-nil if the type of NODE is
-among them."
+  "Compare type of NODE with TYPE.
+If TYPE is nil, return true and ignore NODE.
+If NODE is nil and TYPE is non-nil, return nil.
+If TYPE is a string, return true if NODE is non-nil and is of type TYPE.
+If TYPE is a list of strings, return true if NODE is non-nil and its
+type is among the elements of TYPE."
   (or (null type)
       (and node
            (let ((type-n (treesit-node-type node)))
              (if (stringp type)
                  (string= type-n type)
-               (and (member type-n type) t))))))
+               (member type-n type))))))
+
+
+(defun f90-ts-toc-treesit--node-type-match-p (node type-rx)
+  "Match type of NODE with TYPE-RX.
+If TYPE_RX is nil, return non-nil and ignore NODE.
+If NODE is nil and TYPE_RX is non-nil, return nil.
+If TYPE-RX and NODE are both non-nil return non-nil if the type of NODE
+is matched by TYPE-RX."
+  (or (null type-rx)
+      (and node
+           (let ((type-n (treesit-node-type node)))
+             (string-match-p type-rx type-n)))))
 
 
 (defun f90-ts-toc-treesit--node-span-trimmed (node)
@@ -373,7 +388,15 @@ non-blank character of NODE."
          (funcall fn node))))
 
 
-(defun f90-ts-toc-treesit--comment-starts-line-p (node)
+;;;-----------------------------------------------------------------------------
+;; Node helpers
+;;
+;; Small stateless helpers on tree-sitter nodes.  They know nothing of the toc,
+;; of a spec or of a language: what depends on the language, like the question
+;; what a comment node is, is passed as a function.  They are public, as the
+;; backends use them too, `f90-ts-toc-treesit-doc-start' in particular.
+
+(defun f90-ts-toc-treesit-comment-starts-line-p (node)
   "Return non-nil if comment NODE is the first thing on its line.
 This excludes trailing comments of a statement."
   (let ((pos (treesit-node-start node)))
@@ -382,6 +405,70 @@ This excludes trailing comments of a statement."
       (beginning-of-line)
       (skip-chars-forward " \t")
       (= pos (point)))))
+
+
+(defun f90-ts-toc-treesit-prev-sibling (node)
+  "Return the previous sibling of NODE, or nil.
+If NODE is the first child of a parent which starts at the same position, use
+the previous sibling of the parent instead, and so on upwards.  The parser may
+attach the comments before the first entry of a wrapper node to the wrapper's
+parent.  For example in Fortran the wrapper is a list of declarations, in
+Python the `block' of a class or function body."
+  (cl-loop
+   for cur = node then parent
+   for parent = (treesit-node-parent cur)
+   for prev = (treesit-node-prev-sibling cur)
+   when prev
+   return prev
+   while (and parent
+              (= (treesit-node-start parent)
+                 (treesit-node-start cur)))))
+
+
+(defun f90-ts-toc-treesit-comments-adjacent-p (first second)
+  "Return non-nil if comment nodes FIRST and SECOND are on adjacent lines.
+FIRST is the earlier node.  There must be no empty line in between."
+  (save-excursion
+    (goto-char (treesit-node-end first))
+    (skip-chars-backward " \t\n")
+    (forward-line 1)
+    (= (point)
+       (progn
+         (goto-char (treesit-node-start second))
+         (line-beginning-position)))))
+
+
+(defun f90-ts-toc-treesit-doc-start (node comment-p &optional separator-p)
+  "Return the start of the doc comments before NODE, or nil.
+The doc comments are determined by the previous siblings of NODE, see
+`f90-ts-toc-treesit-prev-sibling'.  If the previous sibling is a comment,
+it is a doc comment, even if there is an empty line between it and NODE.
+Further comments before it are doc comments as well, but only if there is no
+empty line between any two of them.  Trailing comments of a statement are not
+doc comments.
+COMMENT-P is a function (NODE) which tells the comment nodes of the language.
+SEPARATOR-P is a function (NODE), or nil.  A comment for which it returns
+non-nil is a separator, which ends the doc comments: it is not one itself and
+neither are the comments before it.
+Return the start of the first (topmost) doc comment.  The restriction of the
+buffer is ignored."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (cl-loop
+       for cur  = (f90-ts-toc-treesit-prev-sibling node)
+       then (f90-ts-toc-treesit-prev-sibling cur)
+       and last = nil
+       then cur
+       while (and cur
+                  (funcall comment-p cur)
+                  (f90-ts-toc-treesit-comment-starts-line-p cur)
+                  (not (and separator-p
+                            (funcall separator-p cur)))
+                  (or (null last)
+                      (f90-ts-toc-treesit-comments-adjacent-p cur last)))
+       finally return (when last
+                        (treesit-node-start last))))))
 
 
 ;;;-----------------------------------------------------------------------------
@@ -683,7 +770,7 @@ thing on its line."
            (or (null in)
                (memq :root in)))
          (or (not (plist-get sep :own-line))
-             (f90-ts-toc-treesit--comment-starts-line-p node)))))
+             (f90-ts-toc-treesit-comment-starts-line-p node)))))
 
 
 (defun f90-ts-toc-treesit--separator-accepts-p (sep node)
@@ -716,7 +803,7 @@ order.  The buffer must be widened."
      when (and (>= (treesit-node-start cur) first-end)
                (<= (treesit-node-end cur) limit)
                (f90-ts-toc-treesit--comment-p spec cur)
-               (f90-ts-toc-treesit--comment-starts-line-p cur))
+               (f90-ts-toc-treesit-comment-starts-line-p cur))
      collect cur)))
 
 
@@ -754,7 +841,7 @@ FOLLOWING is the list of the nodes captured by SEP after NODE, TABLE the table
 of the separators found so far.  SPEC is the language specification, see
 `f90-ts-toc-treesit-spec'."
   (if (plist-get sep :block)
-      (and (f90-ts-toc-treesit--comment-starts-line-p node)
+      (and (f90-ts-toc-treesit-comment-starts-line-p node)
            (f90-ts-toc-treesit--separator-block-entry
             spec sep node following table))
     (when-let* ((label (f90-ts-toc-treesit--separator-label sep node))
@@ -884,8 +971,8 @@ The buffer runs no mode hooks.  The caller has to kill it."
 (defun f90-ts-toc-treesit--parsed-buffer (spec file)
   "Return a buffer with a parser holding the contents of FILE, or nil.
 Prefer a buffer that already visits FILE.  Otherwise read FILE into a hidden
-scratch buffer, which runs no mode hooks, so no eglot, and never leaves a
-buffer behind in the buffer list; it is cached in
+scratch buffer, which runs no mode hooks (thus no eglot, lsp-mode, etc.), and
+never leaves a buffer behind in the buffer list; it is cached in
 `f90-ts-toc-treesit--scratch-cache' and killed by
 `f90-ts-toc-treesit-with-ref-session'.  The language is the one of SPEC."
   (let ((visiting (find-buffer-visiting file)))
