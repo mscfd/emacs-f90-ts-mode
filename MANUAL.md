@@ -39,6 +39,22 @@ for implementation.
   - [Xref](#xref)
   - [Imenu](#imenu)
   - [TOC buffer](#toc-buffer)
+    - [TOC backends](#toc-backends)
+    - [TOC header](#toc-header)
+    - [TOC entries](#toc-entries)
+    - [Folding entries in TOC](#folding-entries-in-toc)
+    - [TOC labels](#toc-labels)
+    - [Separators in TOC](#separators-in-toc)
+    - [Synchronisation with the source buffer](#synchronisation-with-the-source-buffer)
+    - [TOC filter](#toc-filter)
+    - [Projects within TOC](#projects-within-toc)
+    - [References in TOC](#references-in-toc)
+    - [Jump registers in TOC](#jump-registers-in-toc)
+    - [Diagnostics in TOC](#diagnostics-in-toc)
+    - [Node operations in TOC](#node-operations-in-toc)
+    - [Preceding doc comments](#preceding-doc-comments)
+    - [Keybindings in the TOC side panel buffer](#keybindings-in-the-toc-side-panel-buffer)
+    - [TOC customization](#toc-customization)
   - [Comment prefix](#comment-prefix)
   - [Breaking and joining lines](#breaking-and-joining-lines)
     - [Breaking lines](#breaking-lines)
@@ -246,17 +262,30 @@ Example setups provided below should be adjusted to ones requirements.
 
 #### Optional packages
 
-A table-of-content (TOC) side panel showing the structure of the source buffer
+A table-of-content (TOC) side panel, showing the structure of the source buffer,
 can be enabled by loading the optional package `f90-ts-toc`
-(see [TOC buffer](#toc-buffer)):
+(see [TOC buffer](#toc-buffer)).
 
+If installed through package manager like melpa, it can be loaded deferred.
+There are two autoload functions, which appear in the transient or fortran menu
+to start the TOC side panel:
 ```elisp
 (use-package f90-ts-toc
-  :after f90-ts-mode
-  ;; demand loading after f90-ts-mode, otherwise entries for TOC functions
-  ;; do not show up in the fortran menu and the transient popup
-  :demand t)
+  :defer t)
 ```
+
+If installed locally via `load-path`, then the two autoload functions should be declared explicitly:
+```elisp
+(use-package f90-ts-toc
+  ;; implies deferred loading
+  :commands (f90-ts-toc-buffer-open
+             f90-ts-toc-buffer-focus))
+```
+
+The TOC does not depend on `f90-ts-mode`. The language specific part is provided by backends which
+are loaded on demand, see [TOC backends](#toc-backends). By default, the Fortran backend
+`f90-ts-toc-fortran` is loaded when the TOC is opened for a buffer in `f90-ts-mode`, so no further
+setup is needed for Fortran.
 
 
 #### Development setup via local clone
@@ -391,7 +420,9 @@ in the `:bind` section as shown above, or simply by:
 - Coarray keywords and statements
 - Imenu and a Fortran menu in the menu bar
 - Navigation (defun, things, Xref)
-- TOC side panel to show interactive table of content for a f90-ts buffer (optional package)
+- TOC side panel to show interactive table of content for a source buffer (optional package)
+- LSP server support (tested with: fortls, eglot, lsp-mode, flymake, eldoc) and
+  integration with TOC (references and diagnostics)
 - Hideshow, outline and treesit-fold support
 - Abbreviations via abbrev-mode or via a transient menu
 
@@ -625,134 +656,527 @@ Entries are grouped by `module`, `submodule`, `subroutine`, `function`, `module 
 
 ### TOC buffer
 
-The optional package `f90-ts-toc` provides a TOC buffer: a persistent side panel showing the
+The optional package `f90-ts-toc` provides a TOC buffer. It is a persistent side panel showing the
 structure of the current Fortran source buffer as a table of content tree. The tree is based on a
 sparse version of the tree-sitter tree, restricted to relevant nodes, and reflects the nesting of
-program units. The panel is used to get an overview, to jump to entries, and to mark, comment or
-narrow to whole structures.
+program units. The panel is used to get an overview, to jump to entries, to filter entries by name,
+to list the references of an entry, and to mark, comment or narrow to whole structures.
 
-The package must be loaded explicitly, see [Optional packages](#optional-packages).
+The package must be loaded, see [Optional packages](#optional-packages).
 It can be opened with `f90-ts-toc-buffer-open` (`B` in the transient popup, also in the fortran
-menu) and focused with `f90-ts-toc-buffer-focus` (`F` in the transient popup). Opening the panel
-never changes the source buffer. Pressing `q` (or `C-g`) in the panel closes it, kills the TOC
-buffer and stops all background activity.
+menu) and focused with `f90-ts-toc-buffer-focus` (`F` in the transient popup). Pressing `q`
+(or `C-g`) in the panel closes it, kills the TOC buffer, closes reference peek windows and stops all
+background activity, including the tracking of edits in other buffers (see
+[Projects](#projects-within-toc)). Filters are kept in the source buffers and survive closing the panel.
 
-#### Entries
+The language specific part is provided by backends, see [TOC backends](#toc-backends). Everything Fortran
+specific (which entries exist, their labels and symbols, the initial folding, doc comments, separators)
+is provided by the Fortran backend `f90-ts-toc-fortran` and described below. Its options are in the
+customization group `f90-ts-toc-fortran`.
 
-The following entries are shown, each with a short label (see `f90-ts-toc-short-labels`) and the
+#### TOC backends
+
+A backend describes one language to the TOC: which entries exist, how the tree is built from the
+buffer, and how regions are marked and commented. The TOC itself never refers to a grammar, a node
+type or a major mode. The package comes with one backend and one internal experimental backend for
+testing the abstraction layers:
+
+| Feature              | Major mode       | Remark                                                          |
+|----------------------|------------------|-----------------------------------------------------------------|
+| `f90-ts-toc-fortran` | `f90-ts-mode`    | Described in this manual. Needs `f90-ts-mode` to be loaded.     |
+| `f90-ts-toc-python`  | `python-ts-mode` | Not covered here (available as wip commit in a feature branch). |
+
+Backends are loaded on demand. If the TOC meets a buffer whose major mode is not served by a registered
+backend, it looks the mode up in the option `f90-ts-toc-backend-features`, requires the feature found
+there, which registers the backend, and tries again. The first entry whose mode the major mode is
+derived from wins. A backend is thus only loaded when a TOC is opened for a buffer of its mode.
+A feature which cannot be loaded is reported once as a warning. If there is no entry for the mode,
+opening the TOC fails with `No toc backend for major mode ...`.
+
+The option is a list of `(MODE . FEATURE)` entries. The default lists both backends above.
+The feature must be found on the `load-path`. Because the Fortran backend (and with it the customization
+group `f90-ts-toc-fortran` and its options) is only loaded when needed.
+
+Both forms below have to run after `f90-ts-toc` was loaded, otherwise the option is not bound yet and
+the default list would not be in it. Example using `use-package`:
+
+```elisp
+(use-package f90-ts-toc
+  :defer t
+  :config    ; executed after package has been loaded
+  ;; remove a backend, here python
+  (setf (alist-get 'python-ts-mode f90-ts-toc-backend-features nil 'remove) nil)
+
+  ;; add a backend, or serve another mode by an existing backend.
+  ;; Entries added with add-to-list come first and take precedence.
+  (add-to-list 'f90-ts-toc-backend-features
+               '(my-mode . my-toc-backend)))
+```
+
+Setting the option with `:custom` or in Customize replaces the whole list, so it has to contain all
+required backends, there are no default wants outside of this list.
+See the comment section "Defining a backend" in `f90-ts-toc.el` for how to write a backend.
+
+
+#### TOC header
+
+The panel has a header, with the following information:
+
+- the name of the source buffer the panel belongs to (the tooltip shows the file name). While
+  expanded references are being refetched in the background, a star `*` follows the name,
+  using `f90-ts-toc-busy-face`,
+- a project line `Project: ...`, only if `f90-ts-toc-project-function` is set, see
+  [Projects](#projects-within-toc),
+- the filter line, `Filter: <none>` or `Filter: <text>`, with the checkbox `[ ] rx` / `[x] rx` for
+  regexp matching at its right end, see [TOC filter](#toc-filter),
+- a separator line.
+
+Clicks on the header do nothing, except on the filter text and on the checkbox.
+
+
+#### TOC entries
+
+The following entries are shown, each with a label (see [TOC labels](#toc-labels)) and the
 name of the entity:
 
-| Entry                                              | Label (short) | Face                        |
-|----------------------------------------------------|---------------|-----------------------------|
-| `program`, `module`, `submodule`                   | `prog` `mod` `smod` | `f90-ts-toc-module-face`    |
-| `subroutine`, `function`, `module procedure`      | `sub` `fun` `proc`  | `f90-ts-toc-procedure-face` |
-| `interface` blocks (also without a generic name)   | `ifc`         | `f90-ts-toc-procedure-face` |
-| procedure statements inside interface blocks       | `proc`        | `f90-ts-toc-procedure-face` |
-| derived type definitions                           | `type`        | `f90-ts-toc-type-face`      |
-| variable declarations                              | `var`         | `f90-ts-toc-variable-face`  |
-| `contains` separator                               |               | `f90-ts-toc-separator-face` |
+| Entry                                              | Short label         | Symbol  | Face                        |
+|----------------------------------------------------|---------------------|---------|-----------------------------|
+| `program`, `module`, `submodule`                   | `prog` `mod` `smod` | ⛃ ⛁ ⛀   | `f90-ts-toc-module-face`    |
+| `subroutine`, `function`, `module procedure`       | `sub` `fun` `proc`  | ✵ 𝑓 ⚙   | `f90-ts-toc-procedure-face` |
+| `interface` blocks (also without a generic name)   | `ifc`               | ⇄       | `f90-ts-toc-procedure-face` |
+| procedure statements inside interface blocks, type-bound procedures | `proc` | ↣   | `f90-ts-toc-procedure-face` |
+| `generic` bindings of a derived type               | `gen`               | ⊕       | `f90-ts-toc-procedure-face` |
+| `final` procedures of a derived type               | `fin`               | ⊠       | `f90-ts-toc-procedure-face` |
+| derived type definitions                           | `type`              | ◫       | `f90-ts-toc-type-face`      |
+| variable declarations                              | `var`               | ξ       | `f90-ts-toc-variable-face`  |
+| group of consecutive variable declarations         | `variables`         | ≡       | `f90-ts-toc-variable-face`  |
+| separators (`contains`, comment headings)          |                     |         | `f90-ts-toc-separator-face` |
 
-Procedure statements are only listed inside interface blocks, type-bound procedures are not shown.
-Entries are indented according to their nesting depth. If a module, submodule, program, procedure or
-type has entries after its `contains` keyword, a separator line with the text of
-`f90-ts-toc-contains-label` (default `---contains---`) is inserted. Set it to `nil` to omit the separator.
+Procedure, `generic` and `final` statements after the `contains` of a derived type are listed with
+one entry per name, and are not grouped. For a binding `procedure :: a => b` the entry is `a`, for a
+generic it is the generic name, also an operator such as `operator(+)`. Like variable declarations,
+each of these statements can declare several names, which yield one entry each.
+
+An `interface` block without a generic name is listed as `interface`, an abstract interface as
+`abstract`. Both cannot have references.
+
+Consecutive variable declarations are gathered below one group entry, labelled `variables`, see
+[Folding entries in TOC](#folding-entries-in-toc).
+
+Entries are indented according to their nesting depth, `f90-ts-toc-indent` columns per level (default 1).
+Separators divide the entries of a module, submodule, program, procedure or type into sections, see
+[Separators in TOC](#separators-in-toc).
+
+With [references](#references-in-toc) enabled, an entry is followed by a reference indicator, and an
+expanded entry by the lines of its references. These lines are not entries themselves, but can be
+previewed and jumped to like normal entries.
+
+
+#### Folding entries in TOC
+
+Every entry with children can be collapsed and expanded, structures (modules, procedures, types,
+interface blocks) as well as the group of variables. A collapsed entry hides its children, which keep
+their own state, and shows their number, for example `variables +3`.
+
+Initially the following entries are collapsed: subroutines, functions, module procedures, derived
+types, interface blocks and the groups of variables. Programs, modules and submodules are expanded.
+So a freshly opened panel lists the procedures and types of a module, but not their contents. The
+type-bound procedures, `generic` and `final` entries are children of their type and show up when the
+type is expanded.
+
+Consecutive variable declarations form one group. While the group is collapsed it has a line
+`variables +N`. When it is expanded the line disappears and its variables are listed at the depth of
+the group. A fold command on one of these variables collapses the group again.
+
+`TAB` toggles expanded/collapsed view of the entry at point, `>` expands it with
+everything below, `<` collapses it with everything below, and `Z` resets all folds to the
+initial state. An entry without children has nothing to fold.
+The state is kept when the tree is rebuilt, and for `f90-ts-toc-fold-keep-time` seconds if its entry
+disappears for a moment during typing (while the tree might not be extracted correctly by the parser),
+so that the original fold state can be recovered.
+
+
+#### TOC labels
+
+`f90-ts-toc-label-style` selects how the kind of an entry is shown:
+
+- `full`: the long label of the kind, for example `subroutine: foo`.
+- `short` (default): the short label, for example `sub: foo`.
+- `symbol`: one symbol character and a space, for example `✵ foo`. This is the narrowest style.
+
+`a` cycles through the styles. A kind without symbol is shown with its short label in the `symbol`
+style, and a kind without short label with its long label. The label of a symbol always has two
+characters (symbol and space), whatever width the font gives to the glyph, so that a name never
+touches a double width symbol. The tooltip of a line always shows the long label.
+
+Short labels and symbols are set with `f90-ts-toc-fortran-labels` (customization group
+`f90-ts-toc-fortran`). The Customize buffer lists every kind with an editable short label and symbol.
+The kinds are named after the grammar: `program`, `module`, `submodule`, `subroutine`, `function`,
+`module_procedure`, `derived_type_definition`, `interface`, `procedure_statement`,
+`generic_statement`, `final_statement`, `variable_declaration` and `variable_group`.
+
+
+#### Separators in TOC
+
+A separator divides the entries of its parent into sections. It is shown as a line of its own, in
+source order among the entries it separates, with `f90-ts-toc-separator-face`. The parent is the
+nearest structure above the separator in the source. A separator is not a structure: it cannot be
+narrowed to and has no references, but it shows registers and diagnostics on its line like any other
+entry.
+
+**`contains`.** The `contains` statement of a module, submodule, program, procedure or type is a
+separator with the text of `f90-ts-toc-fortran-contains-label` (default `---contains---`). The text is
+taken literally, a backslash is just a backslash. It is only shown if the parent (a module, program,
+subroutine etc.) has other entries before or after the contains not currently filtered. Setting the
+option to `nil` does not show the separator.
+
+**Comment headings.** `f90-ts-toc-fortran-separators` (default `nil`) adds separators made of comments,
+for example to show the section headings of a long module in the panel. Only comments which are the
+first thing on their line count. The elements of the list are tried in order, after the `contains`
+separator, and the first one which accepts a comment wins. Each element is one of
+
+- `(comment-single-regexp REGEXP LABEL)`: a single comment whose text, including the leading `!`,
+  matches `REGEXP`. `LABEL` is a template for the text shown, in which `\N` stands for group `N` of
+  `REGEXP`, `\&` for the whole match and `\\` for a backslash, as for `replace-match`. There is no
+  default label. Use `[[:alnum:]_]` in `REGEXP` for a name, to also match `_`.
+- `(comment-block-regexp REGEXPS LABEL)`: a heading of consecutive comment lines. The first line
+  matches the first of `REGEXPS`, the second line the second one, and so on. The text for `LABEL`
+  comes from explicitly numbered groups `\(?N:...\)` of `REGEXPS`, with `N` from 1 to 9. `\N` in
+  `LABEL` is the text of group `N` across all lines (the last one counts if several lines have it),
+  `\&` is the whole match of the first `REGEXP`.
+- `(custom-block FUNCTION)`: a heading of one or several comment lines, found by `FUNCTION`. It is
+  called for each comment with the tree-sitter node as argument, with point at its start and the
+  buffer widened. It returns `nil` if no heading starts there, otherwise `(LABEL . END)` with `LABEL`
+  the text shown in the panel and `END` a position in the last line of the heading. Point may be moved.
+
+The lines of a heading are part of its separator. They are no separators on their own and no doc
+comments of the entry below, see [Preceding doc comments](#preceding-doc-comments).
+Invalid elements are ignored with a warning. A change is used when the tree is built again.
+
+Example: a comment `!===== name =====` is shown as `+++ name +++`.
+
+```elisp
+(setopt f90-ts-toc-fortran-separators
+        '((comment-single-regexp "!=+ +\\([[:alnum:]_]+\\) +=*" "+++ \\1 +++")))
+```
+
+Example: a heading of five lines shown as `section: some_name`.
+
+```fortran
+! ----------
+!
+! some_name
+!
+! ----------
+```
+
+```elisp
+(setopt f90-ts-toc-fortran-separators
+        '((comment-block-regexp
+           ("!\\s-*-----+\\s-*$" "!\\s-*$" "!\\s-*\\(?1:[[:alnum:]_]+\\)\\s-*$"
+            "!\\s-*$" "!\\s-*-----+\\s-*$")
+           "section: \\1")))
+```
+
 
 #### Synchronisation with the source buffer
 
 The panel follows the selected window. A single idle timer (delay `f90-ts-toc-buffer-idle-delay`,
-default 0.5 s) takes care of
+default 0.5 s) takes care of a couple of updates:
 
-- switching the panel to the current `f90-ts-mode` buffer, if another source buffer is selected,
-- refreshing the tree after edits in the source buffer,
-- moving point in the panel to the entry belonging to point in the source buffer, if
+- Switching the panel to the current `f90-ts-mode` buffer, if another source buffer is selected.
+  While the panel itself is selected, it follows the `f90-ts-mode` window selected last.
+- Refreshing the internal sparse tree after edits in the source buffer.
+- Rendering the panel again if its window was resized, or if the project changed.
+- Moving point in the panel to the entry belonging to point in the source buffer, if
   `f90-ts-toc-buffer-auto-sync` is non-nil.
+- Redrawing the [register](#jump-registers-in-toc) marks if the registers changed.
+- Starting the lazy refresh of stale [references](#references-in-toc) if enabled.
+- Redrawing the [diagnostic](#diagnostics-in-toc) marks if the Flymake diagnostics changed.
 
 The timer only runs while the TOC buffer exists and does nothing unless the panel is visible,
 so the panel is never opened automatically. Because everything is debounced by the idle timer,
 rapid cursor movement does not cause excessive updates. A changed idle delay takes effect when
 the panel is opened again. The tree can also be rebuilt explicitly with `g`.
+An error in an update (for example a parse error in the middle of an edit) is reported in the echo
+area. After five failed updates in a row the timer stops; opening the panel again restarts it.
 
 The entry belonging to a position is the closest entry whose start is on or before the position.
-Variable entries and procedure statements in interfaces are only associated with positions on
-their own source line.
+Variable, procedure, `generic`, `final` and separator entries are only associated with positions on
+the lines of their own statement or comment. The entry belonging to point in the source buffer is
+marked in the panel with `f90-ts-toc-position-face`. If the [filter](#toc-filter) hides that entry,
+the position lies between two entries of the panel, and the line above it is marked with
+`f90-ts-toc-position-between-face` (a red double underline, a wave before Emacs 30). If the references
+of that entry are expanded, the last of its reference lines is marked, and if there is no entry above,
+the last line of the header.
 
-#### Keybindings in the TOC buffer
 
-Pressing `?` in the panel opens a transient menu which lists all commands. Every key also works
-without opening the menu first.
+#### TOC filter
 
-| Key              | Function                                                                  |
-|------------------|---------------------------------------------------------------------------|
-| `RET`            | Jump to entry in source buffer                                            |
-| `SPC`            | Preview entry: show it in the source window and flash its line, stay in panel |
-| `n` / `p`        | Next / previous line                                                      |
-| `m`              | Mark / unmark the node of the entry in the source buffer                  |
-| `M`              | Mark / unmark the node including preceding doc comments                   |
-| `c`              | Comment / uncomment the node with the default prefix                      |
-| `C`              | Comment / uncomment the node with a prefix chosen from a list             |
-| `w`              | Narrow the source buffer to the node / widen again                        |
-| `v`              | Toggle display of variable entries                                        |
-| `i`              | Toggle display of interface entries                                       |
-| `d`              | Toggle doc comments belonging to an entry                                 |
-| `a`              | Toggle abbreviated labels                                                 |
-| `t`              | Cycle shortening of long names (`truncate`, `left`, `right`)              |
-| `s`              | Toggle panel between left and right side of the frame                     |
-| `g`              | Rebuild the TOC buffer                                                    |
-| `?`              | Open the transient menu                                                   |
-| `q` / `C-g`      | Quit the panel                                                            |
+The filter restricts the panel to the entries whose name matches a string or regexp. The parents of
+matching entries are kept, so the tree stays readable, and a separator is shown if its label matches
+(with the filter set to dim, see below).
 
-Mouse: a click previews the entry, a double click or middle click jumps to it, and a right click
-opens a context menu with the same commands.
+`/` reads a new filter in the minibuffer or allows to update the one.
+`M-r` in the minibuffer toggles regexp matching (same as `r` in the panel), `C-g` restores the old
+filter. With `x` the filter is cleared to show all entries again. While the regexp is invalid, the text
+is shown with `f90-ts-toc-filter-invalid-face`, the panel keeps the last valid filter, and `RET` is
+refused. The filter line shows an active filter with `f90-ts-toc-filter-face`.
+A mouse click on the filter text edits the filter, a click on the checkbox toggles regexp matching.
 
-#### Node operations
+By default entries which do not match are removed. With `f90-ts-toc-filter-dim-hide` (toggle with `f`)
+they are shown dimmed with `f90-ts-toc-filter-dimmed-face` instead, with all folds as they are. The
+undimmed lines are the same as the lines of the panel without dimming: the matching entries and the
+ancestors which lead to them. Moving point with the keyboard skips dimmed lines and jumps from one
+undimmed line to the next one, and the folds of undimmed lines can be toggled. Mouse clicks still work
+on every line.
 
-The operations `m`, `M`, `c`, `C` and `w` act on the tree-sitter node of the entry at point,
-trimmed in the same way as in the [mark region](#mark-regions-based-on-tree-sitter-nodes) operations.
-They signal an error if the source buffer was modified since the TOC buffer was last rendered
-(refresh with `g`) or if the node is outside of the accessible (narrowed) part of the source buffer.
+Every source buffer has its own filter. It is saved when the panel switches to another buffer and
+loaded again when it comes back.
+
+
+#### Projects within TOC
+
+References (provided by xref backend, see [references](#references-in-toc)) pointing to other files
+can change when some part of the project is edited. To notice this, the panel needs to know which
+buffers belong together. `f90-ts-toc-project-function` selects how the project of a source buffer is
+identified:
+
+- `nil` (default): no projects. Each buffer is on its own, there is no project line.
+- `project`: the root from the built-in `project.el`.
+- `projectile`: the root from `projectile-project-root`, if available.
+- A function: it is called with the source buffer and returns a project identifier, any stable
+  object that can be compared with `equal`.
+
+The project is resolved once per buffer and `default-directory`. If none is found, the project line
+shows `(no project)` and the buffer counts as a single file project.
+`f90-ts-toc-project-description-function` turns the identifier provided by `f90-ts-toc-project-function`
+into a text for the project line. By default strings are shown as they are, other objects are formatted
+with `%s`. Edits are tracked in all `f90-ts-mode` buffers as long as the panel exists.
+
+
+#### References in TOC
+
+If enabled by option `f90-ts-toc-show-refs`, references of an entry are fetched from the xref backend
+of the source buffer and inserted where requested in the toc. This requires a backend like eglot or lsp-mode.
+The feature can be toggled with `R`.
+
+With references enabled, each entry gets an indicator at the end of its line: `▸` if collapsed,
+`▾` if expanded, followed by the number of references once they have been fetched. Separators and
+unnamed interface blocks (`interface`, `abstract`) have no indicator.
+`.` toggles the references of the entry at point, as does a click on the indicator.
+`C-u .` fetches them again. `,` collapses all expanded entries. `.` on a reference line
+collapses its entry and moves point to it. Do not confuse this with `TAB`, which folds the children
+of an entry, see [Folding entries in TOC](#folding-entries-in-toc).
+
+Expanded references are listed below the entry, indented one level deeper, with `f90-ts-toc-ref-face`.
+A reference in the source buffer is shown as `→ NAME`, with the innermost enclosing structure. A
+reference in a declaration belongs to the structure, never to one of its variables. A reference in
+another file is shown as `↳ FILE:LINE`. The arrows are set with `f90-ts-toc-ref-internal-prefix` and
+`f90-ts-toc-ref-external-prefix`, the lines use `f90-ts-toc-ref-internal-face` and
+`f90-ts-toc-ref-external-face`.
+The declaration itself, `use` statements and the names repeated in `end` statements (`end subroutine s`,
+`end type t`) are dropped, the rest is sorted by file and line. With point on a reference line, the
+echo area shows a short description of it.
+
+`RET` with point on a reference jumps to it, `SPC` previews the reference location. References in the
+source buffer are shown in its window. References in other files are shown in a peek window, which is
+created by splitting the source window and reused for further previews. The panel does not follow such
+a preview, so it keeps showing the tree of the current source buffer. The peek window is closed when
+the panel is quit.
+
+Reference lines are not entries: they are not synchronised with the source buffer, and the node
+operations signal an error on them. The expansion state is kept per source buffer and entry (kind and
+name), so it survives re-rendering.
+
+References become stale if the source buffer or any other buffer of the same
+[project](#projects-within-toc) was edited after they were fetched. Stale references are shown dimmed
+with `f90-ts-toc-dimmed-face`, and the tooltip of the indicator says so. Stale expanded entries are
+fetched again one by one when Emacs is idle, with `f90-ts-toc-refs-refresh-delay` (default 0.3 s)
+between two fetches, also while point is in the panel. While this runs, the star after the buffer name
+in the header is shown. Expanding a stale entry fetches it again, too.
+
+
+#### Jump registers in TOC
+
+The panel can mark the lines whose source region contains a register, and record the entries jumped
+to or previewed in Emacs registers. This gives a short jump history, which can be used with
+`jump-to-register` (default keybinding `C-x r j`).
+
+`f90-ts-toc-jump-registers` (default `jump`) selects what the panel does with registers:
+
+- `nil`: nothing is recorded or drawn, and no margin is reserved. The registers stay as they are.
+- `show`: the registers with a position in the source buffer are drawn, but none is ever recorded.
+- `jump`: like `show`, and a jump with `RET` records the entry.
+- `jump-and-preview`: like `jump`, and a preview with `SPC` records the previewed entry as well.
+
+`j` cycles through the modes in this order: `nil`, `show`, `jump`, `jump-and-preview`.
+Changing the mode never touches the registers themselves.
+
+Recording needs register names. `f90-ts-toc-jump-register-chars` is a string of register names such as
+`"12345iop"` (default `nil`). Valid names are graphic characters of width one. Spaces and control
+characters are rejected by Customize and ignored otherwise. Without names nothing is recorded in any
+mode, but all registers are still drawn unless the mode is `nil`.
+
+- In the modes `jump` and `jump-and-preview`, `RET` on an entry saves the position reached with
+  `point-to-register`, using the next name in round-robin order, so the oldest register is overwritten
+  once all names are in use. Nothing is saved if the entry already shows any register (not just from
+  the list). In the mode `jump-and-preview`, `SPC` records the previewed entry as well. References are
+  never recorded.
+- Unless the mode is `nil`, the register names are drawn in the right margin of the panel (one column
+  is reserved), with `f90-ts-toc-jump-register-face`.
+- A line shows a register whose position is in the own region of the entry, excluding regions of its
+  sub-entries. For example, a register in the body of a subroutine, outside of nested procedures and
+  declarations, is therefore shown on the line of the subroutine only. Separators show registers on
+  their own lines.
+  If several registers are associated with an entry, only one is shown:
+  registers from `f90-ts-toc-jump-register-chars` win over any other, then the first in the source
+  buffer, then the smallest character value.
+- Registers are global. The panel keeps no history of its own, so registers set by other means, for
+  example with `C-x r SPC`, are shown as well. Thus names that are not used otherwise should be
+  reserved for the history tracking.
+- Variables declared in one statement, such as `integer :: x, y, z`, share its source region. Each
+  variable gets the part from its own start up to the start of the next one or end of line for the last
+  variable. A register thus shows on one variable only. The same holds for the names of one
+  `procedure`, `generic` or `final` statement.
+- `D` deletes all registers positioned inside the whole region of the entry at point, sub-entries
+  included, whether their name is in `f90-ts-toc-jump-register-chars` or not.
+
+
+#### Diagnostics in TOC
+
+With `f90-ts-toc-show-diagnostics` (default `t`, toggle with `F` in the transient menu) Flymake
+errors and warnings are marked in the left fringe of the panel, which needs a graphical display.
+The marks use the bitmaps and faces of Flymake (`flymake-error-bitmap`, `flymake-warning-bitmap`).
+An entry is marked if a diagnostic overlaps its region, so the parents of a marked entry are marked
+as well. If both errors and warnings are present, the error symbol is shown.
+Notes are ignored currently.
+This works with any Flymake backend, in particular with eglot in Emacs core and lsp-mode.
+Flymake has no hook for new diagnostics, so the panel picks them up with the idle timer.
+
+
+#### Node operations in TOC
+
+The operations `m`, `M`, `c`, `C` and `w` act on the tree-sitter node of the entry at point.
+They signal an error if the line is not an entry (for example a reference line) or if the node is
+outside of the accessible (narrowed) part of the source buffer.
 
 - *Mark* selects the node in the source buffer and, as a toggle, deactivates the mark again.
-  `M` extends the region to the start of the doc comments in front of the node.
+  `M` extends the region to the start of the doc comments in front of the node, see
+  [Preceding doc comments](#preceding-doc-comments). Without doc comments it marks the same as `m`.
 - *Comment* (un)comments the node using the [comment region](#comment-region) rules.
   `c` uses the default prefix `f90-ts-comment-region-prefix`. `C` prompts for a prefix from
   `f90-ts-extra-comment-prefixes` and the default prefix, like `f90-ts-comment-region-custom`.
-- *Narrow* narrows the source buffer to the node and puts point at its start. If the source buffer is
-  already narrowed to exactly this node, it is widened. On a variable entry the structure the variable
-  is declared in is used. Narrowing to a structure inside the narrowed region narrows further.
+- *Narrow* narrows the source buffer to the node, including its doc comments, and puts point at its
+  start. If the source buffer is already narrowed to exactly this node, it is widened. On a variable
+  entry the structure the variable is declared in is used. Separators cannot be narrowed to. Narrowing
+  to a structure inside the narrowed region narrows further.
 
 While the source buffer is narrowed, all entries stay visible, but entries outside of the narrowed
 region are dimmed with `f90-ts-toc-dimmed-face`. Moving point (or clicking) to a dimmed line
 *walks* in the tree: the source buffer is widened and narrowed to the structure of that line.
 This allows to drill down or step up through modules, procedures and types by just moving in the panel.
 
-#### Doc comments
+
+#### Preceding doc comments
 
 If `f90-ts-toc-include-doc-comments` is non-nil (default), comments directly in front of a structure
-(subroutine, function, type, interface, ...) belong to its entry. This aims at documentation comments
-such as `!>` used by doxygen or FORD. The comment immediately preceding the structure always counts,
-even if separated by an empty line; further comments before it only count if there is no empty line
-between them. Point in such a comment is then synchronised to the entry, and narrowing includes the
-doc comments. Variable entries have no doc comments. Marking with (`M`) and without (`m`) doc comments
-is always available. Toggle with `d`.
+(subroutine, function, module procedure, type, interface, ...) belong to its entry. This aims at
+documentation comments such as `!>` used by doxygen or FORD, but any comment counts, whatever its
+prefix. The rules are:
 
-#### Customization
+- Only comments which are the first thing on their line count. A trailing comment of a statement is
+  never a doc comment.
+- The comment immediately preceding the structure always counts, even if separated by an empty line;
+  further comments before it only count if there is no empty line between any two of them.
+- A comment which is a [separator](#separators-in-toc), or part of a heading of a separator, is no doc
+  comment, and it ends the doc comments: comments before it do not count either.
 
-All options are in the customization group `f90-ts-toc` (`M-x customize-group RET f90-ts-toc`).
+Point in such a comment is synchronised to the entry, and narrowing includes the doc comments.
+Marking with (`M`) and without (`m`) doc comments is always available. Single statement entries
+(variables, procedure statements, `generic`, `final`) have no doc comments.
+The option is read when the tree is built. Setting it with Customize or `setopt` builds the tree again;
+after `setq` the change shows up with the next rebuild, for example with `g`.
+
+
+#### Keybindings in the TOC side panel buffer
+
+Pressing `?` in the panel opens a transient menu which lists all commands. Every key also works
+without the `?` to open the menu first, except `F`, which is only available in the menu.
+
+| Key              | Function                                                                   |
+|------------------|----------------------------------------------------------------------------|
+| `RET`            | Jump to entry or reference in source buffer                                |
+| `SPC`            | Preview entry or reference: show it in source window but stay in the panel |
+| `n` / `p`        | Next / previous line                                                       |
+| `TAB`            | Expand / collapse the children of the entry at point                       |
+| `>`              | Expand the entry and everything below it                                   |
+| `<`              | Collapse the entry and everything below it                                 |
+| `Z`              | Reset all folds to their initial state                                     |
+| `.`              | Expand / collapse the references of the entry (`C-u`: fetch again)         |
+| `,`              | Collapse all references                                                    |
+| `/`              | Apply a filter (plain string or regexp)                                    |
+| `r`              | Toggle filter between plain string and regexp                              |
+| `f`              | Toggle between dimming filtered out items and removing those items         |
+| `x`              | Delete filter                                                              |
+| `m`              | Mark / unmark the node of the entry in the source buffer                   |
+| `M`              | Mark / unmark the node including preceding doc comments                    |
+| `c`              | Comment / uncomment the node with the default prefix                       |
+| `C`              | Comment / uncomment the node with a prefix chosen from a list              |
+| `w`              | Narrow the source buffer to the node / widen again                         |
+| `D`              | Delete the registers inside the node                                       |
+| `R`              | Toggle display of reference indicators                                     |
+| `j`              | Cycle jump registers: off, show, jump, jump-and-preview                    |
+| `F`              | Toggle diagnostic marks                                                    |
+| `a`              | Cycle label style (`full`, `short`, `symbol`)                              |
+| `t`              | Cycle shortening of long names (`truncate`, `left`, `right`)               |
+| `s`              | Toggle panel between left and right side of the frame                      |
+| `S`              | Change scale factor for toc text relative to normal text size              |
+| `g`              | Rebuild the TOC buffer                                                     |
+| `?`              | Open the transient menu                                                    |
+| `q` / `C-g`      | Quit the panel                                                             |
+
+Mouse: a click previews the entry, a double click or middle click jumps to it, and a right click
+opens a context menu with the same commands. A click or middle click on a reference indicator toggles
+the references instead. The mouse also works on the filter line in the header,
+to enter a new filter or toggle regexp selection.
+
+
+#### TOC customization
+
+All options are in the customization group `f90-ts-toc` (`M-x customize-group RET f90-ts-toc`), with
+the subgroups `f90-ts-toc-display`, `f90-ts-toc-references`, `f90-ts-toc-registers` and
+`f90-ts-toc-faces`. The options of the Fortran backend (labels, `contains` text, separators) are in the
+subgroup `f90-ts-toc-fortran`, which exists once the Fortran backend is loaded, see [TOC-backends](#toc-backends).
 
 | Option                                 | Default          | Description                                                                          |
 |----------------------------------------|------------------|--------------------------------------------------------------------------------------|
+| `f90-ts-toc-backend-features`          | Fortran and Python | Alist `(MODE . FEATURE)` of the backends loaded on demand, see [TOC-backends](#toc-backends) |
 | `f90-ts-toc-buffer-side`               | `left`           | Side of the frame (`left` or `right`); toggle with `s`                               |
 | `f90-ts-toc-buffer-width`              | `40`             | Width of the panel                                                                   |
+| `f90-ts-toc-text-scale-ratio`          | 1.0              | Size of toc text relative to normal text size
+| `f90-ts-toc-indent`                    | `1`              | Columns of indentation per nesting level, for entries and reference lines            |
 | `f90-ts-toc-buffer-auto-sync`          | `t`              | Point in the panel follows point in the source buffer                                |
 | `f90-ts-toc-buffer-idle-delay`         | `0.5`            | Idle time in seconds before the panel is updated                                     |
-| `f90-ts-toc-show-variables`            | `t`              | Show variable declarations; toggle with `v`                                          |
-| `f90-ts-toc-show-interface-procedures` | `t`              | Show interface blocks; toggle with `i`                                               |
-| `f90-ts-toc-include-doc-comments`      | `t`              | Preceding doc comments belong to an entry; toggle with `d`                           |
-| `f90-ts-toc-abbreviate-labels`         | `t`              | Use short labels; toggle with `a`                                                    |
-| `f90-ts-toc-short-labels`              | see above        | Alist from entry kind to short label                                                 |
+| `f90-ts-toc-fold-keep-time`            | `300`            | Seconds to keep the fold state of an entry which has disappeared                     |
+| `f90-ts-toc-include-doc-comments`      | `t`              | Preceding doc comments belong to an entry, see [Preceding doc comments](#preceding-doc-comments) |
+| `f90-ts-toc-label-style`               | `short`          | Show the kind as `full` label, `short` label or `symbol`; cycle with `a`             |
+| `f90-ts-toc-fortran-labels`            | see [TOC labels](#toc-labels) | Short label and symbol of each Fortran kind                            |
+| `f90-ts-toc-fortran-contains-label`    | `---contains---` | Text of the `contains` separator, `nil` for none                                     |
+| `f90-ts-toc-fortran-separators`        | `nil`            | Additional separators made of comments, see [Separators in TOC](#separators-in-toc)  |
 | `f90-ts-toc-name-shortening`           | `truncate`       | How names not fitting into the panel are shown: `truncate`, `left`, `right`; cycle with `t` |
 | `f90-ts-toc-ellipsis`                  | `"…"`            | Single character marking a cut name for `left` and `right`                           |
-| `f90-ts-toc-contains-label`            | `---contains---` | Text of the `contains` separator, `nil` for none                                     |
+| `f90-ts-toc-filter-dim-hide`           | `nil`            | Dim entries not matching the filter instead of removing them; toggle with `f`        |
+| `f90-ts-toc-show-refs`                 | `nil`            | Show reference indicators, needs a non-etags xref backend; toggle with `R`           |
+| `f90-ts-toc-refs-refresh-delay`        | `0.3`            | Idle time in seconds between refetches of stale reference lists                      |
+| `f90-ts-toc-refs-function`             | see description  | Function fetching the references for an entry marker; the default uses xref, replace it to test without a server |
+| `f90-ts-toc-project-function`          | `nil`            | How to identify the project of a buffer: `nil`, `project`, `projectile` or a function |
+| `f90-ts-toc-project-description-function` | see description | Function turning a project identifier into the text of the project line              |
+| `f90-ts-toc-jump-registers`            | `jump`           | Show and record jump registers: `nil`, `show`, `jump`, `jump-and-preview`; cycle with `j` |
+| `f90-ts-toc-jump-register-chars`       | `nil`            | String of register names for recording the jump history, `nil`: nothing is recorded  |
+| `f90-ts-toc-show-diagnostics`          | `t`              | Mark Flymake errors and warnings in the left fringe; toggle with `F`                 |
+| `f90-ts-toc-ref-internal-prefix`       | `"→"`            | Prefix of references in the source buffer                                            |
+| `f90-ts-toc-ref-external-prefix`       | `"↳"`            | Prefix of references in other files                                                  |
 
 With `left` or `right`, long names are shortened from that side and the cut is marked by
 `f90-ts-toc-ellipsis`, so that the interesting end of a name stays visible
@@ -760,10 +1184,37 @@ With `left` or `right`, long names are shortened from that side and the cut is m
 window width changes. The full name is shown as tooltip.
 
 Changes of `f90-ts-toc-buffer-side` and `f90-ts-toc-buffer-idle-delay` take effect when the panel is
-opened again, the toggle command `s` moves a visible panel immediately.
-The faces `f90-ts-toc-module-face`, `f90-ts-toc-procedure-face`, `f90-ts-toc-type-face`,
-`f90-ts-toc-variable-face`, `f90-ts-toc-separator-face` and `f90-ts-toc-dimmed-face` can be customized
-as usual.
+opened again, the toggle command `s` moves a visible panel immediately. A new `f90-ts-toc-indent`
+is used the next time the panel is rendered, for example after `g`. Changes of
+`f90-ts-toc-fortran-labels`, `f90-ts-toc-fortran-contains-label` and `f90-ts-toc-fortran-separators`
+are used when the tree is built again.
+
+The following faces can be customized as usual:
+
+| Face                                  | Used for                                                              |
+|---------------------------------------|-----------------------------------------------------------------------|
+| `f90-ts-toc-module-face`              | `program`, `module`, `submodule` entries                              |
+| `f90-ts-toc-procedure-face`           | `subroutine`, `function`, `interface`, `type-bound procedure`, `generic` and `final` entries |
+| `f90-ts-toc-type-face`                | type entries                                                          |
+| `f90-ts-toc-variable-face`            | variable entries and the group of variables                           |
+| `f90-ts-toc-separator-face`           | separators (`contains`, comment headings), project line, separator line of the header |
+| `f90-ts-toc-header-face`              | name of the source buffer in the header                               |
+| `f90-ts-toc-busy-face`                | star after the buffer name while references are refetched             |
+| `f90-ts-toc-dimmed-face`              | entries outside of the narrowed region, stale references              |
+| `f90-ts-toc-filter-face`              | the filter string in the filter line, if there is a filter            |
+| `f90-ts-toc-filter-invalid-face`      | a filter string which is not a valid regexp                           |
+| `f90-ts-toc-filter-dimmed-face`       | entries not matching the filter, if dimmed                            |
+| `f90-ts-toc-match-face`               | the matching part of a name while typing a filter                     |
+| `f90-ts-toc-position-face`            | entry belonging to point in the source buffer                         |
+| `f90-ts-toc-position-between-face`    | position of point if the filter hides its entry                       |
+| `f90-ts-toc-ref-face`                 | reference lines, used by ref arrows                                   |
+| `f90-ts-toc-ref-internal-face`        | references in the source buffer (inherits `f90-ts-toc-ref-face`)      |
+| `f90-ts-toc-ref-external-face`        | references in other files (inherits `f90-ts-toc-ref-face`)            |
+| `f90-ts-toc-indicator-face`           | reference indicator at the end of an entry                            |
+| `f90-ts-toc-jump-register-face`       | register names in the right margin                                    |
+| `f90-ts-toc-diagnostic-error-face`    | error marks, if Flymake's bitmap names no face                        |
+| `f90-ts-toc-diagnostic-warning-face`  | warning marks, if Flymake's bitmap names no face                      |
+
 
 
 ### Comment prefix

@@ -327,16 +327,16 @@ time the menu is invoked, hence always reflects `f90-ts-extra-abbrevs'."
   "Remove all system abbrevs from `f90-ts-mode-abbrev-table'.
 Abbrevs defined by the user are kept.  Without this step, abbrevs removed
 from `f90-ts-extra-abbrevs' or from the defaults would stay in the table."
-  (let ((table f90-ts-mode-abbrev-table)
-        stale)
-    (mapatoms (lambda (sym)
-                (when (and (boundp sym)
+  (let* ((table f90-ts-mode-abbrev-table)
+         (stale (cl-loop
+                 for sym being the symbols of table
+                 when (and (boundp sym)
                            (symbol-value sym)
                            (abbrev-get sym :system))
-                  (push (symbol-name sym) stale)))
-              table)
-    (dolist (name stale)
-      (unintern name table))
+                 collect (symbol-name sym))))
+    (cl-loop
+     for name in stale
+     do (unintern name table))
     ;; keep the abbrev machinery informed about the change
     (abbrev-table-put table :abbrev-table-modiff
                       (1+ (or (abbrev-table-get table :abbrev-table-modiff) 0)))))

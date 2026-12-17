@@ -742,11 +742,12 @@ if no such leaf exists."
            node)
     (let* ((count (treesit-node-child-count node))
            (child
-            (cl-loop for i below count
-                     for c = (treesit-node-child node i)
-                     when (and (<= (treesit-node-start c) pos)
-                               (< pos (treesit-node-end c)))
-                     return c)))
+            (cl-loop
+             for i below count
+             for c = (treesit-node-child node i)
+             when (and (<= (treesit-node-start c) pos)
+                       (< pos (treesit-node-end c)))
+             return c)))
       (when child
         (f90-ts--node-leaf-by-children child pos)))))
 

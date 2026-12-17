@@ -1968,10 +1968,11 @@ the align-list-other family."
                      operator-relation operator))
              (null (f90-ts--align-items-head items)))
     (when-let* ((operands
-                 (cl-loop for (n . sym) in (f90-ts--align-items-prev items)
-                          when (memq sym '(named operator-unary-minusplus
-                                           operator-unary-other))
-                          collect (cons n 0))))
+                 (cl-loop
+                  for (n . sym) in (f90-ts--align-items-prev items)
+                  when (memq sym '(named operator-unary-minusplus
+                                         operator-unary-other))
+                  collect (cons n 0))))
       (f90-ts--align-smallest-anoff operands))))
 
 

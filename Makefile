@@ -38,6 +38,7 @@ LOAD = \
 	--eval "(unless (treesit-language-available-p 'fortran) \
 	  (princ \"Fortran grammar missing\\n\") \
 	  (kill-emacs 1))" \
+    --eval "(setq debug-on-error t)" \
 	-l ert \
 	-l f90-ts-mode.el \
 	-l test/f90-ts-mode-test.el
@@ -60,7 +61,17 @@ SRCS = \
 	f90-ts-thing.el \
 	f90-ts-fold.el \
 	f90-ts-mode.el \
-	f90-ts-toc.el \
+    f90-ts-toc-custom.el \
+    f90-ts-toc-auxiliary.el \
+    f90-ts-toc-core.el \
+    f90-ts-toc-lang.el \
+    f90-ts-toc-treesit.el \
+    f90-ts-toc-fortran.el \
+    f90-ts-toc-render.el \
+    f90-ts-toc-indicators.el \
+    f90-ts-toc-operations.el \
+    f90-ts-toc-references.el \
+    f90-ts-toc.el \
 	test/f90-ts-mode-test.el
 
 
@@ -223,6 +234,7 @@ test-checkdoc:
 	@for file in $(SRCS); do \
 		$(EMACS) $(EMACSFLAGS) \
 			--eval "(require 'checkdoc)" \
+	        --eval "(setq checkdoc-verb-check-experimental-flag nil)" \
 			$(TREE_SITTER_LOAD) \
 			-l f90-ts-mode.el \
 			--eval "(with-current-buffer (find-file-noselect \"$$file\") \
@@ -278,3 +290,16 @@ test-byte-compile:
 .PHONY: test-ert
 test-ert:
 	$(call run-ert-single,^f90-ts-mode-test)
+
+
+# ----------------------------------------------------------------------
+# ERT by regular expression
+# ----------------------------------------------------------------------
+
+.PHONY: test-ert-rx
+test-ert-rx:
+	@if [ -z "$(RX)" ]; then \
+		echo 'Usage: make test-ert-rx RX="emacs.*rx.*[expr]"' >&2; \
+		exit 2; \
+	fi
+	$(call run-ert-single,$(RX))

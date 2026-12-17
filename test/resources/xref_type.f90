@@ -34,6 +34,6 @@ contains
 !@ref other_sub#11,33
       more => bar
 !@ref more#22,25,35 bar#29,31,33,35
- end subroutine test
+ end function test
 
 end module ifc

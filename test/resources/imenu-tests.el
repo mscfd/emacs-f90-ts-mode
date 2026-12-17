@@ -56,8 +56,9 @@ Positions are dropped, see `f90-ts-mode-test--imenu-entries' for them."
   "Return all entries of the Imenu index as a flat list (LABEL NAME . MARKER)."
   (cl-loop
    for (label . items) in (funcall imenu-create-index-function)
-   append (cl-loop for (name . marker) in items
-                   collect (cons label (cons name marker)))))
+   append (cl-loop
+           for (name . marker) in items
+           collect (cons label (cons name marker)))))
 
 
 (defun f90-ts-mode-test--imenu-names (label)

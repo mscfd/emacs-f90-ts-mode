@@ -44,6 +44,12 @@
 
 ;;; Code:
 
+;; add resources to load path, which is required to load `toc-common'
+(add-to-list 'load-path
+             (expand-file-name "resources"
+                               (file-name-directory
+                                (or load-file-name buffer-file-name))))
+
 (defcustom f90-ts-mode-test-diff-command "kompare"
   "External diff tool to use for test comparisons.
 Can be \"kompare\", \"meld\", \"kdiff3\", \"diffuse\", etc."
@@ -62,10 +68,11 @@ Can be \"kompare\", \"meld\", \"kdiff3\", \"diffuse\", etc."
 (defun f90-ts-mode-test--indent-by-line ()
   "Indent whole current buffer line by line.
 This is intended for testing `f90-ts-indent-and-complete-line'."
-  (cl-loop initially (goto-char (point-min))
-         do (unless (looking-at-p "^[[:space:]]*$")
-              (f90-ts-indent-and-complete-line))
-         while (zerop (forward-line 1))))
+  (cl-loop
+   initially (goto-char (point-min))
+   do (unless (looking-at-p "^[[:space:]]*$")
+        (f90-ts-indent-and-complete-line))
+   while (zerop (forward-line 1))))
 
 
 (defun f90-ts-mode-test--indent-buffer-last-tab ()
@@ -144,6 +151,8 @@ without final newline."
     (f90-ts-indent-continued . 7)
     (f90-ts-indent-list-region . keep-or-primary)
     (f90-ts-indent-list-line . keep-or-primary)
+    (f90-ts-indent-list-line-2 . continued-line)
+    (f90-ts-indent-list-line-3 . primary)
     (f90-ts-indent-paren-default . 1)
     (f90-ts-indent-paren-close . 3)
     (f90-ts-indent-expr-assign-default . 2)
@@ -305,6 +314,13 @@ so that selection of indentation rules is tested properly."
 Bound by `f90-ts-mode-test--collection-load', most recent definition first.")
 
 
+(defvar f90-ts-mode-test-quiet-messages t
+  "If non-nil, messages are dropped while a resource file is loaded and run.
+The result of a test is its failure or success, messages from the commands
+under test are not relevant in general.  Set this to nil to see if required
+during debugging.")
+
+
 (defmacro f90-ts-mode-test-defsub (name args &rest body)
   "Define case function NAME with ARGS and BODY, like `defun'.
 ARGS must be empty.  If the definition is evaluated while a resource file is
@@ -330,14 +346,19 @@ unique across all resource files, as it is a plain function."
 (defun f90-ts-mode-test--collection-run (file)
   "Load resource FILE and run all its cases.
 Each case runs inside an `ert-info' naming it, so a failure shows which
-case it belongs to.  The first failing case ends the test."
-  (let ((names (f90-ts-mode-test--collection-load file)))
-    (ert-info ((file-name-nondirectory file) :prefix "Resource file: ")
-      (should names)
-      (cl-loop
-       for name in names
-       do (ert-info ((symbol-name name) :prefix "Test case: ")
-            (funcall name))))))
+case it belongs to.  The first failing case ends the test.  Unless
+`f90-ts-mode-test-quiet-messages' is nil, `message' does nothing meanwhile."
+  (cl-letf (((symbol-function 'message)
+             (if f90-ts-mode-test-quiet-messages
+                 #'ignore
+               (symbol-function 'message))))
+    (let ((names (f90-ts-mode-test--collection-load file)))
+      (ert-info ((file-name-nondirectory file) :prefix "Resource file: ")
+        (should names)
+        (cl-loop
+         for name in names
+         do (ert-info ((symbol-name name) :prefix "Test case: ")
+              (funcall name)))))))
 
 
 (defun f90-ts-mode-test--collection-register (prefix files)
@@ -346,7 +367,8 @@ Each element of FILES is a file name relative to the resource directory,
 or a cons (FILE . SETTINGS), where SETTINGS is an alist of (VAR . VALUE) to
 override test settings, see `f90-ts-mode-test-with-custom-testing'.
 The file is loaded when the test runs, and all cases defined in it are
-run.  PREFIX is the test name prefix (like \"f90-ts-mode-test\")."
+run, see `f90-ts-mode-test--collection-run'.  PREFIX is the test name
+prefix (like \"f90-ts-mode-test\")."
   (cl-loop
    for entry in files
    for (file . settings) = (if (consp entry) entry (list entry))
@@ -911,26 +933,52 @@ LINE-ASSERT is the line number of the assertion."
                           sym line-assert sorted-expected actual-lines))))))
 
 
+(defun f90-ts-mode-test--xref-check-point-identifier (sym line-assert)
+  "Check that the xref identifier at point is SYM.
+LINE-ASSERT is the line number of the assertion.
+
+Only used for operators and assignment, where `thing-at-point' does not
+return the operator text and a dedicated lookup is needed."
+  (let ((actual (xref-backend-identifier-at-point (xref-find-backend))))
+    (unless (and (stringp actual)
+                 (string= (downcase actual) (downcase sym)))
+      (ert-fail (format "Identifier at point mismatch for '%s' at line %d: found %S"
+                        sym line-assert actual)))))
+
+
 (defun f90-ts-mode-test--xref-check-assertion (assertion)
   "Check parsed ASSERTION.
 ASSERTION is a 5-tuple (TYPE SYM EXPECTED-LINES TARGET-POS LINE-ASSERT)
-derived from !@def and !@ref statements."
+derived from !@def and !@ref statements.
+
+The symbol is searched on the code line.  Symbols which are not identifiers
+\(user defined operators like .someop., intrinsic operators like + or ==,
+and the assignment =) additionally check the xref identifier at point."
   (cl-destructuring-bind (type sym _ target-pos line-assert) assertion
     (save-excursion
       (goto-char target-pos)
-      (let ((regexp (cond
-                     ;; take .someop. symbols into account
-                     ((string-match-p "\\." sym) (regexp-quote sym))
-                     ;; take assignment into account, only looking for assignment(=)
-                     ((string= "=" sym) "(\\s-*=\\s-*)")
-                     ;; take overloaded operator into account, only looking for operator(+) and similar
-                     ((string-match-p "^\\Sw" sym) (concat "(\\s-*" (regexp-quote sym) "\\s-*)"))
-                     ;; standard identifier starting with a letter
-                     (t (concat "\\_<" (regexp-quote sym) "\\_>")))))
+      (let* ((user-op (string-match-p "\\." sym))
+             (word-like (and (not user-op)
+                             (string-match-p "\\`\\w" sym)))
+             (regexp (cond
+                      ;; take .someop. symbols into account
+                      (user-op (regexp-quote sym))
+                      ;; standard identifier starting with a letter
+                      (word-like (concat "\\_<" (regexp-quote sym) "\\_>"))
+                      ;; intrinsic operators and assignment: either as in
+                      ;; operator(+) and assignment(=), or standalone
+                      ;; surrounded by blanks as in expressions: a + b
+                      (t (concat "\\(?:(\\s-*" (regexp-quote sym) "\\s-*)"
+                                 "\\|\\s-" (regexp-quote sym) "\\s-\\)")))))
         (if (not (re-search-forward regexp (line-end-position) t))
             (ert-fail (format "Symbol '%s' not found on code line %d from assertion at line %d"
                               sym (line-number-at-pos) line-assert))
-          (backward-char 1)
+          ;; move point to the start of the symbol
+          (goto-char (match-beginning 0))
+          (unless word-like
+            (search-forward sym (line-end-position))
+            (goto-char (match-beginning 0))
+            (f90-ts-mode-test--xref-check-point-identifier sym line-assert))
           (pcase type
             ('def (f90-ts-mode-test--xref-verify-def assertion))
             ('ref (f90-ts-mode-test--xref-verify-ref assertion))))))))
@@ -1227,7 +1275,14 @@ Point is placed after the first \"[...]\" replacement."
  "f90-ts-mode-test"
  '("abbrev-table.el"
    "imenu-tests.el"
-   "toc-tests.el"))
+   "toc-nodes.el"
+   "toc-tree.el"
+   "toc-display.el"
+   "toc-fold.el"
+   "toc-navigation.el"
+   "toc-references.el"
+   "toc-diagnostics.el"
+   "toc-jump-registers.el"))
 
 
 ;; register font lock tests
@@ -1276,7 +1331,8 @@ Point is placed after the first \"[...]\" replacement."
  "f90-ts-mode-test"
  '("xref_misc.f90"
    "xref_interface.f90"
-   "xref_type.f90"))
+   "xref_type.f90"
+   "xref_operator.f90"))
 
 
 ;; complex indentation tests

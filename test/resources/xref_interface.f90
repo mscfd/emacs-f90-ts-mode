@@ -51,7 +51,7 @@ contains
 !@ref ifc_gen#5,10,49
       x = y .ifctwo. z
 !@def .ifctwo.#12
-!@ref .ifctwo.#12,16,52
+!@ref .ifctwo.#12,16,52 =#24,27,52
       call assign_impl(x, y)
 !@ref assign_impl#26,55
  end subroutine sub

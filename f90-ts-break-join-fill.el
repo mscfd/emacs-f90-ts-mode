@@ -1,4 +1,4 @@
-;;; f90-ts-indent.el --- Break, join and fill operations for f90-ts-mode -*- lexical-binding: t; -*-
+;;; f90-ts-break-join-fill.el --- Break, join and fill operations for f90-ts-mode -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2025-2026 Martin Stein
 

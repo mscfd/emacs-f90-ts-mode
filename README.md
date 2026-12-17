@@ -13,6 +13,44 @@ For a comprehensive overview see [MANUAL.md](MANUAL.md).
 
 ### Changelog (recent)
 
+**12-2026**
+- `f90-ts-toc` prepared for moving into a separate package independent of
+  fortran and usable with other languages as well.  This includes:
+  * TOC buffer from \"F90-TS TOC\" to \"tree-toc\" renamed
+  * TOC implementation refactored to decouple language and tree-sitter
+    layer from toc implementation.
+  * Abstract concepts which generalise to other languages introduced (like
+    expanded span as a generalisation to doc comments).
+  * Language backends of the toc loaded only on demand, see the option
+    `f90-ts-toc-backend-features`.  It lists the Fortran backend by default.
+    `f90-ts-mode` does not know about the toc backends any more, and the
+    Fortran backend declares the functions of `f90-ts-mode` it uses instead
+    of requiring them.
+  * Many minor details fixed or improved.
+  * Some defcustom and defface variables renamed, removed and changed,
+    for example:
+    + `f90-ts-toc-contains-label` renamed to
+      `f90-ts-toc-fortran-contains-label`,
+    + `f90-ts-toc-show-variables` and
+      `f90-ts-toc-show-interface-procedures` removed,
+    + `f90-ts-toc-abbreviate-labels` changed to `f90-ts-toc-label-style`,
+      and `f90-ts-toc-short-labels` integrated into language backend.
+- Text scaling within toc buffer added. This decouples the column width
+  provided by `f90-ts-toc-buffer-width` (in normal text size) from the
+  text size used for the toc text.  The scale factor is provided by
+  `f90-ts-toc-text-scale-ratio` and can be customized.
+- Customizable toc separators added (example: a special comment line
+  separating the implementation of different derived types within the
+  same module, see `f90-ts-toc-fortran-separators`.
+- The whole TOC tree made properly foldable. This replaces awkward options
+  for variables and interfaces.
+- Single char symbol option for entry kinds in TOC added, see
+  `f90-ts-toc-fortran-labels` and `f90-ts-toc-label-style`.
+- Flymake diagnostics markers added to TOC side panel.
+- History tracking via registers (`jump-to-register`) and markers added to TOC side panel.
+- Project-aware `xref` provided references added to TOC side panel.
+- Filter option added to TOC side panel.
+
 **11-2026**
 - Alignment of rhs-operands in operator expressions added.
 - Support for tree-sitter core 0.22.6 (for example used by Debian) added.
@@ -66,37 +104,6 @@ For a comprehensive overview see [MANUAL.md](MANUAL.md).
 - Transient menu restructured and decomposed.
 - Support for hideshow and outline added.
 
-**09-2026**
- - `f90-ts-mode.el` decomposed into several smaller packages. Experimental
-   `f90-ts-nav` (tree in fortran menu and tree view in side panel) has been
-   made optional and requires a separate use-package to load it.
- - `f90-ts-indent-delete-trailing-whitespace` added to automatically delete
-   trailing whitespace after indentation operation.
- - Font locking of interface name in deferred procedure declaration fixed.
- - Handling of trailing whitespace characters in thing-end-of-X navigation added.
- - Support for Emacs 29 + tree-sitter 0.20.x added (tested with 29.1, 29.3 and tree-sitter 0.20.8).
- - Fontification of error nodes fixed if line limitting is enabled.
- - Some issues in comment-region operations fixed (preserve indentation,
-   preserve trailing whitespace where possible, keep existing alignment
-   with keep options, do not operate outside of region boundaries, add
-   missing function `f90-ts-indent-region`).
- - Indentation after uncommenting lines in comment-region operation on
-   commented lines of code containing leading ampersand or statement label fixed.
- - Missing option `keep-or-continued-line` added to
-   `f90-ts--indent-options-alist` for indentation selection options.
- - Syntax highlighting, indentation, break/join/fill etc. for string literals improved.
-   This requires a proposed (but not yet merged) tree-sitter language grammar extension.
-   See issues [Continued strings at grammar repo](https://github.com/stadelmanma/tree-sitter-fortran/issues/193)
-   and [Continued strings at mode repo](https://github.com/mscfd/emacs-f90-ts-mode/issues/127),
-   and PR [Parse parts, continuation and comments in string literals](https://github.com/stadelmanma/tree-sitter-fortran/pull/198)
-   The grammar extension can be enabled by
-   ```elisp
-   (setq treesit-language-source-alist
-     '((fortran "https://github.com/mscfd/tree-sitter-fortran" "string_literal_emacs")))
-   ```
-   It resides in the feature branch `string_literal_emacs`.
- - Testing with emacs 31.1 and tree-sitter 0.26 added.
-
 
 ## Overview
 
@@ -124,8 +131,11 @@ including syntax highlighting, indentation, navigation, and structural editing f
 - Coarray keywords and statements
 - Imenu and a Fortran menu in the menu bar
 - Navigation (defun, things, Xref)
-- TOC side panel to show interactive table of content for a f90-ts buffer
+- TOC side panel to show interactive table of content for a source buffer,
+  with language backends for Fortran and Python
   (see [optional package](#4-enable-optional-packages))
+- LSP server support (tested with: fortls, eglot, lsp-mode, flymake, eldoc) and
+  integration with TOC (references and diagnostics)
 - Hideshow, outline and treesit-fold support
 - Abbreviations via abbrev-mode or via a transient menu
 
@@ -269,14 +279,22 @@ It will automatically be loaded when opening a file with extension `.f90`.
 4. Enable optional packages
 
 A TOC side panel with a table-of-content tree (see [TOC buffer](MANUAL.md#toc-buffer)) can be
-enabled by loading the optional package `f90-ts-toc`:
+enabled by loading the optional package `f90-ts-toc`.
 
+If installed through package manager like melpa, it can be loaded deferred.
+There are two autoload functions, which appear in the transient or fortran menu
+to start the TOC side panel:
 ```elisp
 (use-package f90-ts-toc
-  :after f90-ts-mode
-  ;; demand loading after f90-ts-mode, otherwise entries for TOC functions
-  ;; do not show up in menus
-  :demand t)
+  :defer t)
+```
+
+If installed locally via `load-path`, then the two autoload functions should be declared explicitly:
+```elisp
+(use-package f90-ts-toc
+  ;; implies deferred loading
+  :commands (f90-ts-toc-buffer-open
+             f90-ts-toc-buffer-focus))
 ```
 
 
@@ -305,12 +323,10 @@ When reporting a bug, please include a small code snippet, showing the issue or 
 There are a number of features still missing or incomplete.
 The following list provides features planned for implementation (somewhat ordered by priority):
 
-- Avoid line number computation in indentation engine if possible (performance).
+- Split off the TOC feature into a separate package (mostly prepared and already properly decoupled).
 - Add rules for some remaining list contexts for alignment in continued lines.
-- Add new features to TOC side panel buffer.
 - Fill operations with lower column width (before joining).
 - Fill operation similar to `f90-fill-paragraph`. In conjunction with mark operations: determine interesting
   nodes within tree as region (like: statements, structure block, subroutine/function level).
-- Make indentation and alignment aware of fill-column: Do not suggest an indentation if the line exceeds fill-column.
 - Support for (context-aware) `completion-at-point-function` (capf).
 - Electric insert similar to `f90-electric-insert`.
