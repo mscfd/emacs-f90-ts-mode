@@ -570,8 +570,12 @@ Set to nil to disable keyword highlighting in comments."
      :match "^!\\$omp simd\\b"
      :indent indented
      :face f90-ts-font-lock-openmp-face)
-    (:name "general openmp rule"
-     :match "^!\\$\\(?:omp\\)?\\b"
+    (:name "openmp statement rule"
+     :match "^!\\$omp\\b"
+     :indent column-0
+     :face f90-ts-font-lock-openmp-face)
+    (:name "openmp sentinel rule"
+     :match "^!\\$"
      :indent column-0
      :face f90-ts-font-lock-openmp-face)
     (:name "separator comment rule"
@@ -614,9 +618,19 @@ If no rule matches, the comment is indented normally.
 Matches are only done at start of comment if the regexp starts with \"^\".
 Otherwise matches also succeed if the it matches somewhere within the comment.
 
+Lines starting with the OpenMP conditional compilation sentinel \"!$\" (followed
+by a blank) contain code, which is indented like code.  Only the sentinel itself
+is placed according to the matching rule, like other comments: `column-0' puts
+it at column 0, `context' at the column of the parent construct, and
+`indented' at the indentation column of the code, which moves the code to the
+right by the sentinel and a blank.  For sentinel lines the rule applies to all
+lines of a statement, also to continued lines.  With `column-0' and `context'
+the code stays at its column unless there is not enough space, then it is
+moved to the right.
+
 Indentation hints of special comment rules are ignored within continued
-lines, except for the column-0 option.  The other two options does not
-seem to make much sense."
+lines, except for the column-0 option.  Options context and indented do not
+make much sense in this situation."
   :type '(repeat
           (list :tag "Rule"
                 (const :format "" :value :name)

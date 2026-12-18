@@ -60,7 +60,7 @@ rule but not for matched keywords, which are enforced by override=t.
 Restrict fontification to the region between START and END."
   (cl-assert (f90-ts--node-type-p node "comment")
              nil "fontify-comment: comment node expected")
-  (let* ((rule (f90-ts--comment-matching-rule node))
+  (let* ((rule (f90-ts--comment-matching-rule-node node))
          (face (or (and rule (plist-get rule :face))
                    'font-lock-comment-face))
          (comment-start (treesit-node-start node))

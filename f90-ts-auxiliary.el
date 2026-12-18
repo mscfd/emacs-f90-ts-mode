@@ -747,7 +747,21 @@ expression, even if operating on booleans (for example: .imply.  operator).")
           f90-ts--node-op-expr-types))
 
 
-(defun f90-ts--comment-matching-rule (node)
+(defun f90-ts--comment-matching-rule-text (text)
+  "Return the first rule in `f90-ts-special-comment-rules' which matches TEXT.
+A rule matches if TEXT matches the regexp.  Rules with a predicate function are
+ignored.  TEXT is the comment text.  In most cases a rule only depends on the
+comment starter.  This function is intended to find rules for special comments
+like the openmp sentinel \"!$\"."
+  (seq-find
+   (lambda (rule)
+     (let ((match (plist-get rule :match)))
+       (when (stringp match)
+         (string-match-p match text))))
+   f90-ts-special-comment-rules))
+
+
+(defun f90-ts--comment-matching-rule-node (node)
   "Return the first rule in `f90-ts-special-comment-rules' which matches.
 A rule matches if text of NODE matches the regexp or the predicate of the rule.
 NODE is assumed to be of type comment."
@@ -766,8 +780,8 @@ NODE is assumed to be of type comment."
 (defun f90-ts--comments-same-rule-p (node1 node2)
   "Return non-nil if comments NODE1 and NODE2 match the same special rule.
 Comments matching no rule never match in this predicate."
-  (when-let* ((rule1 (f90-ts--comment-matching-rule node1))
-              (rule2 (f90-ts--comment-matching-rule node2)))
+  (when-let* ((rule1 (f90-ts--comment-matching-rule-node node1))
+              (rule2 (f90-ts--comment-matching-rule-node node2)))
     (eq rule1 rule2)))
 
 
@@ -783,11 +797,60 @@ both \"!<\" and \"!>\" for documentation text).
 On the other hand different rules never match, even if the prefixes
 agree, (for example `!$omp' versus `!$omp simd' can be different rules with
 different indentation etc.)."
-  (let ((rule1 (f90-ts--comment-matching-rule node1))
-        (rule2 (f90-ts--comment-matching-rule node2)))
+  (let ((rule1 (f90-ts--comment-matching-rule-node node1))
+        (rule2 (f90-ts--comment-matching-rule-node node2)))
     (if (or rule1 rule2)
         (eq rule1 rule2)
       (f90-ts--nodes-same-group-p node1 node2))))
+
+
+(defconst f90-ts--openmp-sentinel-regexp "[ \t]*\\(!\\$\\)\\(?:[ \t]\\|$\\)"
+  "Regexp matching an OpenMP conditional compilation sentinel at start of line.
+Group 1 is the sentinel \"!$\".  It has to be followed by a blank or the end of
+line, hence directives like \"!$omp\" are not matched.")
+
+
+(defun f90-ts--openmp-sentinel-line-p ()
+  "Return the comment node if the current line starts with an OpenMP sentinel.
+Besides the text \"!$\", the sentinel has to be the start of a comment node.
+Lines with such a sentinel contain code, which is only compiled with OpenMP
+enabled.  Return nil if the line has no sentinel."
+  (save-excursion
+    (beginning-of-line)
+    (when (looking-at f90-ts--openmp-sentinel-regexp)
+      (let* ((pos (match-beginning 1))
+             (node (treesit-node-at pos)))
+        (when (and node
+                   (f90-ts--node-type-p node "comment")
+                   (= (treesit-node-start node) pos))
+          node)))))
+
+
+(defun f90-ts--openmp-sentinel-line-at-p (dir)
+  "Return non-nil if the adjacent line in direction DIR has a sentinel.
+DIR is -1 for the previous line or 1 for the next line."
+  (cl-assert (memq dir '(-1 1))
+             nil "openmp-sentinel-line-at-p: invalid direction %S" dir)
+  (save-excursion
+    (and (zerop (forward-line dir))
+         (f90-ts--openmp-sentinel-line-p))))
+
+
+(defun f90-ts--openmp-sentinel-indent-kind ()
+  "Return the :indent value of the special comment rule for the openmp sentinel.
+Return `indented' if there is no matching rule."
+  (if-let* ((rule (f90-ts--comment-matching-rule-text "!$")))
+      (plist-get rule :indent)
+    'indented))
+
+
+(defun f90-ts--openmp-sentinel-context-marker (node)
+  "Return a marker at the start of the parent of comment NODE.
+This is the anchor used by `f90-ts--special-comment-is' for the `context'
+indentation style.  The marker advances over text inserted at its position, so
+that it stays at the start of the parent if its line is reindented."
+  (when-let* ((parent (treesit-node-parent node)))
+    (copy-marker (treesit-node-start parent) t)))
 
 
 (defun f90-ts--node-on-pos (pos side &optional named)

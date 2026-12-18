@@ -13,7 +13,7 @@ subroutine sub_1()
 !$   integer(kind=omp_lock_kind), dimension(:), pointer :: entity_lock
      associate(fmt => '(a10,i6)', &
                msg => 'thread: ')
-!$        allocate((entity_lock, 1,num_ent)
+!$        allocate(entity_lock, 1,num_ent)
 !$omp parallel
 !$omp critical(print)
           print fmt, msg, omp_get_thread_num()
@@ -86,7 +86,7 @@ subroutine sub_1()
 !$   integer(kind=omp_lock_kind), dimension(:), pointer :: entity_lock
      associate(fmt => '(a10,i6)', &
                msg => 'thread: ')
-     !$   allocate((entity_lock, 1,num_ent)
+     !$   allocate(entity_lock, 1,num_ent)
      !$omp parallel
      !$omp critical(print)
           print fmt, msg, omp_get_thread_num()
@@ -159,7 +159,7 @@ subroutine sub_1()
      !$ integer(kind=omp_lock_kind), dimension(:), pointer :: entity_lock
      associate(fmt => '(a10,i6)', &
                msg => 'thread: ')
-          !$ allocate((entity_lock, 1,num_ent)
+          !$ allocate(entity_lock, 1,num_ent)
           !$omp parallel
           !$omp critical(print)
           print fmt, msg, omp_get_thread_num()
