@@ -4773,8 +4773,8 @@ Return a vector (one entry per line) of values as returned by
                   (forward-line 1)))))))
 
 
-(defun f90-ts--indent-openmp-sentinel-range (beg end)
-  "Return the range (FIRST . LAST) of lines to blank sentinels for BEG..END.
+(defun f90-ts--indent-openmp-sentinel-adjacent-range (beg end)
+  "Return BEG..END extended by adjacent sentinel lines as (FIRST . LAST).
 FIRST is the beginning of the first line and LAST the end of the last line.
 The range covers the lines of BEG..END and is extended to all adjacent sentinel
 lines if the first or last line is a sentinel line, as the code of a statement
@@ -4796,6 +4796,42 @@ can span several lines."
       (cons first (line-end-position)))))
 
 
+(defun f90-ts--indent-openmp-sentinel-range (beg end)
+  "Return the range (FIRST . LAST) of lines to blank sentinels for BEG..END.
+It covers the adjacent sentinel lines, see
+`f90-ts--indent-openmp-sentinel-adjacent-range'.  If
+`f90-ts-indent-openmp-sentinel-widen' is non-nil, it also covers the program
+units around the first and the last line of the region."
+  (let* ((last-pos (if (and (> end beg)
+                            (eq (char-before end) ?\n))
+                       (1- end)
+                     end))
+         (ranges
+          (cons
+           (f90-ts--indent-openmp-sentinel-adjacent-range beg end)
+           (when f90-ts-indent-openmp-sentinel-widen
+             (cl-loop
+              for pos in (list beg last-pos)
+              for unit = (f90-ts--openmp-sentinel-unit
+                          (save-excursion
+                            (goto-char pos)
+                            (back-to-indentation)
+                            (point)))
+              when unit
+              collect (cons (treesit-node-start unit)
+                            (treesit-node-end unit)))))))
+    ;; find smallest span covering all spans found above
+    (cons (f90-ts--bol-at-pos
+           (cl-loop
+            for (first . _) in ranges
+            minimize first))
+          (save-excursion
+            (goto-char (cl-loop
+                        for (_ . last) in ranges
+                        maximize last))
+            (line-end-position)))))
+
+
 (defun f90-ts--indent-openmp-sentinel-record (beg-bol end)
   "Return a record for the sentinel on the current line, or nil if none.
 The record is a list (BOL-MARKER OFFSET INDENT IN-REGION CONTEXT REMOVED), see
@@ -4804,7 +4840,8 @@ region of lines which are going to be indented."
   (when-let* ((node (f90-ts--openmp-sentinel-line-p)))
     (let* ((bol (line-beginning-position))
            (indent (f90-ts--openmp-sentinel-indent-kind))
-           (in-region (and (>= bol beg-bol) (< bol end)))
+           (in-region (and (>= bol beg-bol)
+                           (< bol end)))
            (pos (treesit-node-start node))
            ;; with column-0 and context the sentinel is placed over blanks in
            ;; front of the code, so it is just blanked; otherwise the sentinel
@@ -4855,19 +4892,43 @@ replaced by two blanks, or removed if the record says so."
       (insert "  "))))
 
 
+(defconst f90-ts--indent-openmp-sentinel-query
+  (treesit-query-compile
+   'fortran
+   '(((comment) @c
+      (:match "^!\\$\\(?:[ \t&]\\|$\\)" @c)
+      (:pred f90-ts--indent-openmp-sentinel-bol-p @c))))
+  "Compiled query for comments starting a line with an omp sentinel.
+This is performance sensitive and it pays to prepare this query,
+including using a fast match before invoking a predicate.  Putting
+the regexp match into the predicate is significantly slower.")
+
+
+(defun f90-ts--indent-openmp-sentinel-bol-p (node)
+ "Return non-nil if only blanks precede NODE on its line."
+  (save-excursion
+    (goto-char (treesit-node-start node))
+    (skip-chars-backward " \t")
+    (bolp)))
+
+
 (defun f90-ts--indent-openmp-sentinel-collect (beg end)
   "Return records for all sentinel lines relevant for region BEG to END.
-The range is extended to adjacent sentinel lines, see
+For the lines taken into account see
 `f90-ts--indent-openmp-sentinel-range'.  All records are collected before any
-modification, as the tree is not valid after edits.  Moves point."
+modification, as the tree is not valid after edits.
+The function moves the point."
   (let ((beg-bol (progn (goto-char beg) (line-beginning-position)))
         (range (f90-ts--indent-openmp-sentinel-range beg end)))
-    (goto-char (car range))
     (cl-loop
-     for rec = (f90-ts--indent-openmp-sentinel-record beg-bol end)
-     when rec collect rec
-     until (>= (line-end-position) (cdr range))
-     do (forward-line 1))))
+     for (_ . node) in (treesit-query-capture
+                        (treesit-buffer-root-node)
+                        f90-ts--indent-openmp-sentinel-query
+                        (car range) (cdr range))
+     for rec = (progn
+                 (goto-char (treesit-node-start node))
+                 (f90-ts--indent-openmp-sentinel-record beg-bol end))
+     when rec collect rec)))
 
 
 (defun f90-ts--indent-openmp-sentinel-blank-records (records)

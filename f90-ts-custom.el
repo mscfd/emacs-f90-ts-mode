@@ -565,6 +565,18 @@ Set to nil to disable keyword highlighting in comments."
   :group 'f90-ts-comment)
 
 
+(defcustom f90-ts-indent-openmp-sentinel-widen t
+  "Non-nil means to consider whole program units for sentinel indentation.
+Code after an OpenMP sentinel \"!$\" can open or close constructs, which
+affect the indentation of lines without a sentinel.  If non-nil, all sentinels
+of the surrounding program unit or subprogram are taken into account.  Set it
+to nil if indentation is too slow in very large units.  Then only adjacent
+sentinel lines are considered, and indentation near sentinels can be wrong."
+  :type 'boolean
+  :safe #'booleanp
+  :group 'f90-ts-indent)
+
+
 (defcustom f90-ts-special-comment-rules
   '((:name "openmp simd rule"
      :match "^!\\$omp simd\\b"

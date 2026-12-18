@@ -860,6 +860,19 @@ Return `indented' if there is no matching rule."
   (cdr f90-ts--openmp-sentinel-indent-kind-cache))
 
 
+(defun f90-ts--openmp-sentinel-unit (pos)
+  "Return the innermost program unit or subprogram around POS, or nil.
+Constructs cannot cross the boundary of such a unit, hence it contains all
+sentinel lines which are relevant for the indentation at POS."
+  (treesit-parent-until
+   (treesit-node-on pos pos)
+   (lambda (node)
+     (member (treesit-node-type node)
+             '("subroutine" "function" "module_procedure"
+               "program" "module" "submodule")))
+   t))
+
+
 (defun f90-ts--openmp-sentinel-context-marker (node)
   "Return a marker at the start of the parent of comment NODE.
 This is the anchor used by `f90-ts--special-comment-is' for the `context'

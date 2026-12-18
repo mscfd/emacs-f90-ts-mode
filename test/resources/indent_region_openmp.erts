@@ -215,3 +215,24 @@ function add1(a,b,fact) result(c)
      c = a + b + fact
 end function add1
 =-=-=
+
+Name: openmp indented 5
+=-=
+subroutine sub_5()
+     !$ if (p) then
+          do i = 1, n
+               x = 1
+          end do
+     !$ end if
+end subroutine sub_5
+=-=-=
+
+Name: openmp indented 6
+=-=
+subroutine sub_6()
+     !$ if (p) then
+          x = 1
+     !$ end if
+     z = 1
+end subroutine sub_6
+=-=-=
