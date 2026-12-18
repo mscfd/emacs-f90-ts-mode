@@ -53,6 +53,7 @@
     join-continued-string
     join-comments-same-prefix-trimmed
     join-comments-same-prefix-with-blanks
+    join-openmp-continued
     append-comment-after-amp
     append-comment-after-stmt)
   "All valid action symbols returned by `f90-ts--join-line-prev-aux'.")
@@ -66,6 +67,7 @@
     join-continued-string
     join-comments-same-prefix-trimmed
     join-comments-same-prefix-with-blanks
+    join-openmp-continued
     append-comment-after-amp
     append-comment-after-stmt)
   "All valid action symbols returned by `f90-ts--join-line-next-aux'.")
@@ -211,6 +213,29 @@ ampersand before POS1 and within the string_literal to be joined."
         action))
 
 
+;; Joining continued openmp lines is done naively and possibly wrongly.
+;; The grammar does not parse openmp statements. They are single plain comment
+;; nodes.  A join is performed if the first line ends in an ampersand (last
+;; non-blank character) and both lines have the same openmp prefix.  The
+;; trailing ampersand and an optional leading ampersand of the second line are
+;; removed.  Known corner cases which are NOT handled, and where a wrong action
+;; is accepted for now:
+;; - An ampersand inside a trailing comment (`!$omp parallel ! text &') is
+;;   taken as continuation, while a continuation followed by a trailing
+;;   comment (`!$omp parallel & ! text') is not recognised.
+;; - Ampersands and exclamation marks within character literals, for example
+;;   `if (s == "& ! text")', are not recognised as such.
+;; - Character literals within openmp statements and continued over several
+;;   lines are joined with a blank inserted, which alters the string content.
+;; - Comment lines or blank lines between two continued openmp lines.
+;; - Any following line with the same prefix is assumed to be a continuation.
+(defun f90-ts--join-action-openmp-amp-pos (node)
+  "Return position of trailing ampersand of openmp comment NODE, or nil."
+  (let ((end (f90-ts--join-action-trimmed-end node)))
+    (when (eq (char-before end) ?&)
+      (1- end))))
+
+
 (defun f90-ts--join-line-action-common (first secnd is-prev)
   "Compute an action pair for joining lines at FIRST and SECND.
 The pair (THUNK . ACTION) provides a THUNK to perform the join and an ACTION
@@ -229,8 +254,18 @@ Argument IS-PREV signals whether the function was called from the
          ;; ampersand continuing a string_literal;
          ;; a comment after the ampersand is part of the string literal,
          ;; and thus not a comment anymore
+         (is-openmp-1st  (f90-ts--node-openmp-p first))
+         (is-openmp-2nd  (f90-ts--node-openmp-p secnd))
+         ;; position of ampersand continuing an openmp statement
+         (openmp-amp-pos (and is-openmp-1st
+                              is-openmp-2nd
+                              (string= (f90-ts--comment-prefix first 'trimmed)
+                                       (f90-ts--comment-prefix secnd 'trimmed))
+                              (f90-ts--join-action-openmp-amp-pos first)))
+         ;; an openmp statement is never appended behind other code
          (appendable-comment (and is-comment-2nd
                                   (not is-comment-1st)
+                                  (not is-openmp-2nd)
                                   (not (f90-ts--node-string first)))))
     (cond
      ((and is-amp-1st is-amp-2nd)
@@ -251,8 +286,30 @@ Argument IS-PREV signals whether the function was called from the
            'append-comment-after-amp
          'append-comment-after-stmt)))
 
+     (openmp-amp-pos
+      ;; openmp lines are only joined if the first line ends with an ampersand,
+      ;; see `f90-ts--join-action-openmp-amp-pos' for unhandled corner cases;
+      ;; otherwise, or if only one of the lines is an openmp line, the pair
+      ;; falls through to the final case, which only removes blank lines
+      ;; between them
+      (let* ((beg (save-excursion
+                    (goto-char openmp-amp-pos)
+                    (skip-chars-backward " \t")
+                    (point)))
+             (end (save-excursion
+                    (goto-char (+ (treesit-node-start secnd)
+                                  (length (f90-ts--comment-prefix secnd 'with-blanks))))
+                    ;; optional leading ampersand in second line
+                    (when (eq (char-after) ?&)
+                      (forward-char)
+                      (skip-chars-forward " \t"))
+                    (point))))
+        (f90-ts--join-action-replace-with-blank beg end 'join-openmp-continued)))
+
      ((and is-comment-1st
            is-comment-2nd
+           (not is-openmp-1st)
+           (not is-openmp-2nd)
            (string= (f90-ts--comment-prefix first 'trimmed)
                     (f90-ts--comment-prefix secnd 'trimmed)))
       (f90-ts--join-action-replace-with-blank
@@ -1189,7 +1246,12 @@ whether the `continue' action should be offered: it is only available
 when END-MARKER is exactly at the start of the next line, avoiding
 accidental region extension when the boundary is not visible.
 Return the result of `f90-ts--break-line-wrap', or nil if skipped."
-  (unless (or joined (f90-ts--point-on-empty-line-p))
+  (unless (or joined
+              (f90-ts--point-on-empty-line-p)
+              ;; openmp statements are not filled, as the grammar does not
+              ;; parse them
+              (f90-ts--node-openmp-p
+               (treesit-node-at (f90-ts--pos-first-nonspace (point)))))
     (end-of-line)
     (delete-horizontal-space)
     (let ((allow-continue (= (marker-position end-marker)

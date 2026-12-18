@@ -1,0 +1,289 @@
+Point-Char: |
+
+Code:
+  (lambda ()
+    (f90-ts-mode)
+    (f90-ts-join-line-prev))
+
+Name: join prev omp continued 1
+=-=
+! do not join due to comment
+subroutine sub()
+!$omp parallel & ! comment
+|!$omp default(private)
+      call hello(a, b)
+!$    x = a + & ! comment
+!$        b
+!$omp end parallel
+end subroutine sub
+=-=-=
+
+Name: join prev omp continued 2
+=-=
+! do not join due to comment
+subroutine sub()
+!$omp parallel & ! comment
+!$omp default(private)
+      call hello(a, b)
+!$    x = a + & ! comment
+|!$        b
+!$omp end parallel
+end subroutine sub
+=-=-=
+
+Name: join prev omp continued 3
+=-=
+subroutine sub()
+!$omp parallel &
+|!$omp default(private)
+      call hello(a, b)
+!$    x = a + &
+!$        b
+!$omp end parallel
+end subroutine sub
+=-=
+subroutine sub()
+!$omp parallel |default(private)
+      call hello(a, b)
+!$    x = a + &
+!$        b
+!$omp end parallel
+end subroutine sub
+=-=-=
+
+Name: join prev omp continued 4
+=-=
+subroutine sub()
+!$omp parallel &
+!$omp default(private)
+      call hello(a, b)
+!$    x = a + &
+!$        b|
+!$omp end parallel
+end subroutine sub
+=-=
+subroutine sub()
+!$omp parallel &
+!$omp default(private)
+      call hello(a, b)
+!$    x = a + |b
+!$omp end parallel
+end subroutine sub
+=-=-=
+
+Name: join prev omp continued 5
+=-=
+! with leading ampersand
+subroutine sub()
+!$omp parallel &
+|!$omp & default(private)
+      call hello(a, b)
+!$    x = a + &
+!$        b
+!$omp end parallel
+end subroutine sub
+=-=
+! with leading ampersand
+subroutine sub()
+!$omp parallel |default(private)
+      call hello(a, b)
+!$    x = a + &
+!$        b
+!$omp end parallel
+end subroutine sub
+=-=-=
+
+Name: join prev omp continued 6
+=-=
+! with leading ampersand
+subroutine sub()
+!$omp parallel &
+!$omp default(private)
+      call hello(a, b)
+!$    x = a + &
+!$  &     b|
+!$omp end parallel
+end subroutine sub
+=-=
+! with leading ampersand
+subroutine sub()
+!$omp parallel &
+!$omp default(private)
+      call hello(a, b)
+!$    x = a + |b
+!$omp end parallel
+end subroutine sub
+=-=-=
+
+Name: join prev omp not continued 1
+=-=
+subroutine sub()
+!$omp barrier
+!$omp |flush
+end subroutine sub
+=-=
+subroutine sub()
+!$omp barrier
+|!$omp flush
+end subroutine sub
+=-=-=
+
+Name: join prev omp not continued 2
+=-=
+subroutine sub()
+!$omp barrier
+
+
+!$omp |flush
+end subroutine sub
+=-=
+subroutine sub()
+!$omp barrier
+|!$omp flush
+end subroutine sub
+=-=-=
+
+
+Code:
+  (lambda ()
+    (f90-ts-mode)
+    (f90-ts-join-line-next))
+
+Name: join next omp continued 1
+=-=
+! do not join due to comment
+subroutine sub()
+!$omp parallel & ! comment|
+!$omp default(private)
+      call hello(a, b)
+!$    x = a + & ! comment
+!$        b
+!$omp end parallel
+end subroutine sub
+=-=-=
+
+Name: join next omp continued 2
+=-=
+! do not join due to comment
+subroutine sub()
+!$omp parallel & ! comment
+!$omp default(private)
+      call hello(a, b)
+!$    x = a + & ! comment|
+!$        b
+!$omp end parallel
+end subroutine sub
+=-=-=
+
+Name: join next omp continued 3
+=-=
+subroutine sub()
+!$omp parallel &|
+!$omp default(private)
+      call hello(a, b)
+!$    x = a + &
+!$        b
+!$omp end parallel
+end subroutine sub
+=-=
+subroutine sub()
+!$omp parallel |default(private)
+      call hello(a, b)
+!$    x = a + &
+!$        b
+!$omp end parallel
+end subroutine sub
+=-=-=
+
+Name: join next omp continued 4
+=-=
+subroutine sub()
+!$omp parallel &
+!$omp default(private)
+      call hello(a, b)
+!$    x = a + &|
+!$        b
+!$omp end parallel
+end subroutine sub
+=-=
+subroutine sub()
+!$omp parallel &
+!$omp default(private)
+      call hello(a, b)
+!$    x = a + |b
+!$omp end parallel
+end subroutine sub
+=-=-=
+
+Name: join next omp continued 5
+=-=
+! with leading ampersand
+subroutine sub()
+!$omp parallel &|
+!$omp & default(private)
+      call hello(a, b)
+!$    x = a + &
+!$        b
+!$omp end parallel
+end subroutine sub
+=-=
+! with leading ampersand
+subroutine sub()
+!$omp parallel |default(private)
+      call hello(a, b)
+!$    x = a + &
+!$        b
+!$omp end parallel
+end subroutine sub
+=-=-=
+
+Name: join next omp continued 6
+=-=
+! with leading ampersand
+subroutine sub()
+!$omp parallel &
+!$omp default(private)
+      call hello(a, b)
+!$    x = a + &|
+!$  &     b
+!$omp end parallel
+end subroutine sub
+=-=
+! with leading ampersand
+subroutine sub()
+!$omp parallel &
+!$omp default(private)
+      call hello(a, b)
+!$    x = a + |b
+!$omp end parallel
+end subroutine sub
+=-=-=
+
+
+Name: join next omp not continued 1
+=-=
+subroutine sub()
+!$omp |barrier
+!$omp flush
+end subroutine sub
+=-=
+subroutine sub()
+!$omp barrier|
+!$omp flush
+end subroutine sub
+=-=-=
+
+Name: join next omp not continued 2
+=-=
+subroutine sub()
+!$omp |barrier
+
+
+!$omp flush
+end subroutine sub
+=-=
+subroutine sub()
+!$omp barrier|
+!$omp flush
+end subroutine sub
+=-=-=
