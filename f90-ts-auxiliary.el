@@ -836,12 +836,28 @@ DIR is -1 for the previous line or 1 for the next line."
          (f90-ts--openmp-sentinel-line-p))))
 
 
+(defvar f90-ts--openmp-sentinel-indent-kind-cache nil
+  "Cached result of `f90-ts--openmp-sentinel-indent-kind'.
+Either nil or a cons (RULES . KIND), where RULES is the value of
+`f90-ts-special-comment-rules' from which KIND was computed.  The entry is
+valid only as long as the variable holds that very list, so any new value
+invalidates it, whether set by customize, `setq' or a `let' binding.
+Destructive modification of the list is not detected, as `eq' is used for
+a fast comparison.")
+
+
 (defun f90-ts--openmp-sentinel-indent-kind ()
   "Return the :indent value of the special comment rule for the openmp sentinel.
 Return `indented' if there is no matching rule."
-  (if-let* ((rule (f90-ts--comment-matching-rule-text "!$")))
-      (plist-get rule :indent)
-    'indented))
+  (unless (and f90-ts--openmp-sentinel-indent-kind-cache
+               (eq (car f90-ts--openmp-sentinel-indent-kind-cache)
+                   f90-ts-special-comment-rules))
+    (setq f90-ts--openmp-sentinel-indent-kind-cache
+          (cons f90-ts-special-comment-rules
+                (if-let* ((rule (f90-ts--comment-matching-rule-text "!$")))
+                    (plist-get rule :indent)
+                  'indented))))
+  (cdr f90-ts--openmp-sentinel-indent-kind-cache))
 
 
 (defun f90-ts--openmp-sentinel-context-marker (node)
