@@ -1,11 +1,11 @@
+Point-Char: |
+
 Code:
   (lambda ()
     (f90-ts-mode)
     (when f90-ts-mode-test--prepare-fn
       (funcall f90-ts-mode-test--prepare-fn))
     (funcall f90-ts-mode-test--action-fn))
-
-Point-Char: |
 
 Name: openmp column-0 1
 =-=
@@ -70,6 +70,31 @@ function add1(a,b,fact) result(c)
 end function add1
 =-=-=
 
+Name: openmp column-0 5
+=-=
+subroutine s()
+     if (p) then
+!$
+          x = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: openmp sentinel nested column-0 1
+=-=
+subroutine s()
+!$   do i = 1, n
+!$        if (a(i) > 0 .and. &
+!$            b(i) > 0) then
+               x = 1
+!$        else
+               x = 2
+!$        end if
+!$   end do
+end subroutine s
+=-=-=
+
+
 Code:
   (lambda ()
     (f90-ts-mode)
@@ -77,8 +102,6 @@ Code:
       (when f90-ts-mode-test--prepare-fn
         (funcall f90-ts-mode-test--prepare-fn))
       (funcall f90-ts-mode-test--action-fn)))
-
-Point-Char: |
 
 Name: openmp context 1
 =-=
@@ -143,6 +166,32 @@ function add1(a,b,fact) result(c)
 end function add1
 =-=-=
 
+Name: openmp context 5
+=-=
+subroutine s()
+     if (p) then
+     !$
+          x = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: openmp sentinel nested context 1
+=-=
+subroutine s()
+     if (test) then
+     !$   do i = 1, n
+          !$   if (a(i) > 0 .and. &
+          !$       b(i) > 0) then
+                    x = 1
+          !$   else
+                    x = 2
+          !$   end if
+     !$   end do
+     end if
+end subroutine s
+=-=-=
+
 Code:
   (lambda ()
     (f90-ts-mode)
@@ -150,8 +199,6 @@ Code:
       (when f90-ts-mode-test--prepare-fn
         (funcall f90-ts-mode-test--prepare-fn))
       (funcall f90-ts-mode-test--action-fn)))
-
-Point-Char: |
 
 Name: openmp indented 1
 =-=
@@ -218,6 +265,16 @@ end function add1
 
 Name: openmp indented 5
 =-=
+subroutine s()
+     if (p) then
+          !$
+          x = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: openmp indented 6
+=-=
 subroutine sub_5()
      !$ if (p) then
           do i = 1, n
@@ -227,7 +284,7 @@ subroutine sub_5()
 end subroutine sub_5
 =-=-=
 
-Name: openmp indented 6
+Name: openmp indented 7
 =-=
 subroutine sub_6()
      !$ if (p) then
@@ -235,4 +292,18 @@ subroutine sub_6()
      !$ end if
      z = 1
 end subroutine sub_6
+=-=-=
+
+Name: openmp sentinel nested indented 1
+=-=
+subroutine s()
+     !$ do i = 1, n
+          !$ if (a(i) > 0 .and. &
+          !$     b(i) > 0) then
+               x = 1
+          !$ else
+               x = 2
+          !$ end if
+     !$ end do
+end subroutine s
 =-=-=

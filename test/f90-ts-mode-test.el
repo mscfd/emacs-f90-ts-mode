@@ -122,7 +122,7 @@ without final newline."
   "Test rules for special comment node indentation.")
 
 
-;; these cannot by pasted into erts-Code blocks, as the erts parsers
+;; these cannot be pasted into erts-Code blocks, as the erts parsers
 ;; seems to mangle the plist data, it becomes corrupted
 (defconst f90-ts-mode-test--special-comment-rules-omp-context
   '((:name "openmp simd rule"
@@ -132,6 +132,13 @@ without final newline."
    (:name "openmp context rule"
      :match "^!\\$\\(?:omp\\)?\\b"
      :indent context
+     :face f90-ts-font-lock-openmp-face)))
+
+
+(defconst f90-ts-mode-test--special-comment-rules-omp-column-0
+  '((:name "general column-0 rule"
+     :match "^!\\$\\(?:omp\\)?\\b"
+     :indent column-0
      :face f90-ts-font-lock-openmp-face)))
 
 
@@ -1246,8 +1253,10 @@ Point is placed after the first \"[...]\" replacement."
 (f90-ts-mode-test--erts-custom-register
  "f90-ts-mode-test"
  '("indent_region_partial.erts"
+   "indent_openmp_extra.erts"
    "indent_line_align.erts"
    "indent_line_leading_amp.erts"
+   "indent_line_openmp.erts"
    "indent_stmt_misc.erts"
    "indent_region_align_columns.erts"
    "indent_region_align_array_literal.erts"

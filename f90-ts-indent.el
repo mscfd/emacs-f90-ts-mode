@@ -4688,12 +4688,17 @@ positioned as it is."
 Blanks between COL and the code are overwritten, but at least one blank
 is kept after TEXT.  If there is not enough space, the code is moved to the
 right.  This is used to restore removed leading prefixes, like statement labels
-or OpenMP sentinels."
+or OpenMP sentinels.  Markers at the start of the code, including the one of
+`save-excursion', stay in front of the code."
   (back-to-indentation)
-  (let ((code-col (current-column)))
-    (delete-region (line-beginning-position) (point))
-    (insert (make-string col ?\s) text
-            (make-string (max 1 (- code-col col (length text))) ?\s))))
+  (let ((code-col (current-column))
+        (code (point)))
+    ;; insert first and delete the old blanks afterwards, otherwise markers
+    ;; at the code would collapse to the beginning of the line
+    (insert-before-markers
+     (make-string col ?\s) text
+     (make-string (max 1 (- code-col col (length text))) ?\s))
+    (delete-region (line-beginning-position) code)))
 
 
 (defun f90-ts--indent-restore-label-line (label-text)
@@ -4832,12 +4837,24 @@ units around the first and the last line of the region."
             (line-end-position)))))
 
 
+(defun f90-ts--openmp-sentinel-empty-p (node)
+  "Return non-nil if the comment NODE has only blanks after \"!$\".
+It is assumed that NODE starts with the sentinel \"!$\".
+Blanking such a sentinel would leave an empty line, which is not indented, and
+nothing becomes visible to the parser.  Hence bare sentinels are not blanked,
+but remain comment nodes, indented by the rules for comments."
+  (save-excursion
+    (goto-char (+ (treesit-node-start node) 2))
+    (looking-at-p "[ \\t]*$")))
+
+
 (defun f90-ts--indent-openmp-sentinel-record (beg-bol end)
   "Return a record for the sentinel on the current line, or nil if none.
 The record is a list (BOL-MARKER OFFSET INDENT IN-REGION CONTEXT REMOVED), see
 `f90-ts--indent-openmp-sentinel-blank-region'.  BEG-BOL and END delimit the
 region of lines which are going to be indented."
-  (when-let* ((node (f90-ts--openmp-sentinel-line-p)))
+  (when-let* ((node (f90-ts--openmp-sentinel-line-p))
+              ((not (f90-ts--openmp-sentinel-empty-p node))))
     (let* ((bol (line-beginning-position))
            (indent (f90-ts--openmp-sentinel-indent-kind))
            (in-region (and (>= bol beg-bol)
@@ -4944,6 +4961,93 @@ and the markers of RECORDS are released."
         (f90-ts--indent-openmp-sentinel-release records)))))
 
 
+;; must run while all sentinels are still blanked, as it needs the CST with
+;; all code behind sentinels
+(defun f90-ts--indent-openmp-sentinel-stmt-start (bol)
+  "Return the first node of the statement continued on the line at BOL.
+Return nil if that line is not a subsequent line of a continued statement."
+  (save-excursion
+    (goto-char bol)
+    (when (f90-ts--subsequent-line-of-continued-stmt-p bol)
+      (back-to-indentation)
+      (let ((node (f90-ts--node-at-indent-pos (point))))
+        (f90-ts--previous-stmt-first node (treesit-node-parent node))))))
+
+
+(defun f90-ts--indent-openmp-sentinel-structure-column (node)
+  "Return the column of the construct enclosing the line starting with NODE.
+This is the innermost non-preproc ancestor starting on an earlier line and
+left of NODE.  The column condition skips the construct itself for lines
+like \"else\" or \"end do\".  Without such an ancestor, return the column
+of NODE."
+  (let* ((bol (f90-ts--bol-at-pos (treesit-node-start node)))
+         (column (f90-ts--node-column node))
+         (struct (treesit-parent-until
+                  node
+                  (lambda (parent)
+                    (and (< (treesit-node-start parent) bol)
+                         (< (f90-ts--node-column parent) column)
+                         (not (f90-ts--node-preproc-p parent)))))))
+    (if struct
+        (f90-ts--node-column struct)
+      column)))
+
+
+(defun f90-ts--indent-openmp-sentinel-code-node (bol)
+  "Return the first code node on the line at BOL, skipping a statement label.
+Must be called while the sentinels are blanked."
+  (save-excursion
+    (goto-char bol)
+    (back-to-indentation)
+    (when (looking-at "[0-9]+[ \t]+")
+      (goto-char (match-end 0)))
+    (treesit-node-at (point))))
+
+
+(defun f90-ts--indent-openmp-keep-columns-p (rec records)
+  "Return non-nil if the sentinel of REC must be blanked instead of removed.
+This is the case if the sentinel of REC was removed, but the one on the first
+line of its statement, as listed in RECORDS, was not."
+  (pcase-let ((`(,bol ,_ ,_ ,_ ,_ ,removed) rec))
+    (when-let* ((removed)
+                (stmt (f90-ts--indent-openmp-sentinel-stmt-start
+                       (marker-position bol)))
+                (stmt-bol (f90-ts--bol-at-pos (treesit-node-start stmt))))
+      (not (seq-some (lambda (other)
+                       (and (= (car other) stmt-bol)
+                            (nth 5 other)))
+                     records)))))
+
+
+(defun f90-ts--indent-openmp-restore-columns (rec)
+  "Replace the removed sentinel of REC by blanks in the buffer.
+Return a copy of REC with its removed sentinel set to nil."
+  (pcase-let ((`(,bol ,offset ,indent ,in-region ,context ,removed) rec))
+    (goto-char (+ bol offset))
+    (insert (make-string (length removed) ?\s))
+    (list bol offset indent in-region context nil)))
+
+
+(defun f90-ts--indent-openmp-sentinel-keep-columns (records)
+  "Blank instead of remove sentinels on continued lines of RECORDS.
+A removed sentinel is replaced by blanks again to restore original columns,
+if its line continues a statement whose first line has no removed sentinel.
+This is done to keep alignment consistent across all lines of the continued
+statement.  This needs the tree, and thus must be called after all sentinels
+have been blanked.
+Return the updated records."
+  ;; find all affected records first, as modifications change the tree
+  (let ((keep (seq-filter
+               (lambda (rec)
+                 (f90-ts--indent-openmp-keep-columns-p rec records))
+               records)))
+    (cl-loop
+     for rec in records
+     collect (if (memq rec keep)
+                 (f90-ts--indent-openmp-restore-columns rec)
+               rec))))
+
+
 (defun f90-ts--indent-openmp-sentinel-blank-region (beg end)
   "Blank all OpenMP sentinels \"!$\" in lines from BEG to END.
 The code after a sentinel is only seen by the parser if the sentinel is
@@ -4953,10 +5057,11 @@ region is a sentinel line.  The sentinels are replaced by blanks, which
 preserves indentation of the remaining text (required to keep alignments),
 unless the special comment rule of the sentinel is `indented'.  Then the
 sentinel and the following blank are removed, as the sentinel moves the code
-to the right.  Hence in all cases the columns in the blanked state are the
-indentation columns of the code, which makes the alignment of continued lines
-consistent.  Lines before BEG or after END are only blanked, and later restored
-at the original place.
+to the right.  Continued lines of a statement whose first line has no sentinel
+are blanked, see `f90-ts--indent-openmp-sentinel-keep-columns'.  Hence in all
+cases the columns in the blanked state are the indentation columns of the code,
+which makes the alignment of continued lines consistent.  Lines before BEG or
+after END are only blanked, and later restored at the original place.
 
 Return a list of records (BOL-MARKER OFFSET INDENT IN-REGION CONTEXT REMOVED),
 one for each blanked line:
@@ -4972,8 +5077,16 @@ Pass the list to `f90-ts--indent-openmp-sentinel-restore', which also releases
 the markers.  Note that the amp/label restore needs a valid tree and hence has
 to be done before sentinels are restored."
   (save-excursion
-    (f90-ts--indent-openmp-sentinel-blank-records
-     (f90-ts--indent-openmp-sentinel-collect beg end))))
+    (let ((records (f90-ts--indent-openmp-sentinel-blank-records
+                    (f90-ts--indent-openmp-sentinel-collect beg end)))
+          done)
+      (unwind-protect
+          (let ((records-updated (f90-ts--indent-openmp-sentinel-keep-columns records)))
+            (setq done t)
+            records-updated)
+        (unless done
+          ;; some failure/abort occured, cleanup and return nil
+          (f90-ts--indent-openmp-sentinel-cleanup records))))))
 
 
 (defun f90-ts--indent-restore-leading-amp-or-label-region (beg vec)
@@ -4992,25 +5105,65 @@ VEC is a vector as returned by
 
 
 (defun f90-ts--indent-openmp-sentinel-column (rec)
-  "Return the target of the sentinel of record REC, see below.
-Return nil if the line is not laid out, a column number, or the symbol `code'
-if the sentinel is placed at the column of the code."
-  (pcase-let ((`(,_bol ,_offset ,indent ,in-region ,context ,_removed) rec))
+  "Return where to put the sentinel of record REC.
+This must be called while the sentinels are still blanked.  The value is
+nil             the line is not in-region (auxiliary line not operated on),
+                the sentinel goes back to its original place,
+COL             the sentinel is put at column COL, and the code keeps its
+                column (or is moved right if there is not enough space),
+`code'          the sentinel is put at the column of the code, which is
+                moved right by the sentinel and a blank,
+\(hanging . COL) the sentinel is put at column COL, and the code is moved
+                right by the width of the sentinel and a blank.
+
+`hanging' is used for subsequent lines of a continued statement with
+:indent value `indented', if the first line of the statement has a
+sentinel.  That sentinel moves the code of the first line to the right,
+and the subsequent lines have to follow to stay aligned with it.  COL is
+the column of the statement, while the code is further to the right."
+  (pcase-let ((`(,bol ,_offset ,indent ,in-region ,_context ,removed) rec))
     (cond
-     ((not in-region) nil)
-     ((eq indent 'column-0) 0)
-     (context
-      (save-excursion
-        (goto-char context)
-        (current-column)))
-     (t 'code))))
+     ((not in-region)
+      nil)
+
+     ((eq indent 'column-0)
+      0)
+
+     ((eq indent 'context)
+      ;; use the blanked tree, so that constructs behind sentinels are seen
+      (let* ((pos (marker-position bol))
+             (node (or (f90-ts--indent-openmp-sentinel-stmt-start pos)
+                       (f90-ts--indent-openmp-sentinel-code-node pos))))
+        (if node
+            (f90-ts--indent-openmp-sentinel-structure-column node)
+          'code)))
+
+     (t ; indented
+      (if-let* ((stmt (f90-ts--indent-openmp-sentinel-stmt-start
+                       (marker-position bol))))
+          ;; REMOVED is non-nil for a continued line only if the first line
+          ;; of the statement has a sentinel
+          (if removed
+              (cons 'hanging (f90-ts--node-column stmt))
+            (f90-ts--node-column stmt))
+        'code)))))
 
 
-(defun f90-ts--indent-openmp-sentinel-restore-line (rec col)
+(defun f90-ts--indent-openmp-sentinel-restore-line (rec target)
   "Restore the sentinel of record REC on the current line.
-COL is the value returned by `f90-ts--indent-openmp-sentinel-column'.
+TARGET is a value as returned by `f90-ts--indent-openmp-sentinel-column'.
 The markers of REC are released."
-  (pcase-let ((`(,bol ,offset ,_indent ,_in-region ,context ,removed) rec))
+  (pcase-let* ((`(,bol ,offset ,_indent ,_in-region ,context ,removed) rec)
+               (hanging (eq (car-safe target)
+                            'hanging))
+               (col (if hanging
+                        (cdr target)
+                      target)))
+    (when hanging
+      ;; move code to the right by the width of "!$ "
+      (goto-char bol)
+      (back-to-indentation)
+      (insert-before-markers "   "))
     (goto-char bol)
     (cond
      ((and col
@@ -5021,10 +5174,15 @@ The markers of REC are released."
            (progn (back-to-indentation)
                   (current-column))
          col)))
+
      (col
       ;; nothing but blanks left, indentation may have changed them
       (delete-region bol (line-end-position))
-      (insert (make-string (if (numberp col) col offset) ?\s) "!$"))
+      (insert (make-string (if (numberp col)
+                               col
+                             offset)
+                           ?\s) "!$"))
+
      (t
       ;; line is unchanged
       (goto-char (+ bol offset))
@@ -5032,6 +5190,7 @@ The markers of REC are released."
           (insert removed)
         (delete-char 2)
         (insert "!$"))))
+
     ;; this record is done
     (set-marker bol nil)
     (when context
@@ -5047,6 +5206,9 @@ value of the special comment rule, as for other comments:
 `context'   sentinel at the column of the parent construct, like other comments,
 `indented'  sentinel at the column of the indentation of the code, which is
             moved to the right by the sentinel and a blank.
+On subsequent lines of a continued statement, `context' places the sentinel
+at the column of the construct enclosing the statement, and `indented' at
+the column of the statement.
 The latter is also the default if no rule matches.  The rule is applied to all
 lines of a statement, including continued lines.  With `column-0' and
 `context' the code stays at its column, unless there is not enough space for
@@ -5130,6 +5292,12 @@ the position determined by `f90-ts-leading-ampersand-style',
             (save-excursion
               (f90-ts--indent-restore-leading-amp-or-label-line amp-or-label)))
         (f90-ts--indent-openmp-sentinel-cleanup sentinels)))
+    ;; on a line with a bare sentinel with point before end of sentinel, place
+    ;; point directly after it
+    (when-let* ((node (f90-ts--openmp-sentinel-line-p))
+                ((f90-ts--openmp-sentinel-empty-p node)))
+      (goto-char (max (point)
+                      (+ (treesit-node-start node) 2))))
     ;; delete trailing whitespace characters, if enabled
     (when f90-ts-indent-delete-trailing-whitespace
       (f90-ts--delete-trailing-whitespace-line (point)))))
