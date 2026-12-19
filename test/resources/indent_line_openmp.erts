@@ -1097,7 +1097,7 @@ subroutine s()
                x = 1
 !$        else
 !$             x = 2
-!$        en|d if my_if
+!$        end if my_if|
      end do
 end subroutine s
 =-=-=
@@ -1318,7 +1318,7 @@ subroutine s()
                x = 1
      !$   else
           !$   x = 2
-     !$   en|d if my_if
+     !$   end if my_if|
      end do
 end subroutine s
 =-=-=
@@ -1543,7 +1543,7 @@ subroutine s()
                x = 1
           !$ else
                !$ x = 2
-          !$ end if my_if
+          !$ end if my_if|
      end do
 end subroutine s
 =-=-=
