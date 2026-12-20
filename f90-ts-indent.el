@@ -4115,6 +4115,36 @@ Return non-nil if something was changed and text actually replaced."
   "Treesitter queries to extract relevant nodes for smart end completion.")
 
 
+(defvar f90-ts--complete-smart-end-compiled (make-hash-table :test #'equal)
+  "Cache of compiled smart end queries, keyed by node type.")
+
+
+(defun f90-ts--complete-smart-end-compiled-query (type)
+  "Return the compiled smart end query for node TYPE, or nil."
+  (or (gethash type f90-ts--complete-smart-end-compiled)
+      (when-let* ((query (alist-get type f90-ts--complete-smart-end-query
+                                    nil nil #'string=)))
+        (puthash type
+                 (treesit-query-compile 'fortran (concat query " @root"))
+                 f90-ts--complete-smart-end-compiled))))
+
+
+(defun f90-ts--complete-smart-end-header-end (node)
+  "Return a position behind all nodes of NODE needed for smart end completion.
+The grammar and parser do not (always) put header lines into a separate node.
+Hence identifying where the header line ends depends on the block structure."
+  (treesit-node-end
+   (seq-find
+    (lambda (child)
+      (not (f90-ts--node-type-p child
+                                '("block_label_start_expression"
+                                  "statement_label"
+                                  "change"   ; "change team"
+                                  "comment"
+                                  "&"))))
+    (treesit-node-children node))))
+
+
 (defun f90-ts--complete-smart-end-extract (node capture)
   "Extract relevant nodes from CAPTURE obtain by a treesitter query.
 
@@ -4124,11 +4154,12 @@ which are optional and possibly not present or in different order."
   (cl-loop
    for (cap_sym . n) in capture
    with collecting = nil
-   until (and collecting (eq cap_sym 'root))
+   until (and collecting
+              (eq cap_sym 'root))
    when (and (not collecting)
              (eq cap_sym 'root)
              (treesit-node-eq n node))
-      do (setq collecting t)
+   do (setq collecting t)
    when (and collecting (not (eq cap_sym 'root)))
       collect (cons cap_sym n)))
 
@@ -4141,13 +4172,13 @@ present or nil, and the label of a labelled do loop or nil.  For example, for
 nil).  Depending on type of NODE, extraction is different, as subtrees are
 built differently.  The construct type itself is fixed, but lower/upper/title
 case and the related start of the structure are also required for completion."
-  (when-let* ((query (alist-get (treesit-node-type node)
-                                f90-ts--complete-smart-end-query
-                                nil
-                                nil
-                                #'string=))
-              (query-root (concat query " @root"))
-              (capture-all (treesit-query-capture node query-root))
+  (when-let* ((query (f90-ts--complete-smart-end-compiled-query
+                    (treesit-node-type node)))
+              ;; restrict search to start of node and end of relevant header part
+              (capture-all (treesit-query-capture
+                            node query
+                            (treesit-node-start node)
+                            (f90-ts--complete-smart-end-header-end node)))
               (capture     (f90-ts--complete-smart-end-extract node capture-all)))
     ;; @root is added in order to also get the root node of the captured subtree,
     ;; capture result is an alist (('root, root), ('construct, construct) ('name, name),
