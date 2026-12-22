@@ -697,7 +697,9 @@ A visible panel is moved immediately.  If it was selected, it stays selected."
   (when-let* ((toc-buf (get-buffer f90-ts-toc--buffer-name))
               (win     (get-buffer-window toc-buf 'visible)))
     (let ((selected (eq win (selected-window))))
-      (delete-window win)
+      ;; the panel window is protected against plain `delete-window'
+      (let ((ignore-window-parameters t))
+        (delete-window win))
       (let ((new-win (f90-ts-toc--buffer-show toc-buf)))
         (f90-ts-toc--buffer-sync-now)
         (when (and selected new-win)

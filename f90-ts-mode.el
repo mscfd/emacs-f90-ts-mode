@@ -33,6 +33,7 @@
 ;;
 ;; Changelog (recent):
 ;; [12-2026]
+;;  - Protection for toc side panel against window deletion added.
 ;;  - Performance issue in smart end completion queries fixed.  With the fix
 ;;    the indentation test cases run 4x faster.
 ;;  - `f90-ts-toc' prepared for moving into a separate package independent of
@@ -237,6 +238,7 @@ source files, based on Emacs's built-in tree-sitter support
 Changelog (recent):
 
 [12-2026]
+- Protection for toc side panel against window deletion added.
 - Performance issue in smart end completion queries fixed.  With the fix
   the indentation test cases run 4x faster.
 - `f90-ts-toc' prepared for moving into a separate package independent of

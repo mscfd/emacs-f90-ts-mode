@@ -796,8 +796,15 @@ in a row stop it."
   ;; no highlight of an entry while the in between mark stands for point
   (setq-local hl-line-range-function #'f90-ts-toc--buffer-hl-range)
   (hl-line-mode 1)
+  ;; re-protect the panel if its window was rebuilt
+  ;; (for example applying `window-toggle-side-windows' twice needs this to
+  ;; restore the delete-window related window parameters)
+  (add-hook 'window-buffer-change-functions
+            #'f90-ts-toc--buffer-protect-window nil t)
   ;; no background activity without a toc buffer
   (add-hook 'kill-buffer-hook #'f90-ts-toc--stop nil t)
+  ;; the protected panel window must be removed explicitly
+  (add-hook 'kill-buffer-hook #'f90-ts-toc--buffer-delete-windows nil t)
   ;; walking: moving point to a dimmed line narrows to its structure
   (add-hook 'post-command-hook #'f90-ts-toc--buffer-walk nil t)
   ;; the header is not selectable; this must run before walking
@@ -812,16 +819,42 @@ in a row stop it."
   (add-hook 'text-scale-mode-hook #'f90-ts-toc--buffer-text-scale-changed nil t))
 
 
+(defun f90-ts-toc--buffer-protect-window (win)
+  "Protect the side window WIN of the toc panel against deletion.
+`delete-window' and `delete-other-windows' do nothing if applied to WIN, and
+`delete-other-windows' applied to any other window keeps WIN.  Windows which
+are no side windows are left alone."
+  (when (window-parameter win 'window-side)
+    ;; strongly dedicated: no other buffer can take over the protected window
+    (set-window-dedicated-p win t)
+    (set-window-parameter win 'delete-window #'ignore)
+    (set-window-parameter win 'delete-other-windows #'ignore)
+    (set-window-parameter win 'no-delete-other-windows t)))
+
+
+(defun f90-ts-toc--buffer-delete-windows ()
+  "Delete all side windows showing the current buffer, ignoring protection."
+  (cl-loop
+   for win in (get-buffer-window-list (current-buffer) 'nomini t)
+   when (window-parameter win 'window-side)
+   do (let ((ignore-window-parameters t))
+        (delete-window win))))
+
+
 (defun f90-ts-toc--buffer-show (toc-buf)
   "Display TOC-BUF in a side window unless it is visible already.
 The side is given by `f90-ts-toc-buffer-side'.  Return the window."
-  (or (get-buffer-window toc-buf 'visible)
-      (display-buffer
-       toc-buf
-       `(display-buffer-in-side-window
-         (side . ,f90-ts-toc-buffer-side)
-         (window-width . ,f90-ts-toc-buffer-width)
-         (preserve-size . (t . nil))))))
+  (let ((win
+         (or (get-buffer-window toc-buf 'visible)
+             (display-buffer
+              toc-buf
+              `(display-buffer-in-side-window
+                (side . ,f90-ts-toc-buffer-side)
+                (window-width . ,f90-ts-toc-buffer-width)
+                (preserve-size . (t . nil)))))))
+    (when (window-live-p win)
+      (f90-ts-toc--buffer-protect-window win))
+    win))
 
 
 ;;;###autoload
@@ -858,10 +891,9 @@ Reference peek windows opened by previews are closed as well."
   ;; close peek windows created by reference previews
   (mapc #'delete-window (f90-ts-toc--peek-windows))
 
+  ;; the kill hook of the toc buffer removes the panel window
   (when-let* ((toc-buf (get-buffer f90-ts-toc--buffer-name)))
-    (if-let* ((win (get-buffer-window toc-buf 'visible)))
-        (quit-window t win)
-      (kill-buffer toc-buf)))
+    (kill-buffer toc-buf))
   ;; the filter belongs to the source buffer and stays there
   (f90-ts-toc--stop))
 

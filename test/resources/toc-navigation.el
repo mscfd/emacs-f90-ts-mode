@@ -898,7 +898,7 @@ Uses a fake click event on the toc window."
   "Edits must not re-open a panel whose window was closed."
   (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
     (with-current-buffer src (f90-ts-toc-buffer-open))
-    (delete-window (get-buffer-window f90-ts-toc--buffer-name))
+    (f90-ts-mode-test--toc-close-panel-window)
     (with-current-buffer src (insert "! edit\n"))
     (f90-ts-toc--tick)
     (should-not (get-buffer-window f90-ts-toc--buffer-name 'visible))))
@@ -908,7 +908,7 @@ Uses a fake click event on the toc window."
   "The focus command re-opens a closed panel and selects it."
   (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
     (with-current-buffer src (f90-ts-toc-buffer-open))
-    (delete-window (get-buffer-window f90-ts-toc--buffer-name))
+    (f90-ts-mode-test--toc-close-panel-window)
     (with-current-buffer src (f90-ts-toc-buffer-focus))
     (should (eq (window-buffer (selected-window))
                 (get-buffer f90-ts-toc--buffer-name)))))
@@ -1170,6 +1170,133 @@ Uses a fake click event on the toc window."
       (f90-ts-toc--filter-minibuffer-toggle-regexp))
     (should-not f90-ts-toc--filter-is-regexp)
     (should (null (f90-ts-mode-test--toc-lines)))))
+
+
+;;;-----------------------------------------------------------------------------
+;; protection of the panel window
+
+(defun f90-ts-mode-test--toc-add-other-side-window (buf)
+  "Show BUF in a side window at the bottom of the frame."
+  (display-buffer buf '(display-buffer-in-side-window (side . bottom))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--protect-from-source ()
+  "Deleting windows from the source window keeps the panel as it is.
+This is checked for several layouts of the remaining windows."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (f90-ts-mode-test--toc-with-other-buffer other
+      (let ((panel (f90-ts-mode-test--toc-panel-window))
+            (main  (get-buffer-window src)))
+        (cl-loop
+         for layout in (list #'ignore
+                             #'split-window-right
+                             #'split-window-below
+                             (lambda ()
+                               (f90-ts-mode-test--toc-add-other-side-window other)))
+         do (cl-loop
+             for command in (list #'delete-window #'delete-other-windows)
+             do (progn
+                  (select-window main)
+                  (funcall layout)
+                  (let ((width (window-total-width panel)))
+                    ;; `delete-window' on the last main window signals an
+                    ;; error, which is fine as long as the panel stays
+                    (ignore-errors (funcall command))
+                    (should (window-live-p panel))
+                    (should (eq (window-buffer panel)
+                                (get-buffer f90-ts-toc--buffer-name)))
+                    (should (eq (window-parameter panel 'window-side)
+                                'left))
+                    (should (= (window-total-width panel)
+                               width)))
+                  ;; `delete-window' may have removed `main', then continue
+                  ;; with the remaining source window
+                  (setq main (get-buffer-window src))
+                  (should main))))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--protect-from-panel ()
+  "`delete-window' and `delete-other-windows' do nothing in the panel."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (split-window-below)
+    (select-window (f90-ts-mode-test--toc-panel-window))
+    (let ((windows (window-list)))
+      (cl-loop
+       for command in (list #'delete-window
+                            #'delete-other-windows)
+       do (progn
+            (funcall command)
+            (should (equal (window-list)
+                           windows)))))))
+
+
+(defun f90-ts-mode-test--toc-run-window-hook ()
+  "Run the protection of the panel as redisplay would do it.
+There is no redisplay while a test runs, so check that the function is in the
+buffer local hook and call it with the panel window."
+  (let ((panel (f90-ts-mode-test--toc-panel-window)))
+    (should panel)
+    (should (memq #'f90-ts-toc--buffer-protect-window
+                  (buffer-local-value 'window-buffer-change-functions
+                                      (window-buffer panel))))
+    (f90-ts-toc--buffer-protect-window panel)))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--protect-survives-window-state ()
+  "The protection survives rebuilding the windows from a window state."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (cl-loop
+     for rebuild in (list (lambda ()
+                            (window-toggle-side-windows)
+                            (window-toggle-side-windows))
+                          (lambda ()
+                            (window-state-put (window-state-get nil t)
+                                              (frame-root-window)
+                                              'safe)))
+     do (progn
+          (funcall rebuild)
+          (f90-ts-mode-test--toc-run-window-hook)
+          (select-window (get-buffer-window src))
+          (delete-other-windows)
+          (let ((panel (f90-ts-mode-test--toc-panel-window)))
+            (should panel)
+            (should (eq (window-parameter panel 'delete-window)
+                        #'ignore))
+            (should (eq (window-dedicated-p panel)
+                        t)))))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--protect-after-toggle-side ()
+  "A panel moved to the other side is protected again."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (with-current-buffer src (f90-ts-toc-buffer-open))
+    (with-current-buffer f90-ts-toc--buffer-name
+      (f90-ts-toc-buffer-toggle-side))
+    (select-window (get-buffer-window src))
+    (delete-other-windows)
+    (let ((panel (f90-ts-mode-test--toc-panel-window)))
+      (should panel)
+      (should (eq (window-parameter panel 'window-side)
+                  'right)))))
+
+
+(f90-ts-mode-test-defsub f90-ts-mode-test--toc--kill-removes-panel-window ()
+  "Killing the toc buffer or quitting removes the protected window."
+  (f90-ts-mode-test--toc-with-sources ((src "a.f90"))
+    (cl-loop
+     for close in (list (lambda () (kill-buffer f90-ts-toc--buffer-name))
+                        (lambda () (f90-ts-toc-buffer-quit)))
+     do (progn
+          (with-current-buffer src (f90-ts-toc-buffer-open))
+          (let ((panel (f90-ts-mode-test--toc-panel-window)))
+            (select-window panel)
+            (funcall close)
+            (should-not (window-live-p panel))
+            (should (eq (window-buffer (selected-window))
+                        src)))))))
 
 
 (provide 'toc-navigation)
