@@ -945,9 +945,12 @@ If a cache is already bound, just call FN.  This is the `with-ref-session' of a
       (funcall fn)
     (let ((f90-ts-toc-treesit--scratch-cache (make-hash-table :test #'equal)))
       (unwind-protect (funcall fn)
-        (maphash (lambda (_key buf)
-                   (when (buffer-live-p buf) (kill-buffer buf)))
-                 f90-ts-toc-treesit--scratch-cache)))))
+        ;; FN may be left by `while-no-input', do not let further input
+        ;; interrupt the cleanup
+        (let ((inhibit-quit t))
+          (maphash (lambda (_key buf)
+                     (when (buffer-live-p buf) (kill-buffer buf)))
+                   f90-ts-toc-treesit--scratch-cache))))))
 
 
 (defun f90-ts-toc-treesit--scratch-buffer (spec file)
@@ -986,7 +989,10 @@ never leaves a buffer behind in the buffer list; it is cached in
          ((eq cached :none) nil)
          (cached cached)
          (t
-          (let ((buf (f90-ts-toc-treesit--scratch-buffer spec file)))
+          ;; an interrupt between creating the buffer and caching it would
+          ;; leave the buffer behind
+          (let* ((inhibit-quit t)
+                 (buf (f90-ts-toc-treesit--scratch-buffer spec file)))
             (when f90-ts-toc-treesit--scratch-cache
               (puthash key (or buf :none) f90-ts-toc-treesit--scratch-cache))
             buf)))))))

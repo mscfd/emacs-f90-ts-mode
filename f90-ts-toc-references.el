@@ -104,6 +104,12 @@ Prevents a key from being refetched more than once per cycle.  Extended by
 staleness starts a fresh cycle.")
 
 
+(defvar-local f90-ts-toc--refs-failed nil
+  "Hash table of the entries whose lazy refetch failed, or nil.
+It maps the path key to the `f90-ts-toc--refs-stamp' at the time of the
+failure.  Such an entry is not fetched again until the stamp changes.")
+
+
 (defvar-keymap f90-ts-toc--indicator-map
   :doc "Keymap of the reference indicator of an entry in the toc buffer.
 Clicks on the indicator toggle the references instead of previewing the entry.
@@ -830,6 +836,34 @@ referenceable entry."
            (if f90-ts-toc-show-refs "shown" "hidden")))
 
 
+(defun f90-ts-toc--refs-stamp ()
+  "Return the state of the source buffer on which a fetch depends.
+Must be called with the toc buffer as current buffer."
+  (let ((src f90-ts-toc--buffer-source))
+    (list src
+          (buffer-chars-modified-tick src)
+          (f90-ts-toc--project-generation (f90-ts-toc--project-key src))
+          (f90-ts-toc--refs-backend))))
+
+
+(defun f90-ts-toc--refs-failed-p (key)
+  "Return non-nil if fetching KEY failed and nothing has changed since."
+  (and f90-ts-toc--refs-failed
+       (equal (gethash key f90-ts-toc--refs-failed)
+              (f90-ts-toc--refs-stamp))))
+
+
+(defun f90-ts-toc--refs-record-failure (key err)
+  "Remember that fetching KEY failed with ERR.
+Report it only for the first failure in a row, so messages do not pile up."
+  (unless f90-ts-toc--refs-failed
+    (setq f90-ts-toc--refs-failed (make-hash-table :test #'equal)))
+  (unless (gethash key f90-ts-toc--refs-failed)
+    (message "f90-ts-toc: ref refresh failed for %S: %s"
+             key (error-message-string err)))
+  (puthash key (f90-ts-toc--refs-stamp) f90-ts-toc--refs-failed))
+
+
 (defun f90-ts-toc--refs-search-find-stale (seen)
   "Find the first TOC entry with expanded, stale references.
 Entries whose key is in the list SEEN, the ones already refreshed in the
@@ -842,7 +876,8 @@ Return (KEY . MARKER), or nil if no such entry exists."
                               (f90-ts-toc--line-get line 'f90-ts-toc-marker)
                               (f90-ts-toc--refs-expanded-p key)
                               (f90-ts-toc--refs-stale-p key)
-                              (not (member key seen)))))
+                              (not (member key seen))
+                              (not (f90-ts-toc--refs-failed-p key)))))
                      (f90-ts-toc--lines (f90-ts-toc--buffer-body-start)))))
     (cons (f90-ts-toc--line-get line 'f90-ts-toc-key)
           (f90-ts-toc--line-get line 'f90-ts-toc-marker))))
@@ -895,6 +930,13 @@ list is buffer-local."
   (f90-ts-toc--buffer-show-busy))
 
 
+(defun f90-ts-toc--refs-refresh-next ()
+  "Schedule the next step of the lazy ref refresh cycle."
+  (setq f90-ts-toc--refs-refresh-timer
+        (run-with-idle-timer f90-ts-toc-refs-refresh-delay nil
+                             #'f90-ts-toc--refs-refresh-step)))
+
+
 (defun f90-ts-toc--refs-refresh-step ()
   "Refetch one displayed stale expanded reference list, then reschedule.
 It runs in the toc buffer and finds the first entry line whose references are
@@ -919,17 +961,29 @@ is reported as a message and ends the cycle via
                               f90-ts-toc--refs-refresh-seen)))
                   (cond
                    ((and key marker)
-                    (push key f90-ts-toc--refs-refresh-seen)
                     (condition-case err
-                        (let ((items (funcall f90-ts-toc-refs-function marker)))
-                          (f90-ts-toc--refs-set key t items))
+                        ;; typing aborts the fetch, `list' tells an empty
+                        ;; result apart from an interruption
+                        (let ((result (while-no-input
+                                        ;; wrap result in a list, if there are no refs,
+                                        ;; the return value is nil, which needs to be
+                                        ;; distinguished from quit (like C-g)
+                                        (list (funcall f90-ts-toc-refs-function
+                                        marker)))))
+                          (if (not (consp result))
+                              ;; was interrupted, the main tick starts a new cycle
+                              (f90-ts-toc--refs-refresh-finish)
+                            (push key f90-ts-toc--refs-refresh-seen)
+                            (when f90-ts-toc--refs-failed
+                              (remhash key f90-ts-toc--refs-failed))
+                            ;; unwrap result from (list (funcall ...)) above
+                            (f90-ts-toc--refs-set key t (car result))
+                            (f90-ts-toc--buffer-rerender t)
+                            (f90-ts-toc--refs-refresh-next)))
                       (error
-                       (message "f90-ts-toc: ref refresh failed for %S: %s"
-                                key (error-message-string err))))
-                    (f90-ts-toc--buffer-rerender t)
-                    (setq f90-ts-toc--refs-refresh-timer
-                          (run-with-idle-timer f90-ts-toc-refs-refresh-delay nil
-                                               #'f90-ts-toc--refs-refresh-step)))
+                       (f90-ts-toc--refs-record-failure key err)
+                       ;; go on with the other entries
+                       (f90-ts-toc--refs-refresh-next))))
                    (t
                     (f90-ts-toc--refs-refresh-finish))))))
           (error
