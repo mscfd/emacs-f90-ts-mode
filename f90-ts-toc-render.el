@@ -639,16 +639,74 @@ The line at which the in between mark hid the highlight is forgotten too, see
         f90-ts-toc--buffer-hl-hidden-line   nil))
 
 
+(defun f90-ts-toc--buffer-ref-anchor (pos)
+  "Return the anchor of the reference line at POS, or nil for other lines.
+That is (OWNER-KEY . REFIX) if the line at POS is a reference line, which
+carries `f90-ts-toc-ref': OWNER-KEY is the `f90-ts-toc-key' of the owner
+entry and REFIX the zero-based index of the line among the reference lines
+of that owner.  Reference lines are rendered directly below their owner, so
+the index is the number of reference lines of the owner above POS, see
+`f90-ts-toc--buffer-restore-ref'."
+  (save-excursion
+    (goto-char pos)
+    (forward-line 0)
+    (when-let* ((key (get-text-property (point) 'f90-ts-toc-key))
+                ((get-text-property (point) 'f90-ts-toc-ref)))
+      (cons key
+            (cl-loop
+             while (not (bobp))
+             do (forward-line -1)
+             while (and (get-text-property (point) 'f90-ts-toc-ref)
+                        (equal (get-text-property (point) 'f90-ts-toc-key)
+                               key))
+             count t)))))
+
+
+(defun f90-ts-toc--buffer-restore-ref (anchor)
+  "Return the position of the reference line of ANCHOR, or nil.
+ANCHOR is (OWNER-KEY . REFIX), see `f90-ts-toc--buffer-ref-anchor'.  That
+is the REFIX-th reference line below the entry line of OWNER-KEY, or the
+last one if the refetched list of the owner has fewer lines now.  If the
+owner shows no references anymore, then it is the entry line itself.
+Return nil if no entry line of OWNER-KEY is left."
+  (when-let* ((key (car anchor))
+              (owner (cl-find-if
+                      (lambda (line)
+                        (and (f90-ts-toc--line-get line 'f90-ts-toc-marker)
+                             (equal (f90-ts-toc--line-get line 'f90-ts-toc-key)
+                                    key)))
+                      (f90-ts-toc--lines (f90-ts-toc--buffer-body-start)))))
+    (let ((owner-bol (car owner)))
+      (or (save-excursion
+            (goto-char owner-bol)
+            (cl-loop
+             for i from 0
+             while (and (zerop (forward-line 1))
+                        (not (eobp))
+                        (get-text-property (point) 'f90-ts-toc-ref)
+                        (equal (get-text-property (point) 'f90-ts-toc-key)
+                               key))
+             for ref-pos = (point)
+             when (>= i (cdr anchor))
+             return ref-pos
+             finally return ref-pos))
+          owner-bol))))
+
+
 (defun f90-ts-toc--buffer-view-state (win)
-  "Return (POINT-LINE . START-LINE) of the current toc buffer.
-WIN is the window showing it, or nil.  Point is taken from WIN if there is one.
-START-LINE, the first visible line, is nil without WIN.  See
-`f90-ts-toc--buffer-restore-view'."
-  (cons (line-number-at-pos (if win
-                                (window-point win)
-                              (point)))
-        (and win
-             (line-number-at-pos (window-start win)))))
+  "Return the view state of the current toc buffer as a list.
+The elements are POINT-LINE, the number of the line at point, START-LINE,
+the number of the first visible line, and REF-ANCHOR, the anchor of the
+reference line at point, see `f90-ts-toc--buffer-ref-anchor'.  WIN is the
+window showing the buffer, or nil.  Point is taken from WIN if there is one.
+START-LINE is nil without WIN.  See `f90-ts-toc--buffer-restore-view'."
+  (let ((pos (if win
+                (window-point win)
+              (point))))
+    (list (line-number-at-pos pos)
+          (and win
+               (line-number-at-pos (window-start win)))
+          (f90-ts-toc--buffer-ref-anchor pos))))
 
 
 (defun f90-ts-toc--buffer-restore-view (view win)
@@ -659,10 +717,13 @@ Point is never left in the header."
   (when-let* ((line (car view)))
     (forward-line (1- line)))
   (goto-char (max (point) (f90-ts-toc--buffer-body-start)))
+  (when-let* ((anchor (nth 2 view))
+              (ref (f90-ts-toc--buffer-restore-ref anchor)))
+    (goto-char ref))
   (when win
     (set-window-point win (point))
     ;; the filter may have made the buffer shorter than the old view
-    (when-let* ((start-line (cdr view))
+    (when-let* ((start-line (cadr view))
                 ((<= start-line (count-lines (point-min) (point-max)))))
       (save-excursion
         (goto-char (point-min))
@@ -1167,14 +1228,17 @@ built."
   "Render the toc buffer again.
 For example, this is invoked after a display option has changed.
 Must be called with the toc buffer as current buffer.  Keep the entry
-at point if it still exists.
+at point if it still exists, and keep point on a reference line by its
+anchor, see `f90-ts-toc--buffer-ref-anchor'.
 If CACHED is non-nil and the source buffer is unchanged, the nodes of the last
 render are used instead of building them again, see
 `f90-ts-toc--buffer-nodes-current-p'.  That is fast enough to be done for every
 key typed into the filter."
   (when (buffer-live-p f90-ts-toc--buffer-source)
     (let* ((marker (f90-ts-toc--buffer-marker-at-point))
-           (pos    (and marker (marker-position marker))))
+           (pos    (and marker (marker-position marker)))
+           (ref-p  (get-text-property (line-beginning-position)
+                                      'f90-ts-toc-ref)))
       (if (and cached
                (f90-ts-toc--buffer-nodes-current-p))
           (progn
@@ -1184,7 +1248,21 @@ key typed into the filter."
           (f90-ts-toc--buffer-update-nodes
            src (f90-ts-toc--source-tree-nodes src)
            (buffer-chars-modified-tick src))))
-      (f90-ts-toc--buffer-sync-now pos (f90-ts-toc--buffer-source-point)))))
+      (if (and ref-p
+               (get-text-property (line-beginning-position) 'f90-ts-toc-ref))
+          ;; point was on a reference line before and the render put it back
+          ;; onto one, see `f90-ts-toc--buffer-restore-view',
+          ;; note that a reference line has no marker, so there is no position
+          ;; of the panel the point could be synced to, and syncing to the point
+          ;; of the source buffer would drag point off the reference line
+          (progn
+            (f90-ts-toc--buffer-update-position-mark
+             (f90-ts-toc--buffer-source-point))
+            (setq f90-ts-toc--buffer-hl-hidden-line
+                  (and (f90-ts-toc--buffer-between-mark-p)
+                       (line-beginning-position)))
+            (hl-line-highlight))
+        (f90-ts-toc--buffer-sync-now pos (f90-ts-toc--buffer-source-point))))))
 
 
 (defun f90-ts-toc--rerender-if-width-stale (toc-buf)

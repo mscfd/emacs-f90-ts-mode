@@ -508,7 +508,7 @@ return a string.  The default displays strings as-is."
   :group 'f90-ts-toc-references)
 
 
-(defcustom f90-ts-toc-refs-refresh-delay 0.3
+(defcustom f90-ts-toc-refs-refresh-delay 2.0
   "Idle seconds between lazy refetches of successive stale reference lists.
 Each refetch is one call to `f90-ts-toc-refs-function' (an xref query).
 A small non-zero delay keeps Emacs responsive on large code bases by

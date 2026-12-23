@@ -377,6 +377,17 @@ This runs the timer function and returns the toc line."
 ;;;-----------------------------------------------------------------------------
 ;; helpers shared by several groups
 
+(defun f90-ts-mode-test--toc-panel-window ()
+  "Return the visible window of the toc panel, or nil."
+  (get-buffer-window f90-ts-toc--buffer-name 'visible))
+
+
+(defun f90-ts-mode-test--toc-close-panel-window ()
+  "Delete the panel window, keeping the toc buffer.
+The window is protected, so the window parameters have to be ignored."
+  (let ((ignore-window-parameters t))
+    (delete-window (f90-ts-mode-test--toc-panel-window))))
+
 (defun f90-ts-mode-test--toc-confine-dimmed-lines ()
   "Return the trimmed toc lines dimmed due to being outside the confine.
 These are the lines of the entries outside the narrowed source region, see

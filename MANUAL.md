@@ -1168,11 +1168,11 @@ subgroup `f90-ts-toc-fortran`, which exists once the Fortran backend is loaded, 
 | `f90-ts-toc-ellipsis`                  | `"…"`            | Single character marking a cut name for `left` and `right`                           |
 | `f90-ts-toc-filter-dim-hide`           | `nil`            | Dim entries not matching the filter instead of removing them; toggle with `f`        |
 | `f90-ts-toc-show-refs`                 | `nil`            | Show reference indicators, needs a non-etags xref backend; toggle with `R`           |
-| `f90-ts-toc-refs-refresh-delay`        | `0.3`            | Idle time in seconds between refetches of stale reference lists                      |
-| `f90-ts-toc-refs-function`             | see description  | Function fetching the references for an entry marker; the default uses xref, replace it to test without a server |
-| `f90-ts-toc-project-function`          | `nil`            | How to identify the project of a buffer: `nil`, `project`, `projectile` or a function |
-| `f90-ts-toc-project-description-function` | see description | Function turning a project identifier into the text of the project line              |
-| `f90-ts-toc-jump-registers`            | `jump`           | Show and record jump registers: `nil`, `show`, `jump`, `jump-and-preview`; cycle with `j` |
+| `f90-ts-toc-refs-refresh-delay`        | `2.0`            | Idle time in seconds between refetches of stale reference lists                      |
+| `f90-ts-toc-refs-function`             | see description  | Function fetching the references for an entry marker; the default uses xref internally      |
+| `f90-ts-toc-project-function`          | `nil`            | How to identify the project of a buffer: `nil`, `project`, `projectile` or a function       |
+| `f90-ts-toc-project-description-function` | see description | Function turning a project identifier into the text of the project line                   |
+| `f90-ts-toc-jump-registers`            | `jump`           | Show and record jump registers: `nil`, `show`, `jump`, `jump-and-preview`; cycle with `j`   |
 | `f90-ts-toc-jump-register-chars`       | `nil`            | String of register names for recording the jump history, `nil`: nothing is recorded  |
 | `f90-ts-toc-show-diagnostics`          | `t`              | Mark Flymake errors and warnings in the left fringe; toggle with `F`                 |
 | `f90-ts-toc-ref-internal-prefix`       | `"→"`            | Prefix of references in the source buffer                                            |
