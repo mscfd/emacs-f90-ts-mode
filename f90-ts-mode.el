@@ -33,6 +33,13 @@
 ;;
 ;; Changelog (recent):
 ;; [12-2026]
+;;  - Indentation and smart end completion for code behind openmp sentinels
+;;    fixed.  This requires rather possibly extensive blanking and restoring
+;;    of sentinels (parsed as comments) to make the code after sentinels
+;;    visible to the tree-sitter parser, indentation and completion machinery.
+;;  - Joining within continued openmp statements fixed.  Openmp statements are
+;;    plain comments, hence some corner cases are not dealt with properly,
+;;    see `f90-ts--join-action-openmp-amp-pos' for known problems.
 ;;  - Protection for toc side panel against window deletion added.
 ;;  - Performance issue in smart end completion queries fixed.  With the fix
 ;;    the indentation test cases run 4x faster.
@@ -238,6 +245,13 @@ source files, based on Emacs's built-in tree-sitter support
 Changelog (recent):
 
 [12-2026]
+- Indentation and smart end completion for code behind openmp sentinels
+  fixed.  This requires rather possibly extensive blanking and restoring
+  of sentinels (parsed as comments) to make the code after sentinels
+  visible to the tree-sitter parser, indentation and completion machinery.
+- Joining within continued openmp statements fixed.  Openmp statements are
+  plain comments, hence some corner cases are not dealt with properly,
+  see `f90-ts--join-action-openmp-amp-pos' for known problems.
 - Protection for toc side panel against window deletion added.
 - Performance issue in smart end completion queries fixed.  With the fix
   the indentation test cases run 4x faster.

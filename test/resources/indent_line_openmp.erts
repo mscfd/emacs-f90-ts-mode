@@ -1,0 +1,1586 @@
+Point-Char: |
+
+Code:
+  (lambda ()
+    (f90-ts-mode)
+    (let ((f90-ts-special-comment-rules f90-ts-mode-test--special-comment-rules-omp-column-0))
+      (f90-ts-indent-and-complete-line)))
+
+Name: omp sentinel with column-0 1
+=-=
+subroutine s()
+     if (p) then
+|!$ x = 1
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+!$        |x = 1
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with column-0 2
+=-=
+subroutine s()
+     if (p) then
+   |   !$ x = 1
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+!$        |x = 1
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with column-0 3
+=-=
+subroutine s()
+     if (p) then
+!$ x = |1
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+!$        x = |1
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with column-0 4
+=-=
+subroutine s()
+     if (p) then
+!$ x = 1|
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+!$        x = 1|
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with column-0 5
+=-=
+subroutine s()
+     if (p) then
+                    !$ x = |1
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+!$        x = |1
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with column-0 6
+=-=
+subroutine s()
+     if (p) then
+!|$ x = 1
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+!$        |x = 1
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with column-0 7
+=-=
+subroutine s()
+     if (p) then
+!$| x = 1
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+!$        |x = 1
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with column-0 8
+=-=
+subroutine s()
+     if (p) then
+!$     x = 1|
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+!$        x = 1|
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel empty with column-0 1
+=-=
+subroutine s()
+     if (p) then
+|!$
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+!$|
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel empty with column-0 2
+=-=
+subroutine s()
+     if (p) then
+!$|
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+!$|
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel empty with column-0 3
+=-=
+subroutine s()
+     if (p) then
+   |   !$
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+!$|
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel empty with column-0 4
+=-=
+subroutine s()
+     if (p) then
+!$   |
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+!$   |
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel continued with column-0 1
+=-=
+subroutine s()
+     do while (cond)
+          x = 1 + &
+|!$ 2 + &
+!$ 3
+     end do
+end subroutine s
+=-=
+subroutine s()
+     do while (cond)
+          x = 1 + &
+!$            |2 + &
+!$ 3
+     end do
+end subroutine s
+=-=-=
+
+Name: omp sentinel continued with column-0 2
+=-=
+subroutine s()
+     do while (cond)
+          x = 1 + &
+!$            2 + &
+!$ |3
+     end do
+end subroutine s
+=-=
+subroutine s()
+     do while (cond)
+          x = 1 + &
+!$            2 + &
+!$            |3
+     end do
+end subroutine s
+=-=-=
+
+Name: omp directive with column-0 1
+=-=
+subroutine s()
+     if (p) then
+|!$omp parallel
+          y = 1
+!$omp end parallel
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+|!$omp parallel
+          y = 1
+!$omp end parallel
+     end if
+end subroutine s
+=-=-=
+
+Name: omp directive with column-0 2
+=-=
+subroutine s()
+     if (p) then
+!$omp para|llel
+          y = 1
+!$omp end parallel
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+!$omp para|llel
+          y = 1
+!$omp end parallel
+     end if
+end subroutine s
+=-=-=
+
+Name: omp directive with column-0 3
+=-=
+subroutine s()
+     if (p) then
+ |    !$omp parallel
+          y = 1
+!$omp end parallel
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+|!$omp parallel
+          y = 1
+!$omp end parallel
+     end if
+end subroutine s
+=-=-=
+
+
+Code:
+  (lambda ()
+    (f90-ts-mode)
+    (let ((f90-ts-special-comment-rules f90-ts-mode-test--special-comment-rules-omp-context))
+      (f90-ts-indent-and-complete-line)))
+
+Name: omp sentinel with context 1
+=-=
+subroutine s()
+     if (p) then
+|!$ x = 1
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+     !$   |x = 1
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with context 2
+=-=
+subroutine s()
+     if (p) then
+   |   !$ x = 1
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+     !$   |x = 1
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with context 3
+=-=
+subroutine s()
+     if (p) then
+   !$ x = |1
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+     !$   x = |1
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with context 4
+=-=
+subroutine s()
+     if (p) then
+!$ x = 1|
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+     !$   x = 1|
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with context 5
+=-=
+subroutine s()
+     if (p) then
+                    !$ x = |1
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+     !$   x = |1
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with context 6
+=-=
+subroutine s()
+     if (p) then
+!|$ x = 1
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+     !$   |x = 1
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with context 7
+=-=
+subroutine s()
+     if (p) then
+!$| x = 1
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+     !$   |x = 1
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with context 8
+=-=
+subroutine s()
+     if (p) then
+!$     x = 1|
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+     !$   x = 1|
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel empty with context 1
+=-=
+subroutine s()
+     if (p) then
+|!$
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+     !$|
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel empty with context 2
+=-=
+subroutine s()
+     if (p) then
+!$|
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+     !$|
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel empty with context 3
+=-=
+subroutine s()
+     if (p) then
+   |   !$
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+     !$|
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel empty with context 4
+=-=
+subroutine s()
+     if (p) then
+!$   |
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+     !$   |
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel continued with context 1
+=-=
+! not yet working
+subroutine s()
+     do while (cond)
+          x = 1 + &
+|!$ 2 + &
+!$ 3
+     end do
+end subroutine s
+=-=
+! not yet working
+subroutine s()
+     do while (cond)
+          x = 1 + &
+     !$       |2 + &
+!$ 3
+     end do
+end subroutine s
+=-=-=
+
+Name: omp sentinel continued with context 2
+=-=
+subroutine s()
+     do while (cond)
+          x = 1 + &
+     !$       2 + &
+!$ |3
+     end do
+end subroutine s
+=-=
+subroutine s()
+     do while (cond)
+          x = 1 + &
+     !$       2 + &
+     !$       |3
+     end do
+end subroutine s
+=-=-=
+
+Name: omp directive with context 1
+=-=
+subroutine s()
+     if (p) then
+|!$omp parallel
+          y = 1
+!$omp end parallel
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+     |!$omp parallel
+          y = 1
+!$omp end parallel
+     end if
+end subroutine s
+=-=-=
+
+Name: omp directive with context 2
+=-=
+subroutine s()
+     if (p) then
+!$omp para|llel
+          y = 1
+!$omp end parallel
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+     !$omp para|llel
+          y = 1
+!$omp end parallel
+     end if
+end subroutine s
+=-=-=
+
+Name: omp directive with context 3
+=-=
+subroutine s()
+     if (p) then
+ |    !$omp parallel
+          y = 1
+!$omp end parallel
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+     |!$omp parallel
+          y = 1
+!$omp end parallel
+     end if
+end subroutine s
+=-=-=
+
+
+Code:
+  (lambda ()
+    (f90-ts-mode)
+    (let ((f90-ts-special-comment-rules f90-ts-mode-test--special-comment-rules-omp-indented))
+      (f90-ts-indent-and-complete-line)))
+
+Name: omp sentinel with indented 1
+=-=
+subroutine s()
+     if (p) then
+|!$ x = 1
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          !$ |x = 1
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with indented 2
+=-=
+subroutine s()
+     if (p) then
+   |   !$ x = 1
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          !$ |x = 1
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with indented 3
+=-=
+subroutine s()
+     if (p) then
+!$ x = |1
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          !$ x = |1
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with indented 4
+=-=
+subroutine s()
+     if (p) then
+!$ x = 1|
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          !$ x = 1|
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with indented 5
+=-=
+subroutine s()
+     if (p) then
+                    !$ x = |1
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          !$ x = |1
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with indented 6
+=-=
+subroutine s()
+     if (p) then
+!|$ x = 1
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          !$ |x = 1
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with indented 7
+=-=
+subroutine s()
+     if (p) then
+!$| x = 1
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          !$ |x = 1
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel with indented 8
+=-=
+subroutine s()
+     if (p) then
+!$     x = 1|
+          y = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          !$ x = 1|
+          y = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel empty with indented 1
+=-=
+subroutine s()
+     if (p) then
+|!$
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          !$|
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel empty with indented 2
+=-=
+subroutine s()
+     if (p) then
+!$|
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          !$|
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel empty with indented 3
+=-=
+subroutine s()
+     if (p) then
+   |   !$
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          !$|
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel empty with indented 4
+=-=
+subroutine s()
+     if (p) then
+!$   |
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          !$   |
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel continued with indented 1
+=-=
+subroutine s()
+     do while (cond)
+          x123 = 1 + &
+|!$ 2 + &
+!$ 3
+     end do
+end subroutine s
+=-=
+subroutine s()
+     do while (cond)
+          x123 = 1 + &
+          !$     |2 + &
+!$ 3
+     end do
+end subroutine s
+=-=-=
+
+Name: omp sentinel continued with indented 2
+=-=
+subroutine s()
+     do while (cond)
+          x123 = 1 + &
+          !$     2 + &
+!$   |3
+     end do
+end subroutine s
+=-=
+subroutine s()
+     do while (cond)
+          x123 = 1 + &
+          !$     2 + &
+          !$     |3
+     end do
+end subroutine s
+=-=-=
+
+Name: omp directive with indented 1
+=-=
+subroutine s()
+     if (p) then
+|!$omp parallel
+          y = 1
+!$omp end parallel
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          |!$omp parallel
+          y = 1
+!$omp end parallel
+     end if
+end subroutine s
+=-=-=
+
+Name: omp directive with indented 2
+=-=
+subroutine s()
+     if (p) then
+!$omp para|llel
+          y = 1
+!$omp end parallel
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          !$omp para|llel
+          y = 1
+!$omp end parallel
+     end if
+end subroutine s
+=-=-=
+
+Name: omp directive with indented 3
+=-=
+subroutine s()
+     if (p) then
+ |     !$omp parallel
+          y = 1
+!$omp end parallel
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          |!$omp parallel
+          y = 1
+!$omp end parallel
+     end if
+end subroutine s
+=-=-=
+
+
+Code:
+  (lambda ()
+    (f90-ts-mode)
+    (let ((f90-ts-special-comment-rules f90-ts-mode-test--special-comment-rules-omp-column-0))
+      (f90-ts-indent-and-complete-line)))
+
+Name: omp sentinel align with column-0 1
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+!$                        |arg_omp, &
+                          arg_final)
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+!$                        |arg_omp, &
+                          arg_final)
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel align with column-0 2
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+!$ |arg_omp, &
+                          arg_final)
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+!$                  |arg_omp, &
+                          arg_final)
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel align with column-0 3
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+!$                        arg_omp, &
+|arg_final)
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+!$                        arg_omp, &
+                    |arg_final)
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel align with column-0 4
+=-=
+subroutine s()
+     if (p) then
+             call test(self, arg1, arg2, &
+                             arg3, arg4, &
+!$     |                      arg_omp, &
+                             arg_final)
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+             call test(self, arg1, arg2, &
+                             arg3, arg4, &
+!$                           |arg_omp, &
+                             arg_final)
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel leading amp with column-0 1
+=-=
+subroutine s()
+     if (p) then
+!$        x = 1 + &
+!$ & |2
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+!$        x = 1 + &
+!$           |&2
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel leading amp with column-0 2
+=-=
+subroutine s()
+     if (p) then
+!$        x01234 = 1 + &
+!$ & |2
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+!$        x01234 = 1 + &
+!$           &     |2
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel leading amp with column-0 3
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+!$ &                      |arg_omp, &
+                          arg_final)
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+!$           &            |arg_omp, &
+                          arg_final)
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel structure with column-0 1
+=-=
+subroutine s()
+     do i = 1, n
+!$ |if (p) then
+          x = 1
+!$ end if
+     end do
+end subroutine s
+=-=
+subroutine s()
+     do i = 1, n
+!$        |if (p) then
+          x = 1
+!$ end if
+     end do
+end subroutine s
+=-=-=
+
+Name: omp sentinel structure with column-0 2
+=-=
+subroutine s()
+     if (p) then
+          x = 1
+!$ |else
+!$        x = 2
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          x = 1
+!$   |else
+!$        x = 2
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel structure with column-0 3
+=-=
+subroutine s()
+     do while (cond)
+!$        my_if: if (p) then
+               x = 1
+!$        else
+!$             x = 2
+!$ en|d if my_if
+     end do
+end subroutine s
+=-=
+subroutine s()
+     do while (cond)
+!$        my_if: if (p) then
+               x = 1
+!$        else
+!$             x = 2
+!$        end if my_if|
+     end do
+end subroutine s
+=-=-=
+
+Name: omp sentinel structure with column-0 4
+=-=
+subroutine s()
+!$   if (p) then
+|x = 1
+!$   end if
+end subroutine s
+=-=
+subroutine s()
+!$   if (p) then
+          |x = 1
+!$   end if
+end subroutine s
+=-=-=
+
+Code:
+  (lambda ()
+    (f90-ts-mode)
+    (let ((f90-ts-special-comment-rules f90-ts-mode-test--special-comment-rules-omp-context))
+      (f90-ts-indent-and-complete-line)))
+
+Name: omp sentinel align with context 1
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+     !$                   |arg_omp, &
+                          arg_final)
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+     !$                   |arg_omp, &
+                          arg_final)
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel align with context 2
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+!$ |arg_omp, &
+                          arg_final)
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+     !$             |arg_omp, &
+                          arg_final)
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel align with context 3
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+     !$                   arg_omp, &
+|arg_final)
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+     !$                   arg_omp, &
+                    |arg_final)
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel align with context 4
+=-=
+subroutine s()
+     if (p) then
+             call test(self, arg1, arg2, &
+                             arg3, arg4, &
+!$     |                      arg_omp, &
+                             arg_final)
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+             call test(self, arg1, arg2, &
+                             arg3, arg4, &
+     !$                      |arg_omp, &
+                             arg_final)
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel leading amp with context 1
+=-=
+subroutine s()
+     if (p) then
+     !$   x = 1 + &
+!$ & |2
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+     !$   x = 1 + &
+     !$      |&2
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel leading amp with context 2
+=-=
+subroutine s()
+     if (p) then
+     !$   x01234 = 1 + &
+!$ & |2
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+     !$   x01234 = 1 + &
+     !$      &     |2
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel leading amp with context 3
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+!$ &                      |arg_omp, &
+                          arg_final)
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+     !$      &            |arg_omp, &
+                          arg_final)
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel structure with context 1
+=-=
+subroutine s()
+     do i = 1, n
+!$ |if (p) then
+          x = 1
+!$ end if
+     end do
+end subroutine s
+=-=
+subroutine s()
+     do i = 1, n
+     !$   |if (p) then
+          x = 1
+!$ end if
+     end do
+end subroutine s
+=-=-=
+
+Name: omp sentinel structure with context 2
+=-=
+subroutine s()
+     if (p) then
+          x = 1
+     !$ |else
+     !$   x = 2
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          x = 1
+!$   |else
+     !$   x = 2
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel structure with context 3
+=-=
+subroutine s()
+     do while (cond)
+     !$   my_if: if (p) then
+               x = 1
+     !$   else
+          !$   x = 2
+!$   en|d if my_if
+     end do
+end subroutine s
+=-=
+subroutine s()
+     do while (cond)
+     !$   my_if: if (p) then
+               x = 1
+     !$   else
+          !$   x = 2
+     !$   end if my_if|
+     end do
+end subroutine s
+=-=-=
+
+Name: omp sentinel structure with context 4
+=-=
+subroutine s()
+     do while (cond)
+     !$   if (p) then
+|               x = 1
+     !$   end if
+     end do
+end subroutine s
+=-=
+subroutine s()
+     do while (cond)
+     !$   if (p) then
+               |x = 1
+     !$   end if
+     end do
+end subroutine s
+=-=-=
+
+Code:
+  (lambda ()
+    (f90-ts-mode)
+    (let ((f90-ts-special-comment-rules f90-ts-mode-test--special-comment-rules-omp-indented))
+      (f90-ts-indent-and-complete-line)))
+
+Name: omp sentinel align with indented 1
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+          !$              |arg_omp, &
+                          arg_final)
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+          !$              |arg_omp, &
+                          arg_final)
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel align with indented 2
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+!$ |arg_omp, &
+                          arg_final)
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+          !$        |arg_omp, &
+                          arg_final)
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel align with indented 3
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+          !$              arg_omp, &
+|arg_final)
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+          !$              arg_omp, &
+                    |arg_final)
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel align with indented 4
+=-=
+subroutine s()
+     if (p) then
+             call test(self, arg1, arg2, &
+                             arg3, arg4, &
+!$     |                      arg_omp, &
+                             arg_final)
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+             call test(self, arg1, arg2, &
+                             arg3, arg4, &
+             !$              |arg_omp, &
+                             arg_final)
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel leading amp with indented 1
+=-=
+subroutine s()
+     if (p) then
+          !$ x = 1 + &
+!$ & |2
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          !$ x = 1 + &
+          !$    |&2
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel leading amp with indented 2
+=-=
+subroutine s()
+     if (p) then
+          !$ x01234 = 1 + &
+!$ & |2
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          !$ x01234 = 1 + &
+          !$    &     |2
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel leading amp with indented 3
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+!$ &                      |arg_omp, &
+                          arg_final)
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          call test(self, arg1, arg2, &
+                          arg3, arg4, &
+          !$ &            |arg_omp, &
+                          arg_final)
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel structure with indented 1
+=-=
+subroutine s()
+     do i = 1, n
+!$ |if (p) then
+          x = 1
+!$ end if
+     end do
+end subroutine s
+=-=
+subroutine s()
+     do i = 1, n
+          !$ |if (p) then
+          x = 1
+!$ end if
+     end do
+end subroutine s
+=-=-=
+
+Name: omp sentinel structure with indented 2
+=-=
+subroutine s()
+     if (p) then
+          x = 1
+!$ |else
+          x = 2
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+          x = 1
+     !$ |else
+          x = 2
+     end if
+end subroutine s
+=-=-=
+
+Name: omp sentinel structure with indented 3
+=-=
+subroutine s()
+     do while (cond)
+          !$ my_if: if (p) then
+               x = 1
+          !$ else
+               !$ x = 2
+!$ en|d if my_if
+     end do
+end subroutine s
+=-=
+subroutine s()
+     do while (cond)
+          !$ my_if: if (p) then
+               x = 1
+          !$ else
+               !$ x = 2
+          !$ end if my_if|
+     end do
+end subroutine s
+=-=-=
+
+Name: omp sentinel structure with indented 4
+=-=
+subroutine s()
+     !$ if (p) then
+|x = 1
+     !$ end if
+end subroutine s
+=-=
+subroutine s()
+     !$ if (p) then
+          |x = 1
+     !$ end if
+end subroutine s
+=-=-=
+
+Code:
+  (lambda ()
+    (f90-ts-mode)
+    (let ((f90-ts-special-comment-rules f90-ts-mode-test--special-comment-rules-omp-column-0))
+      (f90-ts-mode-test--modified-check nil #'f90-ts-indent-and-complete-line))))
+
+Name: omp sentinel modified 1
+=-=
+subroutine s()
+     if (p) then
+!$        |x = 1
+     end if
+end subroutine s
+=-=
+subroutine s()
+     if (p) then
+!$        |x = 1
+     end if
+end subroutine s
+oo
+=-=-=

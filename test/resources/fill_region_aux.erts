@@ -102,6 +102,57 @@ end subroutine sub
 =-=-=
 
 
+Name: fill all omp 1
+=-=
+! fill ignores openmp, as there are some unresolved corner cases
+subroutine sub()
+!$omp parallel & ! comment
+!$omp default(private)
+      call hello(a, b)
+!$    x = a + & ! comment
+!$        b
+!$omp end parallel
+end subroutine sub
+=-=
+! fill ignores openmp, as there are some
+! unresolved corner cases
+subroutine sub()
+!$omp parallel & ! comment
+!$omp default(private)
+      call hello(a, b)
+!$    x = a + & ! comment
+!$        b
+!$omp end parallel
+end subroutine sub
+=-=-=
+
+
+Name: fill all omp 2
+=-=
+! fill ignores openmp, as there are some unresolved corner cases
+subroutine sub()
+!$omp parallel &
+!$omp default(private)
+      call hello(a, &
+                 b)
+!$    x = a + &
+!$        b
+!$omp end parallel
+end subroutine sub
+=-=
+! fill ignores openmp, as there are some
+! unresolved corner cases
+subroutine sub()
+!$omp parallel &
+!$omp default(private)
+      call hello(a, b)
+!$    x = a + &
+!$        b
+!$omp end parallel
+end subroutine sub
+=-=-=
+
+
 Name: fill all break 1
 =-=
 ! do not break if there is no position

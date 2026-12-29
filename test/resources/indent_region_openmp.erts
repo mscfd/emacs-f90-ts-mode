@@ -1,3 +1,5 @@
+Point-Char: |
+
 Code:
   (lambda ()
     (f90-ts-mode)
@@ -5,15 +7,13 @@ Code:
       (funcall f90-ts-mode-test--prepare-fn))
     (funcall f90-ts-mode-test--action-fn))
 
-Point-Char: |
-
 Name: openmp column-0 1
 =-=
 subroutine sub_1()
 !$   integer(kind=omp_lock_kind), dimension(:), pointer :: entity_lock
      associate(fmt => '(a10,i6)', &
                msg => 'thread: ')
-!$        allocate((entity_lock, 1,num_ent)
+!$        allocate(entity_lock, 1,num_ent)
 !$omp parallel
 !$omp critical(print)
           print fmt, msg, omp_get_thread_num()
@@ -70,6 +70,31 @@ function add1(a,b,fact) result(c)
 end function add1
 =-=-=
 
+Name: openmp column-0 5
+=-=
+subroutine s()
+     if (p) then
+!$
+          x = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: openmp sentinel nested column-0 1
+=-=
+subroutine s()
+!$   do i = 1, n
+!$        if (a(i) > 0 .and. &
+!$            b(i) > 0) then
+               x = 1
+!$        else
+               x = 2
+!$        end if
+!$   end do
+end subroutine s
+=-=-=
+
+
 Code:
   (lambda ()
     (f90-ts-mode)
@@ -78,15 +103,13 @@ Code:
         (funcall f90-ts-mode-test--prepare-fn))
       (funcall f90-ts-mode-test--action-fn)))
 
-Point-Char: |
-
 Name: openmp context 1
 =-=
 subroutine sub_1()
 !$   integer(kind=omp_lock_kind), dimension(:), pointer :: entity_lock
      associate(fmt => '(a10,i6)', &
                msg => 'thread: ')
-     !$   allocate((entity_lock, 1,num_ent)
+     !$   allocate(entity_lock, 1,num_ent)
      !$omp parallel
      !$omp critical(print)
           print fmt, msg, omp_get_thread_num()
@@ -143,6 +166,32 @@ function add1(a,b,fact) result(c)
 end function add1
 =-=-=
 
+Name: openmp context 5
+=-=
+subroutine s()
+     if (p) then
+     !$
+          x = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: openmp sentinel nested context 1
+=-=
+subroutine s()
+     if (test) then
+     !$   do i = 1, n
+          !$   if (a(i) > 0 .and. &
+          !$       b(i) > 0) then
+                    x = 1
+          !$   else
+                    x = 2
+          !$   end if
+     !$   end do
+     end if
+end subroutine s
+=-=-=
+
 Code:
   (lambda ()
     (f90-ts-mode)
@@ -151,15 +200,13 @@ Code:
         (funcall f90-ts-mode-test--prepare-fn))
       (funcall f90-ts-mode-test--action-fn)))
 
-Point-Char: |
-
 Name: openmp indented 1
 =-=
 subroutine sub_1()
      !$ integer(kind=omp_lock_kind), dimension(:), pointer :: entity_lock
      associate(fmt => '(a10,i6)', &
                msg => 'thread: ')
-          !$ allocate((entity_lock, 1,num_ent)
+          !$ allocate(entity_lock, 1,num_ent)
           !$omp parallel
           !$omp critical(print)
           print fmt, msg, omp_get_thread_num()
@@ -214,4 +261,49 @@ function add1(a,b,fact) result(c)
      double precision :: a,b,fact, c
      c = a + b + fact
 end function add1
+=-=-=
+
+Name: openmp indented 5
+=-=
+subroutine s()
+     if (p) then
+          !$
+          x = 1
+     end if
+end subroutine s
+=-=-=
+
+Name: openmp indented 6
+=-=
+subroutine sub_5()
+     !$ if (p) then
+          do i = 1, n
+               x = 1
+          end do
+     !$ end if
+end subroutine sub_5
+=-=-=
+
+Name: openmp indented 7
+=-=
+subroutine sub_6()
+     !$ if (p) then
+          x = 1
+     !$ end if
+     z = 1
+end subroutine sub_6
+=-=-=
+
+Name: openmp sentinel nested indented 1
+=-=
+subroutine s()
+     !$ do i = 1, n
+          !$ if (a(i) > 0 .and. &
+          !$     b(i) > 0) then
+               x = 1
+          !$ else
+               x = 2
+          !$ end if
+     !$ end do
+end subroutine s
 =-=-=

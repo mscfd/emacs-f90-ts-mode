@@ -122,7 +122,7 @@ without final newline."
   "Test rules for special comment node indentation.")
 
 
-;; these cannot by pasted into erts-Code blocks, as the erts parsers
+;; these cannot be pasted into erts-Code blocks, as the erts parsers
 ;; seems to mangle the plist data, it becomes corrupted
 (defconst f90-ts-mode-test--special-comment-rules-omp-context
   '((:name "openmp simd rule"
@@ -132,6 +132,13 @@ without final newline."
    (:name "openmp context rule"
      :match "^!\\$\\(?:omp\\)?\\b"
      :indent context
+     :face f90-ts-font-lock-openmp-face)))
+
+
+(defconst f90-ts-mode-test--special-comment-rules-omp-column-0
+  '((:name "general column-0 rule"
+     :match "^!\\$\\(?:omp\\)?\\b"
+     :indent column-0
      :face f90-ts-font-lock-openmp-face)))
 
 
@@ -160,6 +167,7 @@ without final newline."
     (f90-ts-indent-declaration . 3)
     (f90-ts-indent-delete-trailing-whitespace . nil)
     (f90-ts-indent-array-align . left)
+    (f90-ts-indent-openmp-sentinel-widen . t)   ; performance setting (nil might be faster, but can give wrong results)
     (f90-ts-smart-end . no-message)
     (f90-ts-leading-ampersand . nil)
     (f90-ts-leading-ampersand-style . (indent . 3))
@@ -1245,8 +1253,10 @@ Point is placed after the first \"[...]\" replacement."
 (f90-ts-mode-test--erts-custom-register
  "f90-ts-mode-test"
  '("indent_region_partial.erts"
+   "indent_openmp_extra.erts"
    "indent_line_align.erts"
    "indent_line_leading_amp.erts"
+   "indent_line_openmp.erts"
    "indent_stmt_misc.erts"
    "indent_region_align_columns.erts"
    "indent_region_align_array_literal.erts"
@@ -1255,6 +1265,7 @@ Point is placed after the first \"[...]\" replacement."
    "indent_statement_label.erts"
    "break_line.erts"
    "join_line.erts"
+   "join_openmp.erts"
    "fill_region_aux.erts"
    "fill_operations.erts"
    "mark_region.erts"
